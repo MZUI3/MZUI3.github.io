@@ -1,6 +1,7 @@
 ---
 title: "[Python] 메타클래스와 __init_subclass__: 모델·백본 레지스트리 만들기"
 date: 2025-03-18 21:04:00 +0900
+last_modified_at: 2025-03-20 21:31:00 +0900
 categories: [Python, Internals]
 tags: [python, metaclass, init-subclass, registry, decorator, entry-points, pytorch, torchvision]
 description: "config 문자열로 모델 클래스를 찾는 레지스트리를 데코레이터, __init_subclass__, 메타클래스로 각각 만들고 클래스 생성 순서와 import 시점 함정을 실험으로 확인한다."
