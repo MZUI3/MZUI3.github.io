@@ -1,6 +1,7 @@
 ---
 title: "[Python] asyncio 이벤트 루프 구조와 추론 서버: 동적 배칭까지"
 date: 2025-03-20 21:23:00 +0900
+last_modified_at: 2025-04-12 16:57:00 +0900
 categories: [Python, Internals]
 tags: [python, asyncio, event-loop, inference-server, dynamic-batching, pytorch, gil, windows]
 description: "async def 안에서 model(x)를 부르면 이벤트 루프 전체가 멈추는 이유를 _run_once 소스로 설명하고, to_thread와 asyncio.Queue 기반 동적 배칭으로 ResNet-18 추론 서버의 처리량과 지연을 측정한다."
