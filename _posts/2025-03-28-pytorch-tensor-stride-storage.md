@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] 텐서의 stride와 storage: view가 복사 없이 동작하는 원리"
 date: 2025-03-28 21:45:00 +0900
+last_modified_at: 2025-04-22 23:29:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, tensor, stride, storage, view, as-strided, memory-layout, serialization]
 description: "PyTorch 텐서는 storage, offset, size, stride 네 값으로 메모리를 읽는다. transpose·슬라이싱·expand·unfold·as_strided가 stride만 바꿔 복사 없이 모양을 바꾸는 과정과, 그 결과로 생기는 in-place 전파·겹침 쓰기·torch.save 파일 크기 문제를 실험으로 확인한다."
