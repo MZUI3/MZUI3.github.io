@@ -53,7 +53,7 @@ PyTorch 텐서의 C++ 구현체 `c10::TensorImpl`은 데이터를 직접 갖지 
 - `storage_offset_`: storage에서 이 텐서의 첫 원소가 몇 번째 원소 위치에 있는지.
 - `sizes_and_strides_`: 차원별 크기(size)와 보폭(stride). stride는 그 차원 인덱스를 1 늘릴 때 storage에서 몇 원소를 건너뛰는지이다.
 
-`stride()`, `storage_offset()` 같은 파이썬 API는 이 필드를 그대로 돌려준다. PyTorch 2.x에서는 dtype이 없는 바이트 덩어리인 `untyped_storage()`가 storage의 표준 접근 방법이다(`TypedStorage`는 deprecated이다).
+`stride()`, `storage_offset()` 같은 파이썬 API는 이 필드를 그대로 돌려준다. PyTorch 2.x에서는 dtype이 없는 바이트 덩어리를 돌려주는 `untyped_storage()`로 storage에 접근하는 것이 표준이다(`TypedStorage`는 deprecated이다).
 
 ### 2.1 직접 출력해 보기
 
@@ -114,7 +114,7 @@ $$
 \text{addr} = \text{storage.data\_ptr()} + \text{itemsize} \cdot \text{pos}
 $$
 
-위 출력의 마지막 세 줄이 이 공식을 손으로 계산한 결과이다. `y[1, 0]`은 $$6 + 1 \cdot 4 + 0 \cdot 1 = 10$$번째 원소이고, 실제 인덱싱 결과와 같다.
+위 출력의 마지막 세 줄이 이 공식을 손으로 계산한 결과이다. `y[1, 0]`은 $$6 + 1 \cdot 4 + 0 \cdot 1 = 10$$번째 원소이고 실제 인덱싱 결과와 같다.
 
 ![storage, offset, stride로 슬라이스를 읽는 방법](/assets/img/posts/pytorch-tensor-stride-storage/storage-offset-stride.webp)
 _그림 1. x[1:, 2:]는 같은 storage에서 offset 6부터 stride (4, 1)로 읽는다. 행 하나를 내려가면 storage에서 4칸을 건너뛴다. (출처: 직접 작성)_
@@ -195,18 +195,18 @@ x.transpose(0,2).contiguous()(4, 3, 2)     (6, 2, 1)     0    복사   True
 몇 가지는 설명이 더 필요하다.
 
 - 슬라이싱 `x[:, 1:, ::2]`는 1번 차원에서 1칸 들어가므로 offset이 $$1 \times 4 = 4$$가 되고, 2번 차원은 2칸씩 건너뛰므로 stride가 $$1 \times 2 = 2$$가 된다. 음수 step은 PyTorch가 지원하지 않는다. 역순이 필요하면 `flip`을 써야 하고, `flip`은 표에서 보듯 복사한다.
-- `diagonal()`은 `(i, i)` 원소만 읽으므로 한 칸 이동할 때 행과 열을 동시에 하나씩 넘는다. stride가 $$4 + 1 = 5$$인 이유이다.
-- `expand`는 size 1인 차원을 n으로 늘리면서 stride를 0으로 둔다. 주소 공식에서 그 차원 인덱스가 무엇이든 위치가 변하지 않으므로, n개의 행이 모두 같은 메모리를 읽는다. `torch/_refs/__init__.py`의 `expand` 참조 구현 주석에 "in == 1 -> size = out, stride = 0" 규칙이 적혀 있다. broadcasting 연산이 큰 텐서를 만들지 않고 동작하는 것도 내부에서 같은 방식으로 stride 0 view를 쓰기 때문이다.
+- `diagonal()`은 `(i, i)` 원소만 읽으므로 한 칸 이동할 때 행과 열을 동시에 하나씩 넘는다. 그래서 stride가 $$4 + 1 = 5$$이다.
+- `expand`는 size 1인 차원을 n으로 늘리면서 stride를 0으로 둔다. 주소 공식에서 그 차원 인덱스가 무엇이든 위치가 변하지 않으므로 n개의 행이 모두 같은 메모리를 읽는다. `torch/_refs/__init__.py`의 `expand` 참조 구현 주석에 "in == 1 -> size = out, stride = 0" 규칙이 적혀 있다. broadcasting 연산이 큰 텐서를 만들지 않고 동작하는 것도 내부에서 같은 방식으로 stride 0 view를 쓰기 때문이다.
 - `unfold`는 `_refs/__init__.py`에서 shape와 stride를 계산한 뒤 `self.as_strided(shape, strides)`를 부르는 것으로 구현되어 있다. 길이 4 벡터의 크기 2 창을 1칸씩 밀면 stride가 `(1, 1)`이 되어 이웃한 창이 원소를 공유한다.
 
 ![같은 storage를 읽는 네 가지 view](/assets/img/posts/pytorch-tensor-stride-storage/four-views.webp)
 _그림 2. 칸 안의 숫자는 storage 위치이다. 전치는 같은 원소를 다른 순서로 읽고, expand와 슬라이딩 윈도는 같은 원소를 여러 칸에서 읽는다. (출처: 직접 작성)_
 
-그림 2의 오른쪽 두 경우처럼 여러 인덱스가 같은 storage 위치를 가리키는 텐서를 내부 겹침(internal overlap)이 있다고 한다. 읽을 때는 문제가 없지만 쓸 때 문제가 된다. 6장에서 다룬다.
+그림 2의 오른쪽 두 경우처럼 여러 인덱스가 같은 storage 위치를 가리키면 그 텐서에 내부 겹침(internal overlap)이 있다고 한다. 읽을 때는 문제가 없지만 쓸 때 문제가 된다. 6장에서 다룬다.
 
 ## 4. view와 원본 공유: in-place 전파와 clone
 
-1장의 실험은 이 구조에서 바로 나온다. `v = x.t()`는 storage를 공유하므로 `v[0, 1]`이 가리키는 위치는 $$0 + 0 \cdot 1 + 1 \cdot 4 = 4$$번째 원소이고, 이는 `x[1, 0]`의 위치와 같다.
+1장의 실험 결과는 이 구조로 바로 설명된다. `v = x.t()`는 storage를 공유하므로 `v[0, 1]`이 가리키는 위치는 $$0 + 0 \cdot 1 + 1 \cdot 4 = 4$$번째 원소이고 `x[1, 0]`의 위치와 같다.
 
 같은 storage를 쓰는 텐서는 버전 카운터도 공유한다. autograd가 backward에 필요한 텐서가 in-place로 바뀌었는지 검사할 때 이 카운터를 본다. 계산 그래프와 버전 카운터의 관계는 [계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})에서 다룬다.
 
@@ -233,7 +233,7 @@ b[0]=100 뒤 e[:, 0]: [100.0, 100.0, 100.0, 100.0]
 
 4×3 텐서인데 storage는 12바이트(float 3개)뿐이다. in-place 연산은 오류로 막히고, 원본 `b[0]`을 고치면 네 행이 모두 바뀐다. 각 행에 따로 쓰고 싶으면 오류 메시지대로 `clone()`이나 `contiguous()`로 실제 메모리를 만든 뒤 써야 한다.
 
-정리하면 view에서 원본을 보호하는 방법은 두 가지이다.
+원본을 보호하려면 view를 읽기만 할지 고칠지에 따라 다르게 다룬다.
 
 - 읽기만 할 텐서: view 그대로 둔다. 복사 비용이 없다.
 - 고칠 텐서: `clone()`으로 메모리를 분리한다. `contiguous()`는 이미 contiguous인 텐서에서는 자기 자신을 돌려주므로 분리 수단으로 쓸 수 없다(7장에서 이 차이가 파일 크기로 드러난다).
@@ -290,7 +290,7 @@ y.view(2, 6) -> view size is not compatible with input tensor's size and str ...
 
 `view`가 되는 조건은 "contiguous여야 한다"보다 넓다. 합치거나 나누는 차원 묶음 안에서만 stride가 이어지면 된다. [torch.Tensor.view 문서](https://docs.pytorch.org/docs/stable/generated/torch.Tensor.view.html)는 이 조건을 $$\text{stride}[i] = \text{stride}[i+1] \times \text{size}[i+1]$$로 적는다.
 
-`reshape`의 결과가 view인지 복사본인지는 입력의 stride에 달려 있다. [torch.reshape 문서](https://docs.pytorch.org/docs/stable/generated/torch.reshape.html)도 복사 여부에 의존하는 코드를 쓰지 말라고 적는다. 결과를 고칠 생각이면 `reshape` 뒤에 `clone()`을 붙이고, 공유를 원하면 `view`를 써서 실패를 오류로 받는 편이 안전하다. 오류를 `contiguous()`로 고치는 방법과 그 성능 비용은 [contiguous()와 channels_last]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 다룬다.
+`reshape`의 결과가 view인지 복사본인지는 입력의 stride에 달려 있다. [torch.reshape 문서](https://docs.pytorch.org/docs/stable/generated/torch.reshape.html)도 복사 여부에 의존하는 코드를 쓰지 말라고 한다. 결과를 고칠 생각이면 `reshape` 뒤에 `clone()`을 붙이고, 공유를 원하면 `view`를 써서 실패를 오류로 받는 편이 안전하다. 오류를 `contiguous()`로 고치는 방법과 그 성능 비용은 [contiguous()와 channels_last]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 다룬다.
 
 ## 6. as_strided: 직접 stride를 지정하기와 그 위험
 
@@ -321,7 +321,7 @@ stride: (1, 1) | 같은 storage: True
 unfold와 같은가: True | unfold stride: (1, 1)
 ```
 
-6×3 = 18원소짜리 텐서가 원소 8개의 storage 위에 만들어진다. `unfold(0, 3, 1)`과 결과도 stride도 같다. 3장에서 본 대로 `unfold`가 내부에서 `as_strided`를 부르기 때문이다. 이동 평균은 `win.mean(1)` 한 줄로 끝나고, 창을 복사해 쌓는 방식보다 메모리를 덜 쓴다.
+6×3 = 18원소짜리 텐서가 원소 8개의 storage 위에 만들어진다. `unfold(0, 3, 1)`과 결과도 stride도 같다. 3장에서 본 대로 `unfold`가 내부에서 `as_strided`를 부르기 때문이다. 이동 평균은 `win.mean(1)` 한 줄로 끝나고 창을 복사해 쌓는 방식보다 메모리를 덜 쓴다.
 
 ### 6.1 겹치는 view에 쓰면 검사를 빠져나간다
 
@@ -350,13 +350,13 @@ win.add_(1) 뒤 sig: [1.0, 3.0, 5.0, 6.0, 7.0, 8.0, 8.0, 8.0]
 w.copy_(arange(10)) 뒤 a: [0.0, 2.0, 4.0, 6.0, 8.0, 9.0]
 ```
 
-`win.add_(1)`은 오류 없이 실행된다. 결과는 "각 원소에 1을 더한다"가 아니다. 원소마다 자기를 포함하는 창의 개수만큼 더해졌다. `sig[2]`는 창 3개에 들어 있으므로 2 + 3 = 5가 되었고, 양 끝 원소는 창 1개에만 들어 있어 1만 늘었다.
+`win.add_(1)`은 오류 없이 실행된다. 결과는 "각 원소에 1을 더한다"와 다르다. 원소마다 자기를 포함하는 창의 개수만큼 더해졌다. `sig[2]`는 창 3개에 들어 있으므로 2 + 3 = 5가 되었고, 양 끝 원소는 창 1개에만 들어 있어 1만 늘었다.
 
-`copy_`는 더 나쁘다. `a[1]`에는 `w[0, 1] = 1`과 `w[1, 0] = 2`가 모두 쓰이고, 결과에는 2가 남았다. 어느 값이 남는지는 커널이 원소를 쓰는 순서에 달려 있다. 이 순서는 문서가 보장하지 않으며, 멀티스레드 CPU 커널이나 GPU에서는 실행마다 달라질 수 있다(이 실험은 1회 실행 결과이다).
+`copy_`는 더 나쁘다. `a[1]`에는 `w[0, 1] = 1`과 `w[1, 0] = 2`가 모두 쓰이고, 결과에는 2가 남았다. 어느 값이 남는지는 커널이 원소를 쓰는 순서에 달려 있다. 이 순서는 문서가 보장하지 않으며 멀티스레드 CPU 커널이나 GPU에서는 실행마다 달라질 수 있다(이 실험은 1회 실행 결과이다).
 
-검사를 빠져나가는 이유는 겹침 판정 함수의 반환값에 있다. `ATen/MemoryOverlap.h`의 `MemOverlap`은 `No`, `Yes`, `TooHard` 세 값이다. 헤더 주석은 `TooHard`를 "겹칠 수도 있지만 계산 비용이 너무 크다"로 설명한다. 위 출력에서 `expand`는 1(`Yes`)로 판정되어 막혔고, 슬라이딩 윈도는 2(`TooHard`)로 판정되었다. in-place 연산은 `Yes`일 때만 오류를 낸다. 즉 stride 0 같은 명백한 경우만 잡고, 일반적인 겹침은 검사하지 않는다.
+검사를 빠져나가는 이유는 겹침 판정 함수의 반환값에 있다. `ATen/MemoryOverlap.h`의 `MemOverlap`은 `No`, `Yes`, `TooHard` 세 값이다. 헤더 주석은 `TooHard`를 "겹칠 수도 있지만 계산 비용이 너무 크다"라고 설명한다. 위 출력에서 `expand`는 1(`Yes`)로 판정되어 막혔고, 슬라이딩 윈도는 2(`TooHard`)로 판정되었다. in-place 연산은 `Yes`일 때만 오류를 낸다. 즉 stride 0 같은 명백한 경우만 잡고, 일반적인 겹침은 검사하지 않는다.
 
-[torch.as_strided 문서](https://docs.pytorch.org/docs/stable/generated/torch.as_strided.html)의 경고도 같은 내용이다. 겹치는 view에 대한 in-place 연산은 동작이 정의되지 않으며 오류가 나지 않을 수도 있다고 적는다. 슬라이딩 윈도에서 값을 고쳐야 한다면 창을 `clone()`한 뒤 고치거나, 창이 아닌 원본 신호를 수정한다.
+[torch.as_strided 문서](https://docs.pytorch.org/docs/stable/generated/torch.as_strided.html)도 같은 내용을 경고한다. 겹치는 view에 in-place 연산을 하면 동작이 정의되지 않으며 오류가 나지 않을 수도 있다고 적는다. 슬라이딩 윈도에서 값을 고쳐야 한다면 창을 `clone()`한 뒤 고치거나, 창이 아닌 원본 신호를 수정한다.
 
 ### 6.2 그 밖의 검사
 
@@ -384,7 +384,7 @@ x[1:] += x[:-1] -> unsupported operation: some elements of the input tensor and 
 clone 뒤: [1.0, 2.0, 2.0, 2.0, 2.0, 2.0]
 ```
 
-storage 범위를 넘는 view는 만들 때 막힌다. 필요한 크기(64바이트)가 storage(32바이트)보다 크다는 메시지이다. 입력과 출력이 부분적으로 겹치는 경우(`x[1:] += x[:-1]`)도 `assert_no_partial_overlap` 계열 검사가 막는다. 검사가 빠지는 곳은 출력 텐서 하나의 내부 겹침이 `TooHard`로 판정되는 경우이다.
+storage 범위를 넘는 view는 만들 때 막힌다. 필요한 크기(64바이트)가 storage(32바이트)보다 크다는 메시지이다. 입력과 출력이 부분적으로 겹치는 경우(`x[1:] += x[:-1]`)도 `assert_no_partial_overlap` 계열 검사가 막는다. 검사가 빠지는 것은 출력 텐서 하나의 내부 겹침이 `TooHard`로 판정되는 경우이다.
 
 ## 7. storage 공유가 torch.save에 미치는 영향
 
@@ -423,9 +423,9 @@ head.contiguous()  numel=   10000  파일=  4.002 MB
 
 원소 1만 개짜리 `head`를 저장한 파일이 원소 100만 개짜리 `big`과 같은 4.002 MB이다. `clone()`으로 분리해야 0.042 MB가 된다. `head.contiguous()`는 여전히 4 MB이다. 앞 10행은 원래 contiguous이므로 `contiguous()`가 복사 없이 자기 자신을 돌려주기 때문이다.
 
-원인은 `torch/serialization.py`의 `_save`에 있다. 피클러의 `persistent_id`는 텐서를 직렬화할 때 텐서 자체가 아니라 그 storage를 키로 등록하고, 마지막에 등록된 storage마다 `storage.nbytes()` 바이트 전체를 zip 파일의 `data/<key>` 레코드로 쓴다. 텐서 쪽에는 storage 키와 (offset, size, stride)만 피클로 남는다. 그래서 storage의 어느 부분을 쓰는지와 상관없이 storage 전체가 저장된다.
+원인은 `torch/serialization.py`의 `_save`에 있다. 피클러의 `persistent_id`는 텐서를 직렬화할 때 텐서 자체가 아니라 그 storage를 키로 등록한다. 마지막에는 등록된 storage마다 `storage.nbytes()` 바이트 전체를 zip 파일의 `data/<key>` 레코드로 쓴다. 텐서 쪽에는 storage 키와 (offset, size, stride)만 피클로 남는다. 그래서 storage의 어느 부분을 쓰는지와 상관없이 storage 전체가 저장된다.
 
-같은 storage를 공유하는 텐서 여러 개를 함께 저장하면 storage는 한 번만 쓰인다(마지막 두 줄). 불러온 뒤에도 두 텐서는 같은 storage를 공유하고, `b`는 offset 990000에서 시작한다. 이 동작은 공유 관계를 보존한다는 장점이 있다. 반대로 큰 텐서의 일부만 체크포인트나 캐시로 남기려는 경우, 예를 들어 임베딩 행렬 일부나 배치에서 뽑은 샘플 몇 개를 저장하는 경우에는 파일이 예상보다 커진다. [Saving and loading tensors preserves views](https://docs.pytorch.org/docs/stable/notes/serialization.html#saving-and-loading-tensors-preserves-views) 문서 절이 같은 동작과 `clone()` 해결법을 설명한다.
+같은 storage를 공유하는 텐서 여러 개를 함께 저장하면 storage는 한 번만 쓰인다(마지막 두 줄). 불러온 뒤에도 두 텐서는 같은 storage를 공유하고, `b`는 offset 990000에서 시작한다. 이 동작은 공유 관계를 보존한다는 장점이 있다. 반대로 임베딩 행렬 일부나 배치에서 뽑은 샘플 몇 개처럼, 큰 텐서의 일부만 체크포인트나 캐시로 남기려는 경우에는 파일이 예상보다 커진다. [Saving and loading tensors preserves views](https://docs.pytorch.org/docs/stable/notes/serialization.html#saving-and-loading-tensors-preserves-views) 문서 절이 같은 동작과 `clone()` 해결법을 설명한다.
 
 ## 8. 측정: view는 크기와 무관하고 복사는 크기에 비례한다
 
@@ -464,7 +464,7 @@ cuda 256x256 transpose=5.86us | slice=8.71us | expand=11.79us | t().contiguous()
 cuda 2048x2048 transpose=6.09us | slice=9.85us | expand=12.04us | t().contiguous()=240.41us | clone()=136.06us
 ```
 
-측정 조건은 다음과 같다. `torch.utils.benchmark.Timer`의 `blocked_autorange(min_run_time=0.3)`으로 0.3초 이상 반복하고 중앙값을 적었다. CPU는 `torch.set_num_threads(1)`로 1스레드, CUDA는 RTX 3060에서 매 호출 뒤 `torch.cuda.synchronize()`를 포함했다. 공용 실험실 잠금 모드로 실행했다. `expand` 항목은 `x[:1]` 슬라이싱 시간도 포함한다.
+측정 조건은 다음과 같다. `torch.utils.benchmark.Timer`의 `blocked_autorange(min_run_time=0.3)`으로 0.3초 이상 반복하고 중앙값을 적었다. CPU는 `torch.set_num_threads(1)`로 1스레드, CUDA는 RTX 3060에서 매 호출 뒤 `torch.cuda.synchronize()`를 포함했다. 다른 GPU 작업과 겹치지 않게 실행했다. `expand` 항목은 `x[:1]` 슬라이싱 시간도 포함한다.
 
 | 연산 | CPU 32² | CPU 256² | CPU 2048² | CUDA 32² | CUDA 256² | CUDA 2048² |
 |---|---|---|---|---|---|---|
@@ -479,7 +479,7 @@ _그림 3. view 연산(파랑·주황·초록)은 행렬이 4096배 커져도 �
 
 view 연산 세 개는 원소가 1,024개에서 4,194,304개로 4096배 늘어도 CPU에서 1.6~4.2 µs 안에 머문다. 이 시간은 파이썬 호출과 새 `TensorImpl` 객체를 만드는 비용이다. CUDA 쪽도 6~12 µs로 크기와 무관하다. view 연산은 GPU 커널을 띄우지 않으므로, 이 값의 대부분은 함께 잰 `synchronize()` 호출 비용으로 보인다.
 
-복사는 크기에 비례한다. 2048² 행렬에서 CPU `clone()`은 1.16 ms, `t().contiguous()`는 6.44 ms이다. 같은 양을 복사하는데 전치 복사가 5.5배 느린 이유는 메모리 접근 순서이다. `clone()`은 storage를 앞에서부터 순서대로 읽지만, 전치된 텐서를 contiguous로 만들려면 stride 2048(8 KB 간격)로 건너뛰며 읽어야 해서 캐시를 잘 쓰지 못한다. 이 비용은 [다음 글]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 요소별 연산·행렬곱으로 넓혀 측정한다. GPU에서는 같은 비율이 1.8배(240 µs 대 136 µs)로 줄었다.
+복사는 크기에 비례한다. 2048² 행렬에서 CPU `clone()`은 1.16 ms, `t().contiguous()`는 6.44 ms이다. 같은 양을 복사하는데도 전치 복사가 5.5배 느린 이유는 메모리 접근 순서에 있다. `clone()`은 storage를 앞에서부터 순서대로 읽지만, 전치된 텐서를 contiguous로 만들려면 stride 2048(8 KB 간격)로 건너뛰며 읽어야 해서 캐시를 잘 쓰지 못한다. 이 비용은 [다음 글]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 요소별 연산·행렬곱으로 넓혀 측정한다. GPU에서는 같은 비율이 1.8배(240 µs 대 136 µs)로 줄었다.
 
 ## 9. 함정과 체크리스트
 
