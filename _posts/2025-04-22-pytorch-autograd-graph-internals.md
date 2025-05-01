@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Autograd 계산 그래프 따라가기: grad_fn, next_functions, 버전 카운터"
 date: 2025-04-22 23:06:00 +0900
+last_modified_at: 2025-05-01 23:32:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, autograd, grad-fn, computational-graph, version-counter, inplace, saved-tensors, inference-mode]
 description: "loss.backward()가 도는 그래프를 grad_fn과 next_functions로 직접 꺼내 보고, 노드가 저장한 텐서와 버전 카운터로 in-place 오류가 나는 이유를 확인한다. backward 엔진의 실행 순서와 no_grad·inference_mode의 차이도 실험으로 정리한다."
