@@ -11,9 +11,9 @@ description: "config 문자열로 모델 클래스를 찾는 레지스트리를 
 > - **다루는 API**: `type`, `__prepare__`, `__set_name__`, `__init_subclass__`, `importlib.metadata.entry_points`, `torchvision.models.get_model`
 {: .prompt-tip }
 
-> 학습 스크립트가 YAML의 `backbone: resnet50`을 읽어 모델을 만든다. 새 백본 파일을 추가하고 이름까지 맞췄는데 `KeyError: 'convnext_t'`가 난다. 클래스는 분명히 `@register`로 등록했다. 원인은 그 파일을 아무도 import 하지 않았다는 데 있다.
+> 학습 스크립트가 YAML의 `backbone: resnet50`을 읽어 모델을 만든다. 새 백본 파일을 추가하고 이름까지 맞췄는데 `KeyError: 'convnext_t'`가 난다. 클래스는 분명히 `@register`로 등록했다. 그 파일을 아무도 import 하지 않은 것이 원인이다.
 
-문자열 이름으로 클래스를 찾는 레지스트리(registry)는 timm, mmengine, Hugging Face Transformers, torchvision이 모두 쓰는 패턴이다. 만드는 방법은 데코레이터, `__init_subclass__`, 메타클래스(metaclass) 세 가지이다. 세 방법은 클래스 생성 과정의 서로 다른 단계에 끼어든다. 이 글은 클래스 생성 순서를 먼저 출력해 보고, 세 방식을 같은 문제에 적용한 뒤, 실전 레지스트리와 함정을 정리한다.
+문자열 이름으로 클래스를 찾는 레지스트리(registry)는 timm, mmengine, Hugging Face Transformers, torchvision이 모두 쓰는 패턴이다. 만드는 방법은 데코레이터, `__init_subclass__`, 메타클래스(metaclass) 세 가지이다. 세 방법은 클래스 생성 과정의 서로 다른 단계에 끼어든다. 이 글에서는 클래스 생성 순서를 먼저 출력해 보고 세 방식을 같은 문제에 적용한 뒤, 실전 레지스트리와 함정을 정리한다.
 
 ## 1. 클래스 문이 실행될 때 일어나는 일
 
@@ -24,7 +24,7 @@ description: "config 문자열로 모델 클래스를 찾는 레지스트리를 
 3. 클래스 본문을 그 네임스페이스에서 실행한다.
 4. `metaclass(name, bases, namespace, **kwargs)`를 호출한다. 이 호출이 `__new__`와 `__init__`으로 이어진다.
 
-`type.__new__`는 클래스 객체를 만든 직후 두 가지 일을 더 한다. 네임스페이스의 속성마다 `__set_name__`을 부르고, 부모 클래스의 `__init_subclass__`를 부른다. 아래 스크립트는 각 훅에 `print`를 넣어 순서를 확인한다.
+`type.__new__`는 클래스 객체를 만든 직후 두 가지 일을 더 한다. 네임스페이스의 속성마다 `__set_name__`을 부르고 부모 클래스의 `__init_subclass__`를 부른다. 아래 스크립트는 각 훅에 `print`를 넣어 순서를 확인한다.
 
 ```python
 # 01_class_creation.py
@@ -88,7 +88,7 @@ type(Child) = <class '__main__.TraceMeta'>
 
 출력에서 네 가지를 읽을 수 있다.
 
-- `Base`를 정의할 때는 `[5]`가 없다. `__init_subclass__`는 그것을 정의한 클래스 자신에게는 불리지 않고, 하위 클래스가 생길 때만 불린다.
+- `Base`를 정의할 때는 `[5]`가 없다. `__init_subclass__`는 이 메서드를 정의한 클래스 자신에게는 불리지 않고 하위 클래스가 생길 때만 불린다.
 - `[4]`와 `[5]`는 `[6]`보다 먼저 찍힌다. 두 훅 모두 `type.__new__` 안에서 호출된다는 뜻이다. CPython에서는 `Objects/typeobject.c`의 `type_new_impl`이 `type_new_set_names()`와 `type_new_init_subclass()`를 차례로 부른다.
 - 클래스 머리의 키워드 인자 `tag="x"`는 `__prepare__`, `__new__`를 거쳐 `__init_subclass__`까지 그대로 전달된다. 이 경로 덕분에 `class ResNet50(Backbone, name="resnet50")` 같은 문법이 가능하다.
 - `type(name, bases, ns)`를 직접 불러도 같은 클래스가 생긴다. `class` 문은 이 호출을 감싼 문법이다.
@@ -100,7 +100,7 @@ _그림 1. class 문 하나가 실행될 때의 호출 순서와 세 레지스�
 
 ## 2. 세 방식으로 같은 레지스트리 만들기
 
-같은 일, 즉 "이름 → 클래스" dict 채우기를 세 방식으로 구현했다.
+"이름 → 클래스" dict를 채우는 같은 일을 세 방식으로 구현했다.
 
 ```python
 # 02_three_ways.py
@@ -170,11 +170,11 @@ Bad 생성 성공, type = RegistryMeta / 등록: True
 
 - **데코레이터**는 붙인 클래스만 등록한다. 클래스뿐 아니라 함수도 등록할 수 있다. torchvision과 timm은 클래스가 아니라 빌더 함수(`def resnet50(**kwargs)`)를 등록하는데, 이 방식은 데코레이터로만 가능하다.
 - **`__init_subclass__`**는 기반 클래스를 상속하기만 하면 등록한다. 등록을 잊을 수 없다는 장점이 있다. 반대로 중간 클래스(`ConvBase`)까지 등록되지 않게 `name is not None` 같은 조건을 넣어야 한다.
-- **메타클래스**는 하위 클래스의 `type()` 자체를 바꾼다. `type(EfficientNetB0)`가 `RegistryMeta`가 되고, 이후 그 클래스 계층에 들어오는 모든 클래스가 이 메타클래스를 따라야 한다. `Bad`는 `nn.Module`과 섞어도 성공했는데, `nn.Module`의 메타클래스가 평범한 `type`이기 때문이다. 메타클래스가 따로 있는 기반 클래스와 섞으면 4장에서 보듯 충돌한다.
+- **메타클래스**는 하위 클래스의 `type()` 자체를 바꾼다. `type(EfficientNetB0)`가 `RegistryMeta`가 되고 이후 그 클래스 계층에 들어오는 모든 클래스가 이 메타클래스를 따라야 한다. `Bad`는 `nn.Module`과 섞어도 성공했는데, `nn.Module`의 메타클래스가 평범한 `type`이기 때문이다. 메타클래스가 따로 있는 기반 클래스와 섞으면 4장에서 보듯 충돌한다.
 
-PEP 487은 `__init_subclass__`와 `__set_name__`을 도입하면서 메타클래스를 쓰던 흔한 용도 대부분을 메타클래스 없이 처리하는 것을 동기로 든다. 하위 클래스 등록은 PEP가 직접 드는 예시이다. 메타클래스가 꼭 필요한 경우는 `__prepare__`로 네임스페이스 자체를 바꾸거나(Enum이 이름 중복을 막는 방식), `__instancecheck__`처럼 클래스 객체의 동작을 바꿀 때이다. PyTorch의 `nn.Parameter`가 메타클래스 `_ParameterMeta`를 쓰는 이유는 후자이다. 이 메타클래스는 `isinstance(t, Parameter)`가 `_is_param` 플래그를 가진 일반 텐서에도 참을 돌려준다(`torch/nn/parameter.py`).
+PEP 487이 `__init_subclass__`와 `__set_name__`을 도입하면서 든 동기는 메타클래스를 쓰던 흔한 용도 대부분을 메타클래스 없이 처리하는 것이다. 하위 클래스 등록은 PEP가 직접 드는 예시이다. 메타클래스가 꼭 필요한 경우는 `__prepare__`로 네임스페이스 자체를 바꾸거나(Enum이 이름 중복을 막는 방식), `__instancecheck__`처럼 클래스 객체의 동작을 바꿀 때이다. PyTorch의 `nn.Parameter`가 메타클래스 `_ParameterMeta`를 쓰는 것은 후자에 해당한다. 이 메타클래스 덕분에 `isinstance(t, Parameter)`는 `_is_param` 플래그를 가진 일반 텐서에도 참을 돌려준다(`torch/nn/parameter.py`).
 
-세 방식이 클래스 정의 시간에 주는 차이도 재 보았다. 각 방식으로 `nn.Module` 하위 클래스를 5000번 정의하고, 6번 반복 중 첫 회를 버린 5회의 중앙값을 적었다(`timeit`, 잠금 모드, CPU).
+방식에 따라 클래스 정의 시간이 얼마나 다른지도 재 보았다. 각 방식으로 `nn.Module` 하위 클래스를 5000번 정의하는 측정을 6번 반복하고, 첫 회를 버린 5회의 중앙값을 적었다(`timeit`, 다른 측정과 겹치지 않게 실행, CPU).
 
 ```python
 # 08_bench.py (setup 부분은 줄임: 위 02번 코드와 같은 Base, RegistryMeta, register를 정의)
@@ -210,13 +210,13 @@ dict 조회(1000개 중)          21.34 ns/회
 | `__init_subclass__` | 4.56 µs | ⑤ `type.__new__` 안 | 불가 | `type` |
 | 메타클래스 | 5.56 µs | ③ `__new__` | 불가 | 사용자 메타클래스 |
 
-차이는 µs 단위이고 min·max 범위가 서로 겹친다. "일반 클래스"가 데코레이터보다 느리게 나온 것도 상속 단계가 하나 더 있는 `Plain`을 부모로 쓴 영향과 측정 잡음으로 보인다. 모델 클래스는 수십~수백 개이므로 정의 비용은 선택 기준이 되지 못한다. 조회는 dict 한 번(21 ns)이라 학습 루프 바깥에서 한 번 부르는 비용도 무시할 수 있다. 선택 기준은 성능이 아니라 위 표의 오른쪽 세 열이다.
+차이는 µs 단위이고 min·max 범위가 서로 겹친다. "일반 클래스"가 데코레이터보다 느리게 나온 것도 상속 단계가 하나 더 있는 `Plain`을 부모로 쓴 영향과 측정 잡음으로 보인다. 모델 클래스는 수십~수백 개이므로 정의 비용은 선택 기준이 되지 못한다. 조회는 dict 한 번(21 ns)이라 학습 루프 바깥에서 한 번 부르는 비용도 무시할 수 있다. 방식은 위 표의 오른쪽 세 열을 보고 고른다.
 
 ## 3. 실전: config로 백본을 만드는 레지스트리
 
 실제로 쓰려면 dict 하나로는 부족하다. 다음 네 가지를 더했다.
 
-- 중복 이름 오류: 다른 파일에서 같은 이름을 등록하면 어느 클래스가 이겼는지 알 수 없게 된다.
+- 중복 이름 오류: 다른 파일에서 같은 이름을 등록하면 어느 클래스가 남았는지 알 수 없게 된다.
 - 별칭(alias)과 대소문자 무시: config에 `R50`이라고 써도 찾는다.
 - 오타 힌트: 없는 이름이면 `difflib`으로 비슷한 이름을 알려 준다.
 - kwargs 검증: `inspect.signature`로 생성자가 받지 않는 키를 미리 잡는다. 오타 난 키가 `**kwargs`에 조용히 묻히는 일을 막는다.
@@ -321,13 +321,13 @@ TypeError -> ViTSmall(img_size=224, patch=16, dim=384): 모르는 인자 ['patch
 KeyError -> "backbone: 'resnet50'은 이미 __main__.ResNet50로 등록돼 있다"
 ```
 
-`patch_size`는 실제 인자 이름 `patch`의 흔한 오타이다. 생성자가 `**kwargs`를 받는 클래스였다면 이 키는 오류 없이 버려지고, 학습은 패치 크기 16으로 돌았을 것이다. 검증은 `**kwargs`가 없을 때만 하도록 했다. `KeyError` 메시지에 따옴표가 붙는 것은 `KeyError.__str__`이 인자를 `repr`로 출력하기 때문이다.
+`patch_size`는 실제 인자 이름 `patch`의 흔한 오타이다. 생성자가 `**kwargs`를 받는 클래스였다면 이 키는 오류 없이 버려지고 학습은 패치 크기 16으로 돌았을 것이다. 검증은 `**kwargs`가 없을 때만 하도록 했다. `KeyError` 메시지에 따옴표가 붙는 것은 `KeyError.__str__`이 인자를 `repr`로 출력하기 때문이다.
 
 ## 4. 함정
 
 ### 4.1 등록은 import 될 때 일어난다
 
-데코레이터, `__init_subclass__`, 메타클래스 모두 클래스 문이 실행될 때 등록한다. 클래스 문은 모듈이 import 될 때 실행된다. 따라서 모델 파일을 import 하지 않으면 레지스트리는 비어 있다. 도입부의 `KeyError`가 이 경우이다. 아래 실험은 패키지 `mylib/models/{resnet,vit}.py`가 각각 백본을 하나씩 등록하는 구조에서, 레지스트리가 채워지는 세 경로를 차례로 보인다. 세 번째 경로를 위해 `plugin_site/`에 가짜 배포 메타데이터(`myplugin-0.1.dist-info/entry_points.txt`)를 두었다.
+데코레이터, `__init_subclass__`, 메타클래스 모두 클래스 문이 실행될 때 등록한다. 클래스 문은 모듈이 import 될 때 실행된다. 따라서 모델 파일을 import 하지 않으면 레지스트리는 비어 있다. 도입부의 `KeyError`가 이 경우이다. 아래 실험에서는 패키지 `mylib/models/{resnet,vit}.py`가 각각 백본을 하나씩 등록한다. 이 구조에서 레지스트리가 채워지는 세 경로를 차례로 확인한다. 세 번째 경로에 쓰려고 `plugin_site/`에 가짜 배포 메타데이터(`myplugin-0.1.dist-info/entry_points.txt`)를 두었다.
 
 ```text
 # plugin_site/myplugin-0.1.dist-info/entry_points.txt
@@ -384,14 +384,14 @@ print("  ", BACKBONES)
 
 3)에서 `resnet` 모듈은 다시 실행되지 않았다. 이미 `sys.modules`에 있는 모듈은 `import_module`이 캐시를 돌려주므로 중복 등록 오류가 나지 않는다. 세 경로는 실제 라이브러리에서 다음과 같이 쓰인다.
 
-- 명시적 import: `torchvision/models/__init__.py`가 `from .resnet import *`처럼 모든 모델 모듈을 나열한다. `import torchvision`만 해도 121개 모델이 등록되는 이유이다(5장).
+- 명시적 import: `torchvision/models/__init__.py`가 `from .resnet import *`처럼 모든 모델 모듈을 나열한다. 그래서 `import torchvision`만 해도 121개 모델이 등록된다(5장).
 - 패키지 순회: `torch/_dynamo/utils.py`의 `import_submodule()`은 디렉터리의 `.py` 파일을 정렬해 모두 import 한다. `torch._dynamo` 백엔드 레지스트리가 이 함수로 `backends/` 아래 모듈을 불러온다.
 - entry points: 패키지 메타데이터에 그룹 이름으로 진입점을 적어 두면, 그 패키지를 import 하지 않고도 이름과 위치를 알 수 있다. `torch._dynamo`가 `torch_dynamo_backends` 그룹으로 외부 컴파일러 백엔드를 찾는다. 실제 패키지는 `pyproject.toml`의 `[project.entry-points."torch_dynamo_backends"]` 표에 적는다.
 
 ![import 시점 등록](/assets/img/posts/python-metaclass-registry/import-time-registration.webp)
 _그림 2. build()가 이름을 찾으려면 등록 코드가 들어 있는 모듈이 먼저 import 되어 있어야 한다. 그 모듈을 불러오는 세 경로와 실제 사용처이다. (출처: 직접 작성)_
 
-모든 모델을 미리 import 하면 시작이 느려진다. `torch._dynamo`는 이를 피하려고 처음 문자열 조회가 들어올 때까지 import를 미룬다. `torch/_dynamo/backends/registry.py`의 `lookup_backend()`는 이름이 `_BACKENDS`에 없으면 `_lazy_import()`를 부르고, 이 함수는 `functools.cache`로 한 번만 실행된다. 그 비용을 재 보았다(잠금 모드, 1회 실행).
+모든 모델을 미리 import 하면 시작이 느려진다. `torch._dynamo`는 이를 피하려고 처음 문자열 조회가 들어올 때까지 import를 미룬다. `torch/_dynamo/backends/registry.py`의 `lookup_backend()`는 이름이 `_BACKENDS`에 없으면 `_lazy_import()`를 부르고, 이 함수는 `functools.cache`로 한 번만 실행된다. 그 비용을 재 보았다(다른 측정과 겹치지 않게 1회 실행).
 
 ```python
 # 09_lazy_cost.py
@@ -414,11 +414,11 @@ import torch: 4.45 s, 등록된 백엔드: 0
 두 번째 lookup: 2.0 us
 ```
 
-`import torch` 직후 백엔드 레지스트리는 비어 있다. 첫 조회 한 번에 모듈 407개가 import 되며 1.24초가 걸렸고, 두 번째 조회는 2.0 µs였다. 1회 측정이라 절대값보다 자릿수 차이로 읽어야 한다. 레지스트리가 커지면 "언제 import 하는가"가 설계 문제가 된다는 사례이다.
+`import torch` 직후 백엔드 레지스트리는 비어 있다. 첫 조회 한 번에 모듈 407개가 import 되며 1.24초가 걸렸고, 두 번째 조회는 2.0 µs였다. 1회 측정이라 절대값보다 자릿수 차이로 읽어야 한다. 이처럼 레지스트리가 커지면 "언제 import 하는가"가 설계 문제가 된다.
 
 ### 4.2 메타클래스 충돌
 
-파생 클래스의 메타클래스는 모든 부모의 메타클래스의 하위 클래스여야 한다. 그렇지 않으면 클래스를 만들 수 없다. 메타클래스 레지스트리가 위험한 이유가 여기에 있다.
+파생 클래스의 메타클래스는 모든 부모의 메타클래스의 하위 클래스여야 한다. 그렇지 않으면 클래스를 만들 수 없다. 메타클래스 레지스트리가 위험한 것은 이 때문이다.
 
 ```python
 # 05_metaclass_conflict.py
@@ -499,9 +499,9 @@ torch.Tensor + ABC -> TypeError: metaclass conflict: the metaclass of a derived 
 __init_subclass__ + ABC -> ABCMeta {'resnet50': <class '__main__.R50'>}
 ```
 
-`nn.Module`에 `ABC`를 섞는 것은 안전하다. `nn.Module`의 메타클래스가 `type`이고 `ABCMeta`가 `type`의 하위 클래스라서, `ABCMeta`가 그대로 승자가 된다. 문제는 메타클래스가 두 갈래로 갈라질 때 생긴다. 직접 만든 `RegistryMeta`와 `ABCMeta`는 서로의 하위가 아니므로 충돌한다. 텐서 하위 클래스도 같은 문제를 겪는다. `torch.Tensor`의 메타클래스는 C로 구현된 `torch._C._TensorMeta`라서 `ABC`와 섞으면 같은 `TypeError`가 난다.
+`nn.Module`에 `ABC`를 섞는 것은 안전하다. `nn.Module`의 메타클래스가 `type`이고 `ABCMeta`가 `type`의 하위 클래스라서 `ABCMeta`가 그대로 선택된다. 문제는 메타클래스가 두 갈래로 갈라질 때 생긴다. 직접 만든 `RegistryMeta`와 `ABCMeta`는 서로의 하위가 아니므로 충돌한다. 텐서 하위 클래스도 같은 문제를 겪는다. `torch.Tensor`의 메타클래스는 C로 구현된 `torch._C._TensorMeta`라서 `ABC`와 섞으면 같은 `TypeError`가 난다.
 
-해결은 두 메타클래스를 모두 상속한 메타클래스를 만드는 것이다. `_ParameterMeta`가 `_TensorMeta`를 상속하는 것도 같은 이유이다. 하지만 메타클래스를 쓰는 라이브러리가 하나 더 들어올 때마다 이 조합을 만들어야 한다. `__init_subclass__` 방식은 메타클래스를 늘리지 않으므로 이 문제가 처음부터 없다.
+두 메타클래스를 모두 상속한 메타클래스를 만들면 해결된다. `_ParameterMeta`가 `_TensorMeta`를 상속하는 것도 같은 이유이다. 하지만 메타클래스를 쓰는 라이브러리가 하나 더 들어올 때마다 이 조합을 만들어야 한다. `__init_subclass__` 방식은 메타클래스를 늘리지 않으므로 이 문제가 처음부터 없다.
 
 ### 4.3 pickle, 체크포인트, reload
 
@@ -562,7 +562,7 @@ reload -> "backbone: 'resnet50'은 이미 mylib.models.resnet.ResNet50로 등록
 
 - `type()`으로 동적으로 만든 클래스는 `__qualname__`과 같은 이름으로 모듈 전역에 있어야 pickle 된다. `Conv64`는 우연히 이름이 맞아서 통과했고, `Conv32`는 전역 이름이 `Tmp`라서 실패했다. spawn 방식 DataLoader worker나 `torch.multiprocessing`으로 넘기는 객체가 이런 클래스라면 같은 오류가 난다.
 - 모델 객체를 통째로 `torch.save` 하면 클래스 경로가 파일에 들어간다. PyTorch 2.6부터 `torch.load`의 `weights_only` 기본값이 `True`라서 이런 파일은 기본 설정으로 읽히지 않는다. 체크포인트에는 `state_dict`와 레지스트리 config(`{"type": ..., ...}`)만 넣고, 불러올 때 `build()`로 다시 만드는 편이 안전하다. 클래스 파일 위치가 바뀌어도 레지스트리 이름만 유지하면 된다.
-- `importlib.reload`나 노트북 셀 재실행은 클래스 문을 다시 실행한다. 메시지의 `ResNet50`은 이름은 같지만 이전 실행에서 만든 다른 클래스 객체이다. 개발 중에는 `register(..., force=True)`로 덮어쓰거나, 같은 `__module__`·`__qualname__`이면 덮어쓰게 허용하는 방법이 있다. timm은 중복 이름을 경고만 하고 덮어쓰고, mmengine은 `force=True`가 아니면 `KeyError`를 낸다.
+- `importlib.reload`나 노트북 셀 재실행은 클래스 문을 다시 실행한다. 메시지의 `ResNet50`은 이름은 같지만 이전 실행에서 만든 다른 클래스 객체이다. 개발 중에는 `register(..., force=True)`로 덮어쓰거나, 같은 `__module__`·`__qualname__`이면 덮어쓰게 허용하는 방법이 있다. timm은 중복 이름에 경고만 내고 덮어쓰며, mmengine은 `force=True`가 아니면 `KeyError`를 낸다.
 
 ## 5. 실제 라이브러리의 레지스트리
 
@@ -601,7 +601,7 @@ ValueError -> An entry is already registered under the name 'resnet50'.
 
 ### 5.2 torch._dynamo: 지연 import와 entry points
 
-`torch.compile(backend="inductor")`의 문자열도 레지스트리로 찾는다. `torch/_dynamo/backends/registry.py`의 `register_backend`는 데코레이터이고, 이름 → 함수(`_COMPILER_FNS`)와 이름 → entry point(`_BACKENDS`) 두 dict를 관리한다. 중복은 `assert name not in _COMPILER_FNS`로 막는다.
+`torch.compile(backend="inductor")`에 넘긴 문자열도 레지스트리에서 찾는다. `torch/_dynamo/backends/registry.py`의 `register_backend`는 데코레이터이고, 이름 → 함수(`_COMPILER_FNS`)와 이름 → entry point(`_BACKENDS`) 두 dict를 관리한다. 중복은 `assert name not in _COMPILER_FNS`로 막는다.
 
 ```python
 # 07_real_libs.py (뒷부분)
@@ -634,7 +634,7 @@ debug 포함 개수  : 23
 
 - timm의 `register_model`은 `fn.__name__`을 키로 `_model_entrypoints`에 함수를 넣는다. 모듈 이름, 사전학습 설정(`default_cfgs`), 태그 목록도 함께 기록한다. `create_model("resnet50.a1_in1k")`의 `.a1_in1k`는 사전학습 태그이다. `split_model_name_tag()`가 `split('.', 1)`로 떼어 낸 뒤 `model_entrypoint()`가 아키텍처 이름으로 함수를 찾는다.
 - mmengine의 `Registry`는 `parent`와 `scope`로 계층을 만든다. `get("mmdet.ResNet")`처럼 범위가 붙은 이름은 다른 패키지의 레지스트리로 넘어간다. `build_from_cfg()`는 `cfg`를 복사하고 `type`을 꺼내 `registry.get()`으로 찾은 뒤 나머지 키를 생성자에 넘긴다. `type`에 문자열 대신 클래스를 직접 넣어도 된다.
-- Transformers는 데코레이터를 쓰지 않는다. `modeling_auto.py`의 `MODEL_MAPPING_NAMES`는 `("clip", "CLIPModel")` 같은 문자열 쌍의 `OrderedDict`이다. `_LazyAutoMapping.__getitem__`은 config 클래스로 `model_type`을 찾고, 그때 처음 `transformers.models.<model_type>` 모듈을 import 해서 클래스를 꺼낸다. 수백 개 모델 파일을 `import transformers` 시점에 불러오지 않으려는 설계로, 4.1절의 import 문제를 이름표만 미리 적어 두는 방식으로 푼 것이다. 사용자 모델은 `AutoConfig.register("my-model", MyConfig)`와 `AutoModel.register(MyConfig, MyModel)`로 `_extra_content`에 추가한다.
+- Transformers는 데코레이터를 쓰지 않는다. `modeling_auto.py`의 `MODEL_MAPPING_NAMES`는 `("clip", "CLIPModel")` 같은 문자열 쌍의 `OrderedDict`이다. `_LazyAutoMapping.__getitem__`은 config 클래스로 `model_type`을 찾고, 그때 처음 `transformers.models.<model_type>` 모듈을 import 해서 클래스를 꺼낸다. 수백 개 모델 파일을 `import transformers` 시점에 불러오지 않으려는 설계이다. 4.1절의 import 문제를 이름표만 미리 적어 두는 방식으로 풀었다. 사용자 모델은 `AutoConfig.register("my-model", MyConfig)`와 `AutoModel.register(MyConfig, MyModel)`로 `_extra_content`에 추가한다.
 
 다섯 라이브러리 모두 메타클래스 레지스트리를 쓰지 않는다. 함수를 등록해야 하거나(빌더 함수), import 시점을 통제해야 하기 때문으로 보인다. 둘 다 메타클래스로는 풀리지 않는 요구이다.
 
