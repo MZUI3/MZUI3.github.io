@@ -427,7 +427,7 @@ head.contiguous()  numel=   10000  파일=  4.002 MB
 
 같은 storage를 공유하는 텐서 여러 개를 함께 저장하면 storage는 한 번만 쓰인다(마지막 두 줄). 불러온 뒤에도 두 텐서는 같은 storage를 공유하고, `b`는 offset 990000에서 시작한다. 이 동작은 공유 관계를 보존한다는 장점이 있다. 반대로 임베딩 행렬 일부나 배치에서 뽑은 샘플 몇 개처럼, 큰 텐서의 일부만 체크포인트나 캐시로 남기려는 경우에는 파일이 예상보다 커진다. [Saving and loading tensors preserves views](https://docs.pytorch.org/docs/stable/notes/serialization.html#saving-and-loading-tensors-preserves-views) 문서 절이 같은 동작과 `clone()` 해결법을 설명한다.
 
-## 8. 측정: view는 크기와 무관하고 복사는 크기에 비례한다
+## 8. 측정: view는 크기와 무관하고 복사는 크기에 따라 늘어난다
 
 view 연산이 정말 메타데이터만 바꾸는지 시간으로 확인한다. 정사각 FP32 행렬 세 크기에서 view 연산 셋과 복사 연산 둘을 잰다.
 
@@ -479,7 +479,7 @@ _그림 3. view 연산(파랑·주황·초록)은 행렬이 4096배 커져도 �
 
 view 연산 세 개는 원소가 1,024개에서 4,194,304개로 4096배 늘어도 CPU에서 1.6~4.2 µs 안에 머문다. 이 시간은 파이썬 호출과 새 `TensorImpl` 객체를 만드는 비용이다. CUDA 쪽도 6~12 µs로 크기와 무관하다. view 연산은 GPU 커널을 띄우지 않으므로, 이 값의 대부분은 함께 잰 `synchronize()` 호출 비용으로 보인다.
 
-복사는 크기에 비례한다. 2048² 행렬에서 CPU `clone()`은 1.16 ms, `t().contiguous()`는 6.44 ms이다. 같은 양을 복사하는데도 전치 복사가 5.5배 느린 이유는 메모리 접근 순서에 있다. `clone()`은 storage를 앞에서부터 순서대로 읽지만, 전치된 텐서를 contiguous로 만들려면 stride 2048(8 KB 간격)로 건너뛰며 읽어야 해서 캐시를 잘 쓰지 못한다. 이 비용은 [다음 글]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 요소별 연산·행렬곱으로 넓혀 측정한다. GPU에서는 같은 비율이 1.8배(240 µs 대 136 µs)로 줄었다.
+복사 시간은 크기에 따라 늘어난다. 2048² 행렬에서 CPU `clone()`은 1.16 ms, `t().contiguous()`는 6.44 ms이다. 같은 양을 복사하는데도 전치 복사가 5.5배 느린 이유는 메모리 접근 순서에 있다. `clone()`은 storage를 앞에서부터 순서대로 읽지만, 전치된 텐서를 contiguous로 만들려면 stride 2048(8 KB 간격)로 건너뛰며 읽어야 해서 캐시를 잘 쓰지 못한다. 이 비용은 [다음 글]({% post_url 2025-04-01-pytorch-contiguous-channels-last %})에서 요소별 연산·행렬곱으로 넓혀 측정한다. GPU에서는 같은 비율이 1.8배(240 µs 대 136 µs)로 줄었다.
 
 ## 9. 함정과 체크리스트
 
