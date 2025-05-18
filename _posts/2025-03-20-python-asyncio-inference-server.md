@@ -219,7 +219,7 @@ gather -> ['A', 'B']
 
 기본 실행기의 스레드 수는 `ThreadPoolExecutor`의 기본값 `min(32, os.cpu_count() + 4)`이다. 16스레드 CPU에서는 20개이다.
 
-스레드로 넘긴 작업이 루프를 막지 않으려면 그 작업이 GIL을 오래 잡지 않아야 한다. 1장 출력의 마지막 두 줄이 이 차이를 보여 준다. ResNet-18 추론을 스레드로 넘기면 하트비트 지연이 `asyncio.sleep`과 같은 수준으로 돌아온다. 순수 파이썬 루프를 넘기면 최대 지연이 6.2 ms 남는다. 순수 파이썬 루프는 바이트코드를 실행하는 동안 GIL을 잡고 있고, 루프 스레드는 switch interval(기본 5 ms)마다 GIL을 넘겨받을 기회를 기다려야 하기 때문이다. GIL 전환 방식은 [GIL 글]({% post_url 2025-03-04-python-gil-free-threading %})에서 다룬다.
+스레드로 넘긴 작업이 루프를 막지 않으려면 그 작업이 GIL을 오래 잡지 않아야 한다. 1장 출력에서 `to_thread`로 넘긴 두 줄이 이 차이를 보여 준다. ResNet-18 추론을 스레드로 넘기면 하트비트 지연이 `asyncio.sleep`과 같은 수준으로 돌아온다. 순수 파이썬 루프를 넘기면 최대 지연이 6.2 ms 남는다. 순수 파이썬 루프는 바이트코드를 실행하는 동안 GIL을 잡고 있고, 루프 스레드는 switch interval(기본 5 ms)마다 GIL을 넘겨받을 기회를 기다려야 하기 때문이다. GIL 전환 방식은 [GIL 글]({% post_url 2025-03-04-python-gil-free-threading %})에서 다룬다.
 
 PyTorch 연산이 GIL을 놓는 지점은 소스에서 확인할 수 있다. 파이썬 바인딩을 생성하는 `tools/autograd/gen_python_functions.py`는 각 연산의 디스패치 람다에 `pybind11::gil_scoped_release no_gil;`을 넣고 나서 C++ 연산을 부른다. CUDA 커널은 비동기로 큐에 들어가므로 GIL을 놓은 동안 CPU가 하는 일도 많지 않다. 다만 `nn.Module.__call__`, 훅 처리, `forward` 안의 파이썬 코드는 GIL을 잡고 실행된다. ResNet-18 정도의 모델에서는 그 비중이 작아 스레드로 충분했다.
 
@@ -669,7 +669,7 @@ GC 이후
 - Windows에서 밀리초 단위 타이머가 필요하면 `timeBeginPeriod(1)`을 고려한다. 측정할 때는 루프 타이머 해상도부터 확인한다.
 - 부하 테스트는 열린 부하로 하고, 지연은 예정 도착 시각부터 잰다.
 
-FastAPI 같은 프레임워크를 쓰면 엔드포인트를 `async def` 대신 일반 `def`로 선언하는 방법도 있다. FastAPI 문서는 일반 `def` 경로 함수를 외부 스레드 풀에서 실행한다고 설명한다. 이 방식은 4장의 `ThreadServer`에 해당한다. 루프는 막지 않지만 배치는 1이다. 이 환경에는 FastAPI를 설치하지 않았고 측정도 하지 않았다.
+FastAPI 같은 프레임워크를 쓰면 엔드포인트를 `async def` 대신 일반 `def`로 선언하는 방법도 있다. FastAPI 문서는 일반 `def` 경로 함수를 외부 스레드 풀에서 실행한다고 설명한다. 이 방식은 5장의 `ThreadServer`에 해당한다. 루프는 막지 않지만 배치는 1이다. 이 환경에는 FastAPI를 설치하지 않았고 측정도 하지 않았다.
 
 ## 8. 정리
 
