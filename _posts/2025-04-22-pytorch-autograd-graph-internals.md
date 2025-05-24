@@ -14,7 +14,7 @@ math: true
 
 > 활성화 함수를 `nn.ReLU(inplace=True)`로 바꿔 메모리를 아끼려 했더니 `loss.backward()`에서 "one of the variables needed for gradient computation has been modified by an inplace operation"이 났다. 같은 `ReLU(inplace=True)`가 `Linear` 바로 뒤에서는 문제가 없었고 `Sigmoid` 뒤에서만 터졌다. 오류 메시지에는 `SigmoidBackward0`과 "version 1; expected version 0"이 적혀 있다. 이 메시지를 읽으려면 autograd가 순전파 동안 무엇을 만들고 무엇을 저장해 두는지 알아야 한다.
 
-이 글은 `loss.backward()`가 도는 계산 그래프(computational graph)를 파이썬에서 직접 꺼내 본다. 노드가 무엇을 저장하는지, 그 저장값이 in-place 연산으로 바뀌었는지를 autograd가 어떻게 알아채는지, backward 엔진이 노드를 어떤 순서로 실행하는지를 차례로 확인한다. 마지막으로 순전파가 backward용으로 붙잡는 메모리를 `saved_tensors_hooks`로 재고, `detach`·`no_grad`·`inference_mode`를 비교한다.
+이 글에서는 `loss.backward()`가 도는 계산 그래프(computational graph)를 파이썬에서 직접 꺼내 본다. 노드가 무엇을 저장하는지, 그 저장값이 in-place 연산으로 바뀐 것을 autograd가 어떻게 알아채는지, backward 엔진이 노드를 어떤 순서로 실행하는지를 차례로 확인한다. 마지막으로 순전파가 backward용으로 붙잡는 메모리를 `saved_tensors_hooks`로 재고 `detach`·`no_grad`·`inference_mode`를 비교한다.
 
 ## 1. leaf와 non-leaf: grad_fn이 붙는 텐서
 
@@ -52,17 +52,17 @@ loss.grad = None
 경고: The .grad attribute of a Tensor that is not a leaf Tensor is being accessed. Its .grad attribute won't be popu ...
 ```
 
-출력에서 규칙 세 가지가 읽힌다.
+출력에서 규칙 세 가지가 보인다.
 
 - **leaf 텐서**는 사용자가 직접 만든 텐서이다. `requires_grad` 값과 관계없이 `grad_fn`이 `None`이고 `is_leaf`가 `True`이다. `requires_grad=False`인 `x`도 leaf이다.
-- **non-leaf 텐서**는 `requires_grad=True`인 텐서가 섞인 연산의 결과이다. `grad_fn`에 연산 이름 뒤에 `Backward0`이 붙은 노드가 들어간다. 숫자 0은 같은 연산의 backward 공식이 여러 개일 때 구분하는 번호이다(`derivatives.yaml`에서 생성되는 이름이다).
-- `.grad`는 기본으로 `requires_grad=True`인 leaf에만 채워진다. non-leaf의 gradient는 backward 중에 계산되었다가 버려진다. 남기려면 `retain_grad()`를 미리 불러야 하고, 부르지 않은 `loss.grad`는 `None`과 함께 경고를 낸다.
+- **non-leaf 텐서**는 `requires_grad=True`인 텐서가 섞인 연산의 결과이다. `grad_fn`에는 연산 이름 뒤에 `Backward0`이 붙은 노드가 들어간다. 숫자 0은 같은 연산의 backward 공식이 여러 개일 때 구분하는 번호이다(`derivatives.yaml`에서 생성되는 이름이다).
+- `.grad`는 기본으로 `requires_grad=True`인 leaf에만 채워진다. non-leaf의 gradient는 backward 중에 계산되었다가 버려진다. 남기려면 `retain_grad()`를 미리 불러야 한다. 이를 부르지 않은 `loss.grad`는 `None`이고 경고도 함께 나온다.
 
 `nn.Module`의 파라미터가 leaf인 이유도 여기서 나온다. `nn.Parameter`는 `requires_grad=True`로 직접 만든 텐서이므로 `grad_fn`이 없다. 파라미터를 `self.weight = ...`로 등록하는 과정은 [디스크립터와 nn.Module 글]({% post_url 2025-03-13-python-descriptors-nn-module %})에서 다뤘다.
 
 ## 2. next_functions로 그래프 꺼내기
 
-`grad_fn` 노드는 `next_functions` 튜플을 가진다. 원소는 `(다음 노드, 입력 번호)` 쌍이고, 순전파에서 이 연산의 입력을 만든 노드를 가리킨다. backward는 이 화살표 방향으로 gradient를 흘려보낸다. 따라서 `loss.grad_fn`에서 `next_functions`를 재귀로 따라가면 backward 그래프 전체를 얻는다. torchviz 같은 외부 패키지 없이 이 함수 하나로 충분하다.
+`grad_fn` 노드에는 `next_functions` 튜플이 있다. 원소는 `(다음 노드, 입력 번호)` 쌍이고, 순전파에서 이 연산의 입력을 만든 노드를 가리킨다. backward는 이 화살표 방향으로 gradient를 흘려보낸다. 따라서 `loss.grad_fn`에서 `next_functions`를 재귀로 따라가면 backward 그래프 전체를 얻는다. torchviz 같은 외부 패키지 없이 이 함수 하나로 충분하다.
 
 ```python
 import torch
@@ -129,7 +129,7 @@ _그림 1. `next_functions`를 따라 모은 backward 그래프이다. 파란 �
 
 ### AccumulateGrad: leaf 텐서의 끝점
 
-leaf 텐서에는 `grad_fn`이 없지만 그래프에는 leaf로 들어가는 노드가 있어야 한다. 그 역할을 `AccumulateGrad`가 맡는다. 이 노드는 받은 gradient를 leaf의 `.grad`에 더한다. 학습 루프에서 `optimizer.zero_grad()`를 부르지 않으면 gradient가 쌓이는 이유가 이 "Accumulate"이다. `variable` 속성으로 자신이 맡은 leaf를 돌려준다.
+leaf 텐서에는 `grad_fn`이 없지만 그래프에는 leaf로 들어가는 노드가 있어야 한다. 그 역할을 `AccumulateGrad`가 맡는다. 이 노드는 받은 gradient를 leaf의 `.grad`에 더한다. 학습 루프에서 `optimizer.zero_grad()`를 부르지 않으면 gradient가 쌓이는 이유가 이 "Accumulate"이다. `variable` 속성은 이 노드가 맡은 leaf를 돌려준다.
 
 ```python
 torch.manual_seed(0)
@@ -148,7 +148,7 @@ print(type(acc).__name__, "variable is lin.bias:", acc.variable is lin.bias)
 AccumulateGrad variable is lin.bias: True
 ```
 
-`AccumulateGrad` 노드는 leaf 텐서마다 하나만 만들어지고, leaf가 살아 있는 동안 약한 참조로 재사용된다(`torch/csrc/autograd/variable.h`의 `grad_accumulator_`). 그래서 같은 파라미터를 여러 번 써도 그래프에는 `AccumulateGrad`가 하나이다.
+`AccumulateGrad` 노드는 leaf 텐서마다 하나만 만들어지고 leaf가 살아 있는 동안 약한 참조로 재사용된다(`torch/csrc/autograd/variable.h`의 `grad_accumulator_`). 그래서 같은 파라미터를 여러 번 써도 그래프에는 `AccumulateGrad`가 하나만 있다.
 
 ### saved tensors: backward 공식이 필요로 하는 값
 
@@ -234,11 +234,11 @@ view에 mul_ 뒤 h._version: 3 | v._version: 3
 detach()에 zero_ 뒤 h._version: 4
 ```
 
-카운터는 텐서 객체가 아니라 메모리를 공유하는 텐서 묶음에 하나씩 있다. view `v`를 바꿔도 `h`의 버전이 오르고, 두 텐서는 같은 값(3)을 읽는다. `detach()`로 떼어 낸 텐서도 카운터를 공유한다. 구현은 `c10/core/TensorImpl.h`의 `VariableVersion`이다. 내부의 `VersionCounter`를 `intrusive_ptr`로 들고 있어서, view나 `detach()`로 만든 텐서는 같은 카운터 객체를 가리킨다. view가 storage를 공유하는 방식은 [stride와 storage 글]({% post_url 2025-03-28-pytorch-tensor-stride-storage %})에서 다뤘다.
+카운터는 텐서 객체가 아니라 메모리를 공유하는 텐서 묶음에 하나씩 있다. view `v`를 바꿔도 `h`의 버전이 오르고, 두 텐서는 같은 값(3)을 읽는다. `detach()`로 떼어 낸 텐서도 카운터를 공유한다. 구현은 `c10/core/TensorImpl.h`의 `VariableVersion`이다. 내부의 `VersionCounter`를 `intrusive_ptr`로 들고 있어서 view나 `detach()`로 만든 텐서는 같은 카운터 객체를 가리킨다. view가 storage를 공유하는 방식은 [stride와 storage 글]({% post_url 2025-03-28-pytorch-tensor-stride-storage %})에서 다뤘다.
 
 ### 오류 재현
 
-`SavedVariable`은 저장할 때의 버전을 `saved_version_`에 적어 둔다. backward에서 저장값을 꺼낼 때(`SavedVariable::unpack`) 현재 버전과 비교하고, 다르면 오류를 낸다. 오류 메시지는 `torch/csrc/autograd/saved_variable.cpp`에서 만든다.
+`SavedVariable`은 저장할 때의 버전을 `saved_version_`에 적어 둔다. backward에서 저장값을 꺼낼 때(`SavedVariable::unpack`) 현재 버전과 비교해 다르면 오류를 낸다. 오류 메시지는 `torch/csrc/autograd/saved_variable.cpp`에서 만든다.
 
 ```python
 y = a.sigmoid()            # SigmoidBackward0이 출력 y를 저장(이때 version 0)
@@ -296,7 +296,7 @@ Linear->ReLU_            ok
 Linear->Sigmoid->ReLU_   -> [torch.FloatTensor [4, 8]], which is output 0 of SigmoidBackward0, is at version 1; expected ve
 ```
 
-`ReLU` 자신은 출력(`result`)을 저장한다(그림 1의 `ReluBackward0`). 그래서 in-place ReLU 뒤의 텐서를 다시 in-place로 바꾸는 것도 같은 오류를 낸다.
+`ReLU` 자신은 출력(`result`)을 저장한다(그림 1의 `ReluBackward0`). 그래서 in-place ReLU 뒤의 텐서를 다시 in-place로 바꿔도 같은 오류가 난다.
 
 ### 어느 줄이 원인인지 찾기: anomaly mode
 
@@ -336,7 +336,7 @@ RuntimeError: one of the variables needed for gradient computation has bee ...
 2. 뿌리 노드를 준비 큐(`ReadyQueue`)에 넣는다.
 3. 큐에서 노드를 꺼내 실행하고, 출력 gradient를 `next_functions`의 각 노드 입력 버퍼(`InputBuffer`)에 더한다. 받는 노드의 의존성 카운트를 1 줄이고, 0이 되면 큐에 넣는다.
 
-`engine.h`의 `NodeTask` 주석은 `InputBuffer`를 "이 노드로 흘러오는 gradient를 더하는 암묵적인 덧셈 노드"로 설명한다. 한 텐서가 두 곳에서 쓰이면 두 갈래의 gradient가 이 버퍼에서 합쳐진 뒤에야 노드가 실행된다. 모든 노드에 `register_prehook`을 달아 실행 순서를 기록해 확인한다.
+`engine.h`의 `NodeTask` 주석은 `InputBuffer`를 "이 노드로 흘러오는 gradient를 더하는 암묵적인 덧셈 노드"로 설명한다. 한 텐서가 두 곳에서 쓰이면 두 갈래의 gradient가 이 버퍼에서 합쳐진 뒤에야 노드가 실행된다. 이를 확인하려고 모든 노드에 `register_prehook`을 달아 실행 순서를 기록한다.
 
 ```python
 def all_nodes(root):
@@ -379,7 +379,7 @@ x.grad = tensor([10.8731, 44.3343])
 
 ### 준비된 노드가 여럿이면 sequence_nr이 큰 것부터
 
-준비 큐는 우선순위 큐이다. `engine.h`의 `ReadyQueue::CompareNodeTaskTime`은 재진입 깊이가 같으면 `sequence_nr`이 큰 노드를 먼저 꺼내도록 정의되어 있다. 순전파에서 나중에 만든 노드를 먼저 처리하는 셈이다. `AccumulateGrad`는 `sequence_nr`이 `UINT64_MAX`(18446744073709551615)이므로 준비되는 즉시 가장 먼저 처리된다. 길이가 다른 두 갈래를 만들고 생성 순서만 바꿔 본다.
+준비 큐는 우선순위 큐이다. `engine.h`의 `ReadyQueue::CompareNodeTaskTime`은 재진입 깊이가 같으면 `sequence_nr`이 큰 노드를 먼저 꺼내도록 정의되어 있다. 순전파에서 나중에 만든 노드를 먼저 처리한다. `AccumulateGrad`는 `sequence_nr`이 `UINT64_MAX`(18446744073709551615)이므로 준비되는 즉시 가장 먼저 처리된다. 길이가 다른 두 갈래를 만들고 생성 순서만 바꿔 본다.
 
 ```python
 x = torch.tensor([1.0, 2.0], requires_grad=True)
@@ -451,11 +451,11 @@ except RuntimeError as e:
 세 번째: Trying to backward through the graph a second time (or directly access saved tensors after they have ...
 ```
 
-두 번째 backward는 `retain_graph` 없이 돌았으므로 그래프를 해제했다. `x.grad`는 `AccumulateGrad`가 두 번 더해 정확히 두 배가 되었다. 세 번째는 이미 해제된 저장 텐서를 꺼내려다 실패한다. `retain_graph=True`를 습관적으로 붙이면 저장 텐서가 그래프 참조가 사라질 때까지 남아 메모리를 차지한다. 여러 loss를 더해 한 번에 backward하는 쪽이 보통 더 낫다.
+두 번째 backward는 `retain_graph` 없이 돌았으므로 그래프를 해제했다. `x.grad`는 `AccumulateGrad`가 두 번 더해 정확히 두 배가 되었다. 세 번째는 이미 해제된 저장 텐서를 꺼내려다 실패한다. `retain_graph=True`를 습관적으로 붙이면 그래프 참조가 사라질 때까지 저장 텐서가 남아 메모리를 차지한다. 여러 loss를 더해 한 번에 backward하는 쪽이 보통 더 낫다.
 
 ## 6. saved_tensors_hooks로 저장 텐서 엿보기
 
-3장의 `_saved_*` 속성은 노드 하나씩 들여다보는 도구이다. 그래프 전체에서 저장되는 텐서를 모으려면 `torch.autograd.graph.saved_tensors_hooks(pack_hook, unpack_hook)`를 쓴다. 이 컨텍스트 안에서 노드가 텐서를 저장할 때마다 `pack_hook(tensor)`가 불리고, 그 반환값이 텐서 대신 저장된다. backward에서 꺼낼 때 `unpack_hook`이 원래 텐서를 돌려준다. 여기서는 텐서를 그대로 돌려주면서 목록에만 모은다.
+3장의 `_saved_*` 속성은 노드 하나씩 들여다보는 도구이다. 그래프 전체에서 저장되는 텐서를 모으려면 `torch.autograd.graph.saved_tensors_hooks(pack_hook, unpack_hook)`를 쓴다. 이 컨텍스트 안에서 노드가 텐서를 저장할 때마다 `pack_hook(tensor)`가 불리고 그 반환값이 텐서 대신 저장된다. backward에서 꺼낼 때 `unpack_hook`이 원래 텐서를 돌려준다. 여기서는 텐서를 그대로 돌려주면서 목록에만 모은다.
 
 ```python
 def storage_key(t):
@@ -494,9 +494,9 @@ def run(name):
     ...  # 결과를 dict로 모아 출력(생략)
 ```
 
-한 텐서가 여러 노드에 저장될 수 있다(ReLU 출력은 `ReluBackward0`과 다음 `AddmmBackward0`이 같이 저장한다). 그래서 storage 주소로 중복을 지우고, 이미 메모리에 있던 파라미터와 입력 `x`, 바깥에서 들고 있는 출력 `out`을 뺐다. 이렇게 구한 "활성값 바이트"는 순전파가 backward를 위해 새로 붙잡은 메모리와 같아야 한다. `memory_allocated` 증가량과 비교한다.
+한 텐서가 여러 노드에 저장될 수 있다(ReLU 출력은 `ReluBackward0`과 다음 `AddmmBackward0`이 같이 저장한다). 그래서 storage 주소로 중복을 지우고, 이미 메모리에 있던 파라미터와 입력 `x`, 바깥에서 들고 있는 출력 `out`을 뺐다. 이렇게 구한 "활성값 바이트"는 순전파가 backward용으로 새로 붙잡은 메모리와 같아야 한다. `memory_allocated` 증가량과 비교한다.
 
-측정 조건은 다음과 같다. 잠금 모드에서 RTX 3060으로 돌렸고, FP32, 학습 모드이다. 모델마다 한 번 워밍업한 뒤 두 번째 실행 값을 적었다.
+측정 조건은 다음과 같다. 다른 작업 없이 RTX 3060에서 FP32, 학습 모드로 돌렸다. 모델마다 한 번 워밍업한 뒤 두 번째 실행 값을 적었다.
 
 - MLP: `Linear(2048, 2048)`+활성화 4층, 입력 `(256, 2048)`. 활성화만 `ReLU`, `ReLU(inplace=True)`, `GELU`로 바꿨다.
 - `nn.TransformerEncoderLayer(512, 8, 2048, dropout=0.1, batch_first=True)`, 입력 `(16, 256, 512)`.
@@ -523,11 +523,11 @@ _그림 2. 중복과 파라미터를 뺀 저장 활성값 합계가 순전파 �
 결과에서 읽을 수 있는 것은 다음과 같다.
 
 - 저장 활성값 합계와 `memory_allocated` 증가량이 네 모델 모두 일치했다. 학습 모드 순전파가 늘리는 메모리는 대부분 노드가 붙잡은 저장 텐서이다. 순전파 중간 결과 가운데 저장되지 않은 것은 다음 연산이 끝나면 바로 해제된다.
-- MLP-ReLU의 11번은 다음과 같이 맞아떨어진다. 첫 `AddmmBackward0`은 입력 `x` 하나만 저장한다. 입력이 gradient를 필요로 하지 않으므로 `x`에 대한 gradient 공식에 쓰이는 가중치는 저장하지 않는다. 나머지 세 `AddmmBackward0`은 입력과 가중치를 저장하고(6번), `ReluBackward0` 네 개가 출력을 저장한다(4번). 파라미터 48 MB는 가중치 16 MB × 3이다. 활성값 6 MB는 마지막 출력을 뺀 ReLU 출력 3개(2 MB × 3)이다.
-- `GELU`는 입력을 저장하므로 `Linear` 출력(2 MB × 4)과 다음 `Linear`의 입력이 되는 GELU 출력(2 MB × 3)이 따로 남는다. ReLU보다 8 MB가 많다. 같은 구조라도 활성화 함수의 backward 공식이 메모리를 바꾼다.
+- MLP-ReLU의 11번은 다음과 같이 맞아떨어진다. 첫 `AddmmBackward0`은 입력 `x` 하나만 저장한다. 입력에는 gradient가 필요 없으므로 `x`의 gradient 공식에 쓰이는 가중치는 저장하지 않는다. 나머지 세 `AddmmBackward0`은 입력과 가중치를 저장하고(6번), `ReluBackward0` 네 개가 출력을 저장한다(4번). 파라미터 48 MB는 가중치 16 MB × 3이다. 활성값 6 MB는 마지막 출력을 뺀 ReLU 출력 3개(2 MB × 3)이다.
+- `GELU`는 입력을 저장하므로 `Linear` 출력(2 MB × 4)과 다음 `Linear`의 입력이 되는 GELU 출력(2 MB × 3)이 따로 남는다. ReLU보다 8 MB가 많다. 같은 구조라도 활성화 함수의 backward 공식에 따라 메모리가 달라진다.
 - `ReLU(inplace=True)`는 이 측정에서 순전파가 붙잡는 메모리를 줄이지 못했다. 일반 `ReLU`에서도 `Linear` 출력은 저장되지 않아 ReLU 직후 해제되기 때문이다. in-place의 이득은 ReLU를 계산하는 순간 두 텐서가 동시에 존재하는 피크를 없애는 데 있다. 이 피크는 이 실험에서 재지 않았다.
 
-저장 텐서를 CPU로 옮기는 `torch.autograd.graph.save_on_cpu`도 같은 `saved_tensors_hooks`의 서브클래스이다(`torch/autograd/graph.py`). pack에서 저장을 생략하고 unpack에서 다시 계산하면 gradient checkpointing이 된다. 이 방향은 [Gradient Checkpointing 글]({% post_url 2025-05-01-pytorch-gradient-checkpointing %})에서 다룬다.
+저장 텐서를 CPU로 옮기는 `torch.autograd.graph.save_on_cpu`도 같은 `saved_tensors_hooks`의 서브클래스이다(`torch/autograd/graph.py`). pack에서 저장을 생략하고 unpack에서 다시 계산하면 gradient checkpointing이 된다. 이 방법은 [Gradient Checkpointing 글]({% post_url 2025-05-01-pytorch-gradient-checkpointing %})에서 다룬다.
 
 ## 7. detach, no_grad, inference_mode
 
@@ -535,7 +535,7 @@ _그림 2. 중복과 파라미터를 뺀 저장 활성값 합계가 순전파 �
 
 - `t.detach()`는 텐서 하나를 그래프에서 떼어 낸다. 같은 storage와 같은 버전 카운터를 공유하는 새 텐서를 돌려준다.
 - `torch.no_grad()`는 블록 안의 모든 연산에서 그래프 기록을 끈다. 결과는 일반 텐서이고 버전 카운터도 그대로 있다.
-- `torch.inference_mode()`는 `no_grad`에 더해 결과 텐서를 inference 텐서로 표시한다. inference 텐서는 버전 카운터와 view 추적을 하지 않는다. `c10/core/InferenceMode.h`의 노트는 이를 `ADInplaceOrView` dispatch key를 끄는 것으로 설명한다. 그 대가로 autograd에 다시 들어갈 수 없다.
+- `torch.inference_mode()`는 `no_grad`에 더해 결과 텐서를 inference 텐서로 표시한다. inference 텐서는 버전 카운터를 두지 않고 view도 추적하지 않는다. `c10/core/InferenceMode.h`의 노트는 이를 `ADInplaceOrView` dispatch key를 끄는 것으로 설명한다. 그 대가로 autograd에 다시 들어갈 수 없다.
 
 ```python
 w = torch.randn(3, requires_grad=True)
@@ -579,7 +579,7 @@ clone() 뒤: True ok
 
 `detach()`로 떼어 낸 텐서를 in-place로 바꿔도 원래 텐서의 저장값 검사에 걸린다. `detach()`는 그래프만 끊고 메모리와 버전 카운터는 공유하기 때문이다. 값을 바꿀 생각이면 `detach().clone()`을 쓴다. inference 텐서는 `_version`을 읽을 수조차 없다. `w * i`처럼 `MulBackward0`이 inference 텐서를 저장해야 하는 연산은 오류가 난다. `clone()`은 일반 텐서를 새로 만들므로 통과한다.
 
-순전파 시간과 결과가 붙잡는 메모리도 비교했다. 조건은 `nn.TransformerEncoderLayer(512, 8, 2048, dropout=0.0, batch_first=True)`, `eval()` 모드, 입력 `(16, 256, 512)` FP32, RTX 3060이다. 잠금 모드에서 함수마다 10번 워밍업한 뒤 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`로 쟀다. 메모리는 출력 하나를 만든 뒤 `memory_allocated` 증가량이다.
+순전파 시간과 결과가 붙잡는 메모리도 비교했다. 조건은 `nn.TransformerEncoderLayer(512, 8, 2048, dropout=0.0, batch_first=True)`, `eval()` 모드, 입력 `(16, 256, 512)` FP32, RTX 3060이다. 다른 작업 없이 함수마다 10번 워밍업한 뒤 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`로 쟀다. 메모리는 출력 하나를 만든 뒤의 `memory_allocated` 증가량이다.
 
 ```text
 fwd_grad    median=5.376 ms  IQR=0.079 ms  runs=38  출력이 붙잡은 메모리=112.2 MB
@@ -593,9 +593,9 @@ fwd_inf     median=5.149 ms  IQR=0.057 ms  runs=39  출력이 붙잡은 메모�
 | `no_grad` | **5.120 ms** | 0.066 ms | **8.0 MB** |
 | `inference_mode` | 5.149 ms | 0.057 ms | **8.0 MB** |
 
-grad를 기록하면 출력 텐서가 그래프 전체를 붙잡아 112.2 MB가 남는다. 출력 자체(16×256×512×4 B = 8 MB)를 빼면 104 MB가 저장 텐서이다. `no_grad`와 `inference_mode`는 출력 8 MB만 남는다. 평가 루프에서 출력을 리스트에 모으면 grad 기록 모드에서는 반복마다 저장 텐서가 함께 쌓인다.
+grad를 기록하면 출력 텐서가 그래프 전체를 붙잡아 112.2 MB가 남는다. 출력 자체(16×256×512×4 B = 8 MB)를 빼면 104 MB가 저장 텐서이다. `no_grad`와 `inference_mode`에서는 출력 8 MB만 남는다. 평가 루프에서 출력을 리스트에 모으면 grad 기록 모드에서는 반복마다 저장 텐서가 함께 쌓인다.
 
-시간 차이(5.38 ms 대 5.12 ms)는 해석에 주의해야 한다. `TransformerEncoderLayer`는 학습 모드가 아니고 gradient가 필요 없을 때 fast path(`torch._transformer_encoder_layer_fwd`)로 간다(`torch/nn/modules/transformer.py`의 `why_not_sparsity_fast_path` 조건). 따라서 이 차이에는 그래프 기록 비용과 커널 경로 차이가 섞여 있다. `no_grad`와 `inference_mode`의 차이(0.03 ms)는 IQR 안이다. 공식 문서는 `inference_mode`가 버전 카운터와 view 추적을 생략해 더 빠를 수 있다고 설명한다. 그 이득은 작은 연산을 많이 부르는 CPU 오버헤드 위주 코드에서 드러나는 것으로 보이며, 큰 행렬곱이 시간을 차지하는 이 실험에서는 차이가 보이지 않았다.
+시간 차이(5.38 ms 대 5.12 ms)는 해석에 주의해야 한다. `TransformerEncoderLayer`는 학습 모드가 아니고 gradient가 필요 없을 때 fast path(`torch._transformer_encoder_layer_fwd`)로 간다(`torch/nn/modules/transformer.py`의 `why_not_sparsity_fast_path` 조건). 따라서 이 차이에는 그래프 기록 비용과 커널 경로 차이가 섞여 있다. `no_grad`와 `inference_mode`의 차이(0.03 ms)는 IQR 안이다. 공식 문서는 `inference_mode`가 버전 카운터와 view 추적을 생략해 더 빠를 수 있다고 설명한다. 그 이득은 작은 연산을 많이 부르는 CPU 오버헤드 위주 코드에서 드러나는 것으로 보인다. 큰 행렬곱이 시간을 차지하는 이 실험에서는 차이가 보이지 않았다.
 
 ## 8. 함정과 체크리스트
 
@@ -610,9 +610,9 @@ grad를 기록하면 출력 텐서가 그래프 전체를 붙잡아 112.2 MB가 
 ## 9. 정리
 
 - 순전파는 `grad_fn` 노드를 잇는 backward 그래프를 만든다. `next_functions`를 따라가면 그래프 전체를 파이썬에서 꺼낼 수 있고, leaf 파라미터는 `AccumulateGrad` 노드로 끝난다.
-- 노드는 backward 공식에 필요한 텐서를 복사 없이 참조로 저장한다. 저장 시점의 버전을 기록했다가 backward에서 비교하고, 다르면 in-place 오류를 낸다.
-- backward 엔진은 의존성 카운트가 0이 된 노드를 우선순위 큐에서 `sequence_nr`이 큰 순서로 꺼내 실행하고, 실행한 노드의 저장 텐서를 바로 해제한다.
-- 학습 모드 순전파가 늘리는 메모리는 저장 텐서 합계와 같았고, `saved_tensors_hooks`로 그 크기를 직접 잴 수 있다.
+- 노드는 backward 공식에 필요한 텐서를 복사 없이 참조로 저장한다. 저장 시점의 버전을 기록했다가 backward에서 비교해 다르면 in-place 오류를 낸다.
+- backward 엔진은 의존성 카운트가 0이 된 노드를 우선순위 큐에서 `sequence_nr`이 큰 순서로 꺼내 실행한다. 실행한 노드의 저장 텐서는 바로 해제한다.
+- 학습 모드 순전파가 늘리는 메모리는 저장 텐서 합계와 같았다. 그 크기는 `saved_tensors_hooks`로 직접 잴 수 있다.
 
 다음 글은 이 그래프에 노드를 직접 추가하는 [torch.autograd.Function으로 커스텀 forward/backward]({% post_url 2025-04-24-pytorch-custom-autograd-function %})이다. `ctx.save_for_backward`가 이 글의 `SavedVariable`을 만들고, `ctx.mark_dirty`가 버전 카운터 검사를 다룬다.
 
