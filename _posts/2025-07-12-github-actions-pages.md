@@ -9,13 +9,13 @@ mermaid: true
 
 정적 블로그는 소스 변경을 감지해 빌드하고 배포하는 과정을 자동화하기 좋다. 이 저장소는 GitHub Actions 워크플로로 `main`(또는 `master`) 브랜치의 변경을 GitHub Pages에 배포한다.
 
-먼저 등장하는 용어를 정리한다.
+먼저 이 글에 나오는 용어를 정리한다.
 
-- **정적 사이트(static site)**: 요청이 올 때마다 서버가 페이지를 만드는 대신, 미리 만들어 둔 HTML 파일을 그대로 보내 주는 사이트이다. Jekyll은 마크다운 글을 이런 HTML 파일로 바꿔 주는 **정적 사이트 생성기**이다.
+- **정적 사이트(static site)**: 요청이 올 때마다 서버가 페이지를 만드는 대신 미리 만들어 둔 HTML 파일을 그대로 보내 주는 사이트이다. Jekyll은 마크다운 글을 이런 HTML 파일로 바꿔 주는 **정적 사이트 생성기**이다.
 - **CI/CD**: 코드가 바뀔 때마다 빌드·테스트(CI, 지속적 통합)와 배포(CD, 지속적 배포)를 자동으로 실행하는 방식이다.
 - **GitHub Actions**: 저장소에 푸시 같은 이벤트가 생기면 GitHub의 서버(러너)에서 정해진 작업을 실행해 주는 기능이다. 작업 내용은 `.github/workflows/` 폴더의 YAML 파일(**워크플로**)에 적는다.
 
-> 배포가 자동화되기 전에는 로컬에서 직접 빌드한 `_site` 폴더를 올리거나, GitHub Pages의 기본 Jekyll 빌드에 맡겨야 했다. 기본 빌드는 허용된 플러그인만 쓸 수 있어서, Chirpy처럼 별도 플러그인과 최신 Jekyll이 필요한 테마는 Actions로 직접 빌드하는 방식을 권장한다.
+> 배포가 자동화되기 전에는 로컬에서 직접 빌드한 `_site` 폴더를 올리거나 GitHub Pages의 기본 Jekyll 빌드에 맡겨야 했다. 기본 빌드는 허용된 플러그인만 쓸 수 있어서 Chirpy처럼 별도 플러그인과 최신 Jekyll이 필요한 테마는 Actions로 직접 빌드하는 방식을 권장한다.
 {: .prompt-info }
 
 ## 배포 파이프라인의 흐름
@@ -38,11 +38,11 @@ flowchart LR
     B --> D["deploy job<br/>Pages에 배포"]
 ```
 
-이 과정 덕분에 글을 추가하거나 수정한 뒤 `main`에 푸시하면 매번 수동으로 빌드 결과를 올리지 않아도 된다.
+이 과정 덕분에 글을 추가하거나 수정한 뒤 `main`에 푸시만 하면 되고, 빌드 결과를 매번 수동으로 올리지 않아도 된다.
 
 ## 워크플로 파일 읽어 보기
 
-아래는 이 블로그의 `.github/workflows/pages-deploy.yml`에서 핵심만 옮긴 것이다. (Chirpy Starter가 제공하는 파일을 거의 그대로 사용한다. 액션 버전은 이 저장소 기준이며, 새로 만들 때는 각 액션 저장소에서 최신 버전을 확인해야 한다.)
+아래는 이 블로그의 `.github/workflows/pages-deploy.yml`에서 핵심만 옮긴 것이다. (Chirpy Starter가 제공하는 파일을 거의 그대로 사용한다. 액션 버전은 이 저장소 기준이다. 새로 만들 때는 각 액션 저장소에서 최신 버전을 확인해야 한다.)
 
 {% raw %}
 ```yaml
@@ -107,19 +107,19 @@ jobs:
 ```
 {% endraw %}
 
-몇 가지 줄은 이유를 알고 쓰는 것이 좋다.
+몇 줄은 이유를 알고 쓰는 것이 좋다.
 
 - **`fetch-depth: 0`**: `checkout`은 기본으로 마지막 커밋 하나만 받아 온다. 이 블로그는 `_plugins/posts-lastmod-hook.rb`가 `git log`로 글의 마지막 수정 시각을 계산하므로, 전체 기록이 없으면 수정일이 표시되지 않는다.
 - **`permissions`**: 워크플로가 받는 `GITHUB_TOKEN`의 권한을 필요한 만큼만 열어 둔다. 특히 `id-token: write`는 `deploy-pages`가 **OIDC 토큰**(GitHub가 "이 요청은 이 저장소의 이 워크플로에서 왔다"고 서명해 주는 일회용 신분증)을 받아 Pages에 자신을 증명하는 데 필요하다. 그래서 개인 액세스 토큰 같은 비밀 값을 저장소에 넣을 필요가 없다.
-- **job을 둘로 나눈 이유**: `build`는 코드를 읽기만 하고, 실제로 사이트를 바꾸는 `deploy`는 `github-pages` 환경(environment)에서만 실행된다. 환경에는 "main 브랜치에서만 배포 허용" 같은 보호 규칙을 걸 수 있어서, 권한이 큰 단계를 좁게 가둘 수 있다.
-- **`htmlproofer`**: 빌드된 HTML에서 깨진 내부 링크, 없는 이미지 경로 등을 찾아 실패시킨다. 깨진 링크가 있는 글이 배포되기 전에 막아 주는 테스트 단계이다.
+- **job을 둘로 나눈 이유**: `build`는 코드를 읽기만 하고, 실제로 사이트를 바꾸는 `deploy`는 `github-pages` 환경(environment)에서만 실행된다. 환경에는 "main 브랜치에서만 배포 허용" 같은 보호 규칙을 걸 수 있어서 권한이 큰 단계의 실행 범위를 좁힐 수 있다.
+- **`htmlproofer`**: 빌드된 HTML에서 깨진 내부 링크, 없는 이미지 경로 등을 찾으면 이 단계를 실패시킨다. 깨진 링크가 있는 글의 배포를 막아 주는 테스트이다.
 
 > 저장소 **Settings → Pages → Build and deployment → Source**가 `GitHub Actions`로 되어 있어야 이 워크플로의 결과물이 사이트에 반영된다.
 {: .prompt-warning }
 
 ## 실패한 배포 확인하기
 
-사이트가 업데이트되지 않으면 저장소의 **Actions** 탭에서 가장 최근 실행을 확인한다. 빌드 실패라면 로그에서 front matter 형식, 의존성 설치, 링크 검사 결과를 먼저 확인한다. 로컬에서는 Ruby와 Bundler를 준비한 뒤 `bundle exec jekyll build`로 빌드 오류를 확인할 수 있다.
+사이트가 업데이트되지 않으면 저장소의 **Actions** 탭에서 가장 최근 실행을 확인한다. 빌드가 실패했다면 로그에서 front matter 형식, 의존성 설치, 링크 검사 결과를 먼저 본다. 로컬에서는 Ruby와 Bundler를 준비한 뒤 `bundle exec jekyll build`로 빌드 오류를 확인할 수 있다.
 
 자주 만나는 원인은 다음과 같다.
 
@@ -132,16 +132,16 @@ jobs:
 
 ### 실제로 겪은 실패 사례
 
-이 블로그도 처음 며칠 동안 배포가 네 번 실패했고, 원인은 아래 두 가지였다. 네 번 모두 `Build site`는 성공하고 `Test site`(htmlproofer) 단계에서 `Process completed with exit code 1`로 멈췄고, 그 때문에 결과물 업로드와 배포 단계가 생략됐다. 사이트는 만들어졌지만 링크 검사에서 걸린 것이다.
+이 블로그도 처음 며칠 동안 배포가 네 번 실패했고 원인은 아래 두 가지였다. 네 번 모두 `Build site`는 성공하고 `Test site`(htmlproofer) 단계에서 `Process completed with exit code 1`로 멈췄다. 그 때문에 결과물 업로드와 배포 단계가 생략됐다. 사이트는 만들어졌지만 링크 검사에서 걸린 것이다.
 
 | 언제 | 원인 | 고친 방법 |
 |---|---|---|
 | 블로그를 처음 만들 때 | 소개 글 front matter의 썸네일(`image.path`)과 본문 이미지가 **존재하지 않는 파일**을 가리킴 | 해당 이미지 항목을 지운 커밋에서 바로 통과 |
 | 글 8편을 처음 올릴 때 | 참고 문헌의 링크 하나가 `http://`로 시작 | `https://`로 한 글자 바꾼 커밋에서 바로 통과 |
 
-두 번째는 의외였다. 워크플로에서 `--disable-external`로 외부 링크 접속 검사를 껐는데도 실패했기 때문이다. html-proofer는 외부 링크에 실제로 접속하지 않더라도 **링크가 HTTPS인지는 기본으로 검사**한다(`enforce_https` 옵션). 그래서 참고 문헌을 적을 때도 `https://` 주소를 쓰는 습관이 필요하다.
+두 번째는 의외였다. 워크플로에서 `--disable-external`로 외부 링크 접속 검사를 껐는데도 실패했기 때문이다. html-proofer는 외부 링크에 실제로 접속하지 않더라도 **링크가 HTTPS인지는 기본으로 검사**한다(`enforce_https` 옵션). 그래서 참고 문헌을 적을 때도 `https://` 주소를 써야 한다.
 
-> 실패한 실행의 로그는 Actions 탭에서 해당 실행 → `build` job → `Test site` 단계를 펼치면 어떤 파일의 어떤 링크가 문제인지 정확히 나온다. 로컬에서 같은 검사를 하려면 `bundle exec jekyll build` 후 `bundle exec htmlproofer _site --disable-external`을 실행한다.
+> 어떤 파일의 어떤 링크가 문제인지는 Actions 탭에서 실패한 실행 → `build` job → `Test site` 단계를 펼치면 로그에 정확히 나온다. 로컬에서 같은 검사를 하려면 `bundle exec jekyll build` 후 `bundle exec htmlproofer _site --disable-external`을 실행한다.
 {: .prompt-tip }
 
 ## 안전한 변경 반영
