@@ -40,15 +40,15 @@ $$
 \text{DenseNet: } x_\ell = H_\ell\big([x_0, x_1, \dots, x_{\ell-1}]\big)
 $$
 
-더하기는 정보를 섞어 버리지만, concat은 이전 층의 특징을 그대로 보존한다. 이렇게 모든 층이 연결된 묶음을 **Dense Block**이라고 한다. $$L$$개 층이면 연결이 $$L(L+1)/2$$개가 된다.
+더하기는 정보를 섞어 버리지만 concat은 이전 층의 특징을 그대로 보존한다. 이렇게 모든 층이 연결된 묶음을 **Dense Block**이라고 한다. $$L$$개 층이면 연결이 $$L(L+1)/2$$개가 된다.
 
 ### Composition Layer
 
-Dense Block 안의 각 층 $$H_\ell$$은 **BN → ReLU → 3×3 Conv**로 구성된다. (Conv 뒤가 아니라 앞에 BN·ReLU를 두는 pre-activation 구조)
+Dense Block 안의 각 층 $$H_\ell$$은 **BN → ReLU → 3×3 Conv**로 구성된다. Conv 뒤가 아니라 앞에 BN·ReLU를 두는 pre-activation 구조이다.
 
 ### Growth Rate $$k$$
 
-각 층이 **새로 만드는 feature map의 수**이다. $$\ell$$번째 층의 입력 채널 수는
+Growth rate는 각 층이 **새로 만드는 feature map의 수**이다. $$\ell$$번째 층의 입력 채널 수는 다음과 같다.
 
 $$
 k_0 + k \times (\ell - 1)
@@ -56,7 +56,7 @@ $$
 
 ($$k_0$$: Dense Block 입력의 채널 수)
 
-$$k = 4$$라면 층을 지날 때마다 채널이 4개씩 늘어난다. 모든 층이 앞의 특징을 다 볼 수 있으니, 각 층은 조금만(k개) 새로 기여하면 된다. 그래서 $$k = 12 \sim 32$$ 정도의 아주 얇은 층으로도 충분하고, DenseNet의 파라미터 효율은 여기서 나온다.
+$$k = 4$$라면 층을 지날 때마다 채널이 4개씩 늘어난다. 모든 층이 앞의 특징을 다 볼 수 있으니 각 층은 조금만(k개) 새로 보태면 된다. 그래서 $$k = 12 \sim 32$$ 정도의 아주 얇은 층으로도 충분하다. DenseNet의 파라미터 효율은 여기서 나온다.
 
 ### Bottleneck Layer (DenseNet-B)
 
@@ -66,7 +66,7 @@ $$
 \text{BN} \to \text{ReLU} \to \text{1×1 Conv}(4k) \to \text{BN} \to \text{ReLU} \to \text{3×3 Conv}(k)
 $$
 
-ResNet의 bottleneck은 입력 채널 수만큼 출력을 만들지만, DenseNet은 **항상 $$k$$개만** 만든다는 차이가 있다.
+ResNet의 bottleneck은 입력 채널 수만큼 출력을 만들지만 DenseNet은 **항상 $$k$$개만** 만든다.
 
 ### Transition Layer (DenseNet-C)
 
@@ -80,7 +80,7 @@ $$
 
 ### DenseNet-121은 왜 121층일까
 
-ImageNet용 DenseNet-121은 4개의 Dense Block에 각각 6, 12, 24, 16개의 bottleneck 층이 있다. bottleneck 층 하나에 conv가 2개이므로
+ImageNet용 DenseNet-121은 4개의 Dense Block에 각각 6, 12, 24, 16개의 bottleneck 층이 있다. bottleneck 층 하나에 conv가 2개이므로 모두 합하면 다음과 같다.
 
 $$
 2 \times (6 + 12 + 24 + 16) = 116
@@ -119,10 +119,10 @@ print(block(torch.randn(1, 64, 56, 56)).shape)    # (1, 64 + 6*32 = 256, 56, 56)
 
 ### 장점
 
-1. **Information flow**: 앞 층의 특징이 바뀌지 않고 직접 모든 뒤 층에 전달된다.
+1. **Information flow**: 앞 층의 특징이 바뀌지 않고 뒤의 모든 층에 직접 전달된다.
 2. **Gradient flow**: 손실에서 각 층까지 경로가 짧아 기울기가 잘 전달된다(implicit deep supervision).
 3. **파라미터 효율**: DenseNet-121은 약 8M 파라미터로, 약 25M인 ResNet-50과 비슷한 정확도를 낸다.
-4. **다양한 특징**: 각 층이 이전 모든 층을 입력으로 받아 더 다양하고 풍부한 패턴을 학습한다.
+4. **다양한 특징**: 각 층이 이전의 모든 층 출력을 입력으로 받아 더 다양하고 풍부한 패턴을 학습한다.
 
 **단점**: concat 때문에 중간 feature map을 모두 메모리에 들고 있어야 해서, 파라미터는 적어도 학습 메모리 사용량이 크다. 단순하게 구현하면 층마다 `torch.cat`이 새 텐서를 만들어 메모리가 층 수의 제곱에 비례해 늘어난다. 그래서 공유 메모리 버퍼를 쓰거나 BN·concat 결과를 역전파 때 다시 계산하는 **memory-efficient DenseNet**(Pleiss et al., 2017) 구현이 따로 있다. torchvision의 `densenet121(memory_efficient=True)` 옵션이 이 방식이다.
 
@@ -132,7 +132,7 @@ print(block(torch.randn(1, 64, 56, 56)).shape)    # (1, 64 + 6*32 = 256, 56, 56)
 
 SENet(Hu et al., 2017)은 **ILSVRC 2017 분류 부문 1위**(top-5 error 2.251%)로, 전년도 우승 대비 오차를 약 25% 줄였다. 새 네트워크라기보다 기존 네트워크(VGG, Inception, ResNet)에 붙이는 블록이다.
 
-Convolution은 공간적으로 가까운 정보를 잘 섞지만, 채널 사이의 관계는 명시적으로 모델링하지 않는다. SE block은 "지금 입력에서는 어떤 채널이 중요한가"를 학습해 채널별 가중치를 곱해 준다.
+Convolution은 공간적으로 가까운 정보를 잘 섞지만 채널 사이의 관계는 명시적으로 모델링하지 않는다. SE block은 "지금 입력에서는 어떤 채널이 중요한가"를 학습해 채널별 가중치를 곱해 준다.
 
 ### Squeeze: 채널 정보 압축
 
@@ -142,7 +142,7 @@ $$
 z_c = \frac{1}{H \times W}\sum_{i=1}^{H}\sum_{j=1}^{W}u_c(i, j)
 $$
 
-각 채널의 "전체적인 반응 정도"를 숫자 하나로 요약한 것이다.
+각 채널의 "전체적인 반응 정도"를 숫자 하나로 요약한 값이다.
 
 ### Excitation: 채널 중요도 계산
 
@@ -197,15 +197,15 @@ ResNet에 붙일 때는 residual branch의 출력에 SE를 적용한 뒤 shortcu
 ### 실험에서 확인된 것들
 
 - **적은 비용, 큰 효과**: SE-ResNet-50은 ResNet-50 대비 연산량이 약 0.26%만 늘지만(3.86 → 3.87 GFLOPs) top-1 error가 약 1.5%p 줄어 ResNet-101에 가까운 성능을 낸다.
-- **Reduction ratio $$r$$**: $$r$$에 따라 성능이 단조롭게 변하지 않는다. 너무 작으면 파라미터만 늘고, 너무 크면 표현력이 떨어진다. 논문은 균형점으로 $$r = 16$$을 기본값으로 쓴다.
-- **Squeeze의 역할**: GAP를 빼고 FC를 1×1 conv로 바꾼(NoSqueeze) 버전은 성능 향상이 줄어든다. 전역 정보를 보는 것이 중요하다는 뜻이다.
-- **Excitation의 역할**: 서로 다른 클래스 이미지를 넣어 SE 출력을 비교하면, 얕은 층에서는 클래스와 무관하게 비슷한 분포가 나온다(선, 원 같은 기초 특징은 모든 클래스에 필요하기 때문). 깊은 층으로 갈수록 클래스마다 다른 분포가 나타나 채널 선택이 클래스에 특화된다. 단, 마지막 stage에서는 거의 모든 채널이 1에 가까워져 효과가 미미하므로, 이 부분의 SE를 빼서 파라미터를 아낄 수도 있다.
+- **Reduction ratio $$r$$**: $$r$$에 따라 성능이 단조적으로 변하지 않는다. 너무 작으면 파라미터만 늘고, 너무 크면 표현력이 떨어진다. 논문은 균형점으로 $$r = 16$$을 기본값으로 쓴다.
+- **Squeeze의 역할**: GAP를 빼고 FC를 1×1 conv로 바꾼(NoSqueeze) 버전은 성능 향상 폭이 줄어든다. 전역 정보를 보는 것이 중요하다는 뜻이다.
+- **Excitation의 역할**: 서로 다른 클래스 이미지를 넣어 SE 출력을 비교하면, 얕은 층에서는 클래스와 무관하게 비슷한 분포가 나온다. 선, 원 같은 기초 특징은 모든 클래스에 필요하기 때문이다. 깊은 층으로 갈수록 클래스마다 다른 분포가 나타나 채널 선택이 클래스에 특화된다. 단, 마지막 stage에서는 거의 모든 채널이 1에 가까워져 효과가 미미하므로, 이 부분의 SE를 빼서 파라미터를 아낄 수도 있다.
 
 ### 장점과 주의점
 
 - 기존 네트워크에 붙이기만 하면 바로 적용 가능 (MobileNetV3, EfficientNet, RegNet 등에서 사용)
 - 적은 연산량 추가로 성능 향상
-- 채널 간 **비선형** 상호작용을 학습할 수 있어야 하고, **여러 채널을 동시에** 강조할 수 있어야 함 (그래서 ReLU와 Sigmoid를 사용)
+- 채널 간 **비선형** 상호작용을 학습하고 **여러 채널을 동시에** 강조할 수 있어야 해서 ReLU와 Sigmoid를 사용
 
 이 "입력에 따라 가중치를 동적으로 바꾼다"는 아이디어는 [Attention]({% post_url 2025-07-22-lightweight-vision-transformer %})과 같은 계열이다.
 
@@ -221,13 +221,13 @@ MobileNet은 depthwise separable conv로 연산량을 크게 줄였지만, 그 �
 
 입력 채널을 $$g$$개 그룹으로 나누고, 1×1 conv도 **그룹 안에서만** 한다. 연산량이 $$1/g$$로 줄어든다.
 
-하지만 문제가 생긴다. 그룹 conv를 여러 번 쌓으면 각 그룹의 출력은 자기 그룹의 입력에서만 나온다. 그룹끼리 정보가 섞이지 않아 표현력이 떨어진다. 각 필터 그룹이 제한된 feature map만 학습하게 되는 것이다.
+하지만 그룹 conv를 여러 번 쌓으면 각 그룹의 출력은 자기 그룹의 입력에서만 나온다. 그룹끼리 정보가 섞이지 않으니 각 필터 그룹이 제한된 feature map만 학습하게 되고 표현력이 떨어진다.
 
 ### Channel Shuffle
 
 그룹 conv 뒤에 **채널 순서를 섞어서**, 다음 그룹 conv의 각 그룹이 이전의 모든 그룹에서 온 채널을 받도록 한다.
 
-무작위로 섞는 것이 아니라, 모든 그룹의 채널이 고르게 퍼지도록 정해진 방식으로 섞는다. 구현은 reshape와 transpose만으로 간단하다. 학습할 파라미터도 없고 미분도 가능하다.
+무작위로 섞는 것이 아니라, 모든 그룹의 채널이 고르게 퍼지도록 정해진 방식으로 섞는다. reshape와 transpose만으로 간단히 구현할 수 있다. 학습할 파라미터도 없고 미분도 가능하다.
 
 $$
 (g \times n) \xrightarrow{\text{reshape}} (g, n) \xrightarrow{\text{transpose}} (n, g) \xrightarrow{\text{flatten}} (n \times g)
@@ -266,7 +266,7 @@ ResNet bottleneck을 바탕으로 만든다.
 
 ### 후속: ShuffleNetV2
 
-V2(2018)는 **FLOPs가 적다고 실제로 빠른 것은 아니다**라는 점을 지적한다. 메모리 접근 비용(MAC)과 병렬성을 고려해 네 가지 설계 원칙을 제시했다.
+V2(2018)는 **FLOPs가 적다고 실제로 빠른 것은 아니라고** 지적한다. 메모리 접근 비용(MAC)과 병렬성을 고려해 네 가지 설계 원칙을 제시했다.
 
 1. 입력과 출력 채널 수가 같을 때 메모리 접근이 최소
 2. Group conv를 과하게 쓰면 메모리 접근이 늘어남
@@ -378,11 +378,11 @@ print(torch.allclose(y1, y2, atol=1e-5))            # True
 print((y1 - y2).abs().max().item())                 # 약 6e-07, float32 반올림 오차 수준
 ```
 
-`eval()`을 반드시 호출해야 한다. 학습 모드의 BN은 배치마다 평균·분산을 새로 계산하므로 고정된 conv로 바꿀 수 없고, 추론 모드에서 저장된 running 통계를 쓸 때만 위의 융합 식이 성립한다. 또 identity branch는 **입력과 출력 채널 수가 같고 stride가 1인 블록에만** 있다. 각 stage의 첫 블록(stride 2)은 3×3과 1×1 두 갈래만 쓴다.
+`eval()`을 반드시 호출해야 한다. 학습 모드의 BN은 배치마다 평균·분산을 새로 계산하므로 고정된 conv로 바꿀 수 없다. 추론 모드에서 저장된 running 통계를 쓸 때만 위의 융합 식이 성립한다. 또 identity branch는 **입력과 출력 채널 수가 같고 stride가 1인 블록에만** 있다. 각 stage의 첫 블록(stride 2)은 3×3과 1×1 두 갈래만 쓴다.
 
 ### 결과와 영향
 
-- branch를 하나라도 빼면 정확도가 떨어져, 학습 시 multi-branch가 실제로 중요하다는 것이 확인됐다.
+- branch를 하나라도 빼면 정확도가 떨어져, 학습할 때 multi-branch가 실제로 중요하다는 것이 확인됐다.
 - 추론 구조가 3×3 conv만으로 되어 있어 GPU에서 같은 정확도의 ResNet보다 빠르다.
 - 이후 YOLOv6/v7의 **RepConv**, 모바일용 **MobileOne** 등 재매개변수화 계열 연구로 이어졌다. 저전력 하드웨어로 옮길 때도 구조가 단순해서 유리하다.
 - SE block을 붙인 변형(RepVGG-D2se 등)도 있다.

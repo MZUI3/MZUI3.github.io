@@ -16,27 +16,27 @@ CNN을 보기 전에 두 용어를 구분해 둔다.
 - **Training (학습)**: 많은 입력 데이터로 가중치를 업데이트하며 모델을 만드는 과정. Forward + Backward를 반복한다.
 - **Inference (추론)**: 학습된 모델에 새 데이터를 넣어 결과를 얻는 과정. **Forward만** 하고 가중치는 바뀌지 않는다.
 
-온디바이스 AI에서 "추론만 하느냐, 학습까지 하느냐"는 필요한 메모리가 몇 배씩 차이 나는 큰 문제이다([13편]({% post_url 2025-07-30-edge-ai-hardware %})).
+온디바이스 AI에서는 "추론만 하느냐, 학습까지 하느냐"에 따라 필요한 메모리가 몇 배씩 차이 나서 큰 문제가 된다([13편]({% post_url 2025-07-30-edge-ai-hardware %})).
 
 ## 2. 왜 CNN인가
 
 MLP(Fully Connected 신경망)로 이미지를 다루면 두 가지 문제가 생긴다.
 
 1. **공간 정보 손실**: 2차원 이미지를 1차원으로 펼치면(flatten) 위·아래·옆 픽셀이 이웃이라는 정보가 사라진다.
-2. **비효율**: 224×224×3 이미지를 펼치면 입력이 15만 개이다. 은닉 뉴런 1000개만 둬도 가중치가 1.5억 개가 되고, 학습이 오래 걸린다.
+2. **비효율**: 224×224×3 이미지를 펼치면 입력이 15만 개이다. 은닉 뉴런 1000개만 둬도 가중치가 1.5억 개가 되고 학습이 오래 걸린다.
 
-CNN은 사람의 시각 피질 구조에서 착안해, 작은 필터를 이미지 위에서 움직이며 지역적인 패턴을 찾는다. 필터의 값은 사람이 정하지 않고 **학습으로 자동으로 정해진다.**
+CNN은 사람의 시각 피질 구조에서 착안해 작은 필터를 이미지 위에서 움직이며 지역적인 패턴을 찾는다. 필터의 값은 사람이 정하지 않고 **학습하면서 자동으로 정해진다.**
 
 CNN은 두 가지 가정(inductive bias)을 바탕으로 한다.
 
 - **Locality (지역성)**: 의미 있는 패턴은 가까운 픽셀끼리 만든다.
-- **Weight sharing / Translation equivariance**: 같은 패턴은 이미지 어디에 있든 같은 필터로 찾을 수 있다. 입력이 옆으로 밀리면 출력 feature map도 똑같이 밀린다(equivariance). "위치가 바뀌어도 출력이 아예 같다"는 불변성(invariance)과는 다른 말이고, 불변성은 뒤에서 볼 pooling이 어느 정도 더해 준다.
+- **Weight sharing / Translation equivariance**: 같은 패턴은 이미지 어디에 있든 같은 필터로 찾을 수 있다. 입력이 옆으로 밀리면 출력 feature map도 똑같이 밀린다(equivariance). "위치가 바뀌어도 출력이 아예 같다"는 불변성(invariance)과는 다른 말이다. 불변성은 뒤에서 볼 pooling이 어느 정도 더해 준다.
 
-덕분에 파라미터가 크게 줄고, 적은 데이터로도 잘 학습된다. **Inductive bias**란 데이터를 보기 전에 모델 구조에 미리 들어 있는 가정을 말한다. 가정이 문제와 잘 맞으면 적은 데이터로도 빨리 배우고, 맞지 않으면 오히려 한계가 된다. 이미지에 [Transformer]({% post_url 2025-07-21-attention-is-all-you-need %})를 적용한 ViT가 CNN보다 많은 학습 데이터를 필요로 하는 것도 주로 이 가정이 약하기 때문이다.
+덕분에 파라미터가 크게 줄고 적은 데이터로도 잘 학습된다. **Inductive bias**란 데이터를 보기 전에 모델 구조에 미리 들어 있는 가정을 말한다. 가정이 문제와 잘 맞으면 적은 데이터로도 빨리 배우고, 맞지 않으면 오히려 한계가 된다. 이미지에 [Transformer]({% post_url 2025-07-21-attention-is-all-you-need %})를 적용한 ViT에 CNN보다 많은 학습 데이터가 필요한 것도 주로 이 가정이 약하기 때문이다.
 
 ## 3. Convolution
 
-필터(커널)를 입력 위에서 한 칸씩 움직이며, 겹치는 부분끼리 곱해서 더한다. 결과값이 크면 그 위치에 필터와 비슷한 패턴이 있다는 뜻이다.
+필터(커널)를 입력 위에서 한 칸씩 움직이며 겹치는 부분끼리 곱해서 더한다. 결과값이 크면 그 위치에 필터와 비슷한 패턴이 있다는 뜻이다.
 
 예를 들어 4×4 입력에 3×3 필터를 적용하면 2×2 출력이 나온다.
 
@@ -56,7 +56,7 @@ $$
 
 필터를 오른쪽으로 한 칸 옮겨 같은 계산을 하면 9가 나온다.
 
-입력 채널이 여러 개(RGB)라면 필터도 같은 채널 수를 가지며, **모든 채널의 결과를 더해 출력 채널 하나**를 만든다. 필터를 $$N$$개 쓰면 출력 채널이 $$N$$개가 된다.
+입력 채널이 여러 개(RGB)라면 필터의 채널 수도 입력과 같다. **모든 채널의 결과를 더해 출력 채널 하나**를 만든다. 필터를 $$N$$개 쓰면 출력 채널이 $$N$$개가 된다.
 
 ```python
 import torch
@@ -107,7 +107,7 @@ $$
 \text{params} = (K \times K \times C_{in} + 1) \times C_{out}
 $$
 
-3×3, 입력 64채널, 출력 128채널이면 $$(9 \times 64 + 1) \times 128 = 73{,}856$$개이다. 입력 이미지 크기와 무관하다는 점이 MLP와의 큰 차이이다.
+3×3, 입력 64채널, 출력 128채널이면 $$(9 \times 64 + 1) \times 128 = 73{,}856$$개이다. 입력 이미지 크기와 무관하다는 점이 MLP와 크게 다르다.
 
 ```python
 conv = torch.nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1)
@@ -125,13 +125,13 @@ print(conv(torch.randn(1, 64, 32, 32)).shape)      # torch.Size([1, 128, 32, 32]
 
 Feature map의 각 값은 이미 필터가 찾은 "그 위치의 특징"이므로, 크기를 줄여도 핵심 정보는 크게 손실되지 않는다.
 
-**Global Average Pooling (GAP)**은 채널마다 전체 공간을 평균 내서 (C, H, W)를 (C, 1, 1)로 만든다. 마지막 FC 층의 파라미터를 크게 줄여 줘서 현대 CNN의 분류 head 표준이 됐고, [SENet]({% post_url 2025-07-10-cnn-architectures %})의 Squeeze 단계에도 쓰인다.
+**Global Average Pooling (GAP)**은 채널마다 전체 공간을 평균 내서 (C, H, W)를 (C, 1, 1)로 만든다. 마지막 FC 층의 파라미터를 크게 줄여 줘서 현대 CNN의 분류 head 표준이 됐다. [SENet]({% post_url 2025-07-10-cnn-architectures %})의 Squeeze 단계에도 쓰인다.
 
 ## 8. CNN의 전체 흐름
 
-1. **Convolution + Activation (+ Pooling)** — 1차: 선, 모서리 같은 **단순한 패턴** 검출
-2. **Convolution + Activation (+ Pooling)** — 2차: 1차 결과(선)를 조합해 **면, 질감** 검출
-3. 층이 깊어질수록 **더 고차원적인 패턴**: 눈·코·입 → 얼굴
+1. **Convolution + Activation (+ Pooling)**: 1차로 선, 모서리 같은 단순한 패턴 검출
+2. **Convolution + Activation (+ Pooling)**: 2차로 1차 결과(선)를 조합해 면, 질감 검출
+3. 층이 깊어질수록 더 고차원적인 패턴 검출: 눈·코·입 → 얼굴
 4. **Flatten → Fully Connected Layer**: 추출한 특징으로 분류 (MLP와 같은 과정)
 5. **Softmax**: 클래스별 확률 (합이 1)
 
@@ -170,7 +170,7 @@ print(sum(p.numel() for p in model.parameters()))     # 94986
 
 ### Receptive Field
 
-출력의 한 픽셀이 **입력에서 바라보는 영역의 크기**이다. 3×3 conv를 두 번 쌓으면 receptive field는 5×5, 세 번이면 7×7이 된다. VGG가 큰 필터 대신 3×3을 여러 번 쌓은 이유가 이것이다. 같은 receptive field를 더 적은 파라미터와 더 많은 비선형성으로 얻을 수 있다.
+출력의 한 픽셀이 **입력에서 바라보는 영역의 크기**이다. 3×3 conv를 두 번 쌓으면 receptive field는 5×5, 세 번이면 7×7이 된다. VGG가 큰 필터 대신 3×3을 여러 번 쌓은 것도 같은 receptive field를 더 적은 파라미터와 더 많은 비선형성으로 얻을 수 있어서이다.
 
 ---
 
@@ -184,7 +184,7 @@ print(sum(p.numel() for p in model.parameters()))     # 94986
 - 실제로 계산하는 값은 9개 그대로라 **연산량이 거의 늘지 않음**
 - 일반 CNN은 conv + pooling으로 해상도를 줄여 가며 전체 정보에 집중하지만, dilated conv는 **해상도를 유지한 채** 넓은 영역을 본다.
 
-넓은 시야가 필요하면서 해상도도 중요한 **Semantic Segmentation**(DeepLab), 실시간 처리에서 많이 쓴다. 단, dilation을 크게 반복하면 바둑판처럼 일부 픽셀만 보는 **gridding 문제**가 생길 수 있다.
+넓은 시야가 필요하면서 해상도도 중요한 **Semantic Segmentation**(DeepLab)과 실시간 처리에 많이 쓴다. 단, dilation을 크게 반복하면 바둑판처럼 일부 픽셀만 보는 **gridding 문제**가 생길 수 있다.
 
 ```python
 nn.Conv2d(64, 64, kernel_size=3, padding=2, dilation=2)   # 크기 유지, RF 5x5
@@ -195,7 +195,7 @@ nn.Conv2d(64, 64, kernel_size=3, padding=2, dilation=2)   # 크기 유지, RF 5x
 일반 conv와 반대로 **입력보다 큰 출력**을 만든다(upsampling). 입력의 각 값에 필터를 곱해서 출력에 뿌리고, 겹치는 부분은 더한다.
 
 - Segmentation의 decoder, GAN의 generator, Super-resolution에서 사용
-- Deconvolution이라고도 부르지만, 수학적인 역연산(deconvolution)과는 다른 연산이다.
+- Deconvolution이라고도 부르지만 수학적인 역연산(deconvolution)과는 다른 연산이다.
 
 **Checkerboard artifact**: 필터 크기가 stride로 나누어떨어지지 않으면 겹치는 횟수가 위치마다 달라져 격자 무늬가 생긴다. 필터 크기를 stride의 배수로(예: stride 2에 4×4 필터) 맞추면 줄어들지만, 학습된 가중치가 고르지 않으면 여전히 생길 수 있다. 그래서 Odena et al.(2016)은 **일반 upsampling(nearest/bilinear) 후 conv**(resize-convolution)를 권장한다.
 
@@ -241,16 +241,16 @@ $$
 
 ### Group Convolution
 
-입력 채널을 $$G$$개 그룹으로 나눠 그룹끼리만 conv를 한다. 연산량이 $$1/G$$로 줄어든다. AlexNet이 GPU 두 대에 나눠 학습하려고 처음 썼고, ShuffleNet이 이를 적극적으로 활용한다([8편]({% post_url 2025-07-10-cnn-architectures %})). `groups=C`인 극단적인 경우가 depthwise conv이다.
+입력 채널을 $$G$$개 그룹으로 나눠 그룹끼리만 conv를 한다. 연산량이 $$1/G$$로 줄어든다. AlexNet이 GPU 두 대에 나눠 학습하려고 처음 썼고 ShuffleNet도 적극적으로 쓴다([8편]({% post_url 2025-07-10-cnn-architectures %})). `groups=C`인 극단적인 경우가 depthwise conv이다.
 
 ## 10. Im2col: Convolution을 행렬 곱으로
 
-Convolution을 정의대로 for문 여러 겹으로 구현하면 매우 느리다. **Im2col**은 입력에서 필터가 지나가는 각 영역을 **한 열로 펼쳐** 2차원 행렬로 만들고, 필터도 행으로 펼쳐서 **행렬 곱 한 번**으로 convolution을 계산한다.
+Convolution을 정의대로 for문 여러 겹으로 구현하면 매우 느리다. **Im2col**은 입력에서 필터가 지나가는 각 영역을 한 열로 펼쳐 2차원 행렬로 만든다. 필터도 행으로 펼쳐서 행렬 곱 한 번으로 convolution을 계산한다.
 
-- 겹치는 영역의 값이 중복 저장되어 메모리를 더 쓰지만
-- 고도로 최적화된 행렬 곱(BLAS, cuBLAS)을 쓸 수 있어 **훨씬 빠르다**(구현에 따라 수십~수백 배).
+- 겹치는 영역의 값이 중복 저장되어 메모리를 더 쓴다.
+- 대신 고도로 최적화된 행렬 곱(BLAS, cuBLAS)을 쓸 수 있어 **훨씬 빠르다**(구현에 따라 수십~수백 배).
 
-실제 cuDNN 같은 라이브러리는 im2col 행렬을 메모리에 다 만들지 않고 필요한 부분만 그때그때 꺼내 쓰는 **implicit GEMM**, 3×3 conv의 곱셈 수를 줄이는 **Winograd** 알고리즘, 큰 커널용 **FFT** 방식 중 입력 크기에 맞는 것을 골라 쓴다. PyTorch의 `torch.backends.cudnn.benchmark = True`는 이 선택을 처음 몇 번 실행해 보고 가장 빠른 것으로 고정하는 옵션이다.
+실제 cuDNN 같은 라이브러리는 여러 방식 중 입력 크기에 맞는 것을 골라 쓴다. im2col 행렬을 메모리에 다 만들지 않고 필요한 부분만 그때그때 꺼내 쓰는 **implicit GEMM**, 3×3 conv의 곱셈 수를 줄이는 **Winograd** 알고리즘, 큰 커널용 **FFT** 방식이 있다. PyTorch의 `torch.backends.cudnn.benchmark = True`는 처음 몇 번 실행해 보고 그중 가장 빠른 것으로 고정하는 옵션이다.
 
 ```python
 import torch
@@ -280,7 +280,7 @@ print(torch.allclose(out, F.conv2d(x, w, padding=1), atol=1e-5))   # True
 | Depthwise Separable | 공간·채널 분리로 연산량 약 1/9 |
 | Im2col | Convolution을 행렬 곱으로 바꿔 가속 |
 
-다음 글에서는 이 연산들을 조합해 만든 대표 CNN 구조들, **DenseNet, SENet, ShuffleNet, RepVGG**를 정리한다.
+다음 글에서는 이 연산들을 조합해 만든 대표 CNN 구조인 **DenseNet, SENet, ShuffleNet, RepVGG**를 정리한다.
 
 ## References
 

@@ -7,7 +7,7 @@ description: Object Detection의 기본 개념(IoU, NMS, mAP)과 2-stage(R-CNN �
 math: true
 ---
 
-> 분류(Classification)가 "이 사진에 고양이가 있다"를 맞히는 문제라면, **Object Detection**은 "고양이가 **어디에** 있고, 개는 또 어디에 있다"까지 찾는 문제이다. 이 글에서는 Detection의 기본 개념(IoU, NMS, mAP)을 먼저 정리하고, 2-stage(R-CNN 계열)와 1-stage(YOLO, SSD, RetinaNet) 모델의 발전 과정을 따라간다.
+> 분류(Classification)가 "이 사진에 고양이가 있다"를 맞히는 문제라면, **Object Detection**은 "고양이가 **어디에** 있고, 개는 또 어디에 있다"까지 찾는 문제이다. 이 글에서는 Detection의 기본 개념(IoU, NMS, mAP)을 먼저 정리하고 2-stage(R-CNN 계열)와 1-stage(YOLO, SSD, RetinaNet) 모델의 발전 과정을 따라간다.
 
 ## 1. Object Detection이란
 
@@ -124,13 +124,13 @@ CNN을 Detection에 처음 적용한 모델이다.
 
 **CNN을 이미지 전체에 한 번만** 돌려 feature map을 얻고, Selective Search로 찾은 영역을 feature map 위에 투영(RoI Projection)해서 쓴다.
 
-투영된 영역은 크기가 제각각인데, FC layer에는 고정된 크기가 들어가야 한다. 그래서 **RoI Pooling**을 쓴다.
+투영된 영역은 크기가 제각각인데 FC layer에는 크기가 고정된 입력이 들어가야 한다. 그래서 **RoI Pooling**을 쓴다.
 
 - 투영된 영역을 고정된 격자(예: 7×7)로 나누고
 - 격자 칸마다 **Max Pooling**
 - → 입력 크기와 상관없이 항상 같은 크기 출력
 
-이는 SPPNet의 Spatial Pyramid Pooling에서 피라미드 레벨이 1개인 특수한 경우이다. 분류와 박스 회귀도 하나의 네트워크에서 함께 학습한다.
+RoI Pooling은 SPPNet의 Spatial Pyramid Pooling에서 피라미드 레벨이 1개인 특수한 경우이다. 분류와 박스 회귀도 하나의 네트워크에서 함께 학습한다.
 
 <details markdown="1">
 <summary>더 알아보기: RoI Pooling의 반올림 문제와 RoIAlign</summary>
@@ -140,14 +140,14 @@ RoI Pooling은 영역 좌표를 feature map 격자에 맞추려고 두 번 반�
 
 ### Faster R-CNN (2015)
 
-남은 병목은 CPU에서 도는 Selective Search였다. Faster R-CNN은 이를 신경망인 **RPN(Region Proposal Network)**으로 대체해 전체를 GPU에서 end-to-end로 학습한다.
+남은 병목은 CPU에서 도는 Selective Search였다. Faster R-CNN은 이 단계를 신경망인 **RPN(Region Proposal Network)**으로 대체해 전체를 GPU에서 end-to-end로 학습한다.
 
-**Anchor**: feature map의 각 위치마다 크기와 비율이 다른 **기준 박스** $$k$$개(예: 3 scale × 3 ratio = 9개)를 미리 깔아 둔다. RPN은 각 anchor에 대해
+**Anchor**: feature map의 각 위치마다 크기와 비율이 다른 **기준 박스** $$k$$개(예: 3 scale × 3 ratio = 9개)를 미리 깔아 둔다. RPN은 anchor마다 다음 두 가지를 예측한다.
 
 - **objectness**: 이 anchor에 물체가 있는가 (정답 박스와 IoU > 0.7이면 positive, < 0.3이면 negative)
 - **박스 offset**: anchor를 정답 박스에 맞추려면 얼마나 이동·확대해야 하는가 (Smooth L1 loss)
 
-를 예측한다. RPN 결과에 NMS를 적용해 영역을 고른 뒤, 나머지는 Fast R-CNN과 같다.
+RPN 결과에 NMS를 적용해 영역을 고른 뒤, 나머지는 Fast R-CNN과 같다.
 
 ---
 
@@ -161,13 +161,13 @@ RoI Pooling은 영역 좌표를 feature map 격자에 맞추려고 두 번 반�
 2. 각 격자 칸(grid cell)은 **B개의 bounding box**(B = 2)를 예측. 각 박스는 $$(x, y, w, h, \text{confidence})$$
 3. 각 격자 칸은 **C개 클래스의 조건부 확률**(C = 20, PASCAL VOC)을 예측
 
-따라서 출력 텐서는
+따라서 출력 텐서의 크기는 다음과 같다.
 
 $$
 S \times S \times (B \times 5 + C) = 7 \times 7 \times 30
 $$
 
-이고, 박스는 총 $$7 \times 7 \times 2 = 98$$개이다.
+박스는 총 $$7 \times 7 \times 2 = 98$$개이다.
 
 ### Confidence Score와 클래스 점수
 
@@ -179,11 +179,11 @@ $$
 
 - **Conditional class probability**: 물체가 있을 때 그 물체가 $$i$$번째 클래스일 확률 $$P(\text{Class}_i \mid \text{Object})$$
 
-추론 때는 둘을 곱해 **클래스별 점수**를 얻는다. 이 점수가 일정 값 미만인 박스를 걸러내고, 남은 박스에 NMS를 적용한다. Threshold가 없으면 98개 박스가 전부 그려진다. 논문은 구체적인 값을 밝히지 않고 "모델의 confidence로 걸러낸다"고만 적었으며, 해설 자료들은 흔히 0.2를 예로 든다. 논문에 따르면 NMS는 mAP를 2~3%p 올려 준다.
+추론 때는 둘을 곱해 **클래스별 점수**를 얻는다. 이 점수가 일정 값 미만인 박스를 걸러내고 남은 박스에 NMS를 적용한다. Threshold가 없으면 98개 박스가 전부 그려진다. 논문은 구체적인 값을 밝히지 않고 "모델의 confidence로 걸러낸다"고만 적었다. 해설 자료에서는 흔히 0.2를 예로 든다. 논문에 따르면 NMS는 mAP를 2~3%p 올려 준다.
 
 ### 네트워크 구조
 
-GoogLeNet에서 영감을 받은 24개 conv layer + 2개 FC layer이다. ImageNet으로 사전학습한 앞쪽 20개 conv에 conv 4개와 FC 2개를 추가했다. Conv는 특징을 추출하고, FC는 확률과 좌표를 예측한다.
+GoogLeNet에서 영감을 받은 구조로, conv layer 24개와 FC layer 2개로 이루어진다. ImageNet으로 사전학습한 앞쪽 20개 conv에 conv 4개와 FC 2개를 추가했다. Conv는 특징을 추출하고, FC는 확률과 좌표를 예측한다.
 
 ### Loss Function
 
@@ -204,7 +204,7 @@ $$
 1. **위치 오차와 분류 오차를 동등하게 취급** → 좌표 항에 $$\lambda_{coord} = 5$$
 2. **물체가 없는 격자 칸이 압도적으로 많아** confidence가 0으로 끌려감 → 물체 없는 칸에 $$\lambda_{noobj} = 0.5$$
 
-또 큰 박스의 1픽셀 오차와 작은 박스의 1픽셀 오차는 의미가 다르므로, $$w, h$$에는 **제곱근**을 씌운다. $$\mathbf{1}_{ij}^{obj}$$는 $$i$$번째 칸의 $$j$$번째 박스 중 정답과 IoU가 가장 큰 박스만 1이다.
+또 큰 박스의 1픽셀 오차와 작은 박스의 1픽셀 오차는 의미가 다르므로, $$w, h$$에는 **제곱근**을 씌운다. $$\mathbf{1}_{ij}^{obj}$$는 $$i$$번째 칸의 박스 중 정답과 IoU가 가장 큰 $$j$$번째 박스에서만 1이다.
 
 ### 장점과 한계
 
@@ -241,11 +241,11 @@ $$
 \text{CE}(p_t) = -\log(p_t),\qquad \text{FL}(p_t) = -\alpha_t(1 - p_t)^\gamma\log(p_t)
 $$
 
-$$p_t$$가 1에 가까운(잘 맞힌) 샘플은 $$(1-p_t)^\gamma$$가 0에 가까워져 loss가 거의 사라진다. $$\gamma = 2$$가 기본값이다. RetinaNet은 Focal loss와 **FPN**으로 1-stage이면서 2-stage 정확도를 넘었다. Focal loss는 의료 데이터처럼 불균형한 분류 문제에도 널리 쓰인다([14편]({% post_url 2025-08-03-audio-classification %})의 심음 분류).
+$$p_t$$가 1에 가까운(잘 맞힌) 샘플은 $$(1-p_t)^\gamma$$가 0에 가까워져 loss가 거의 사라진다. $$\gamma = 2$$가 기본값이다. RetinaNet은 Focal loss와 **FPN**을 써서 1-stage이면서도 2-stage의 정확도를 넘었다. Focal loss는 의료 데이터처럼 불균형한 분류 문제에도 널리 쓰인다([14편]({% post_url 2025-08-03-audio-classification %})의 심음 분류).
 
 ### FPN (Feature Pyramid Network)
 
-다양한 크기의 물체를 찾기 위한 구조이다.
+다양한 크기의 물체를 찾으려고 만든 구조이다.
 
 - **Bottom-up path**: 일반 backbone. 깊어질수록 해상도는 낮고 의미 정보는 풍부
 - **Top-down path**: 깊은 층의 feature를 **upsampling**해서 얕은 층과 합침
@@ -317,15 +317,15 @@ $$p_t$$가 1에 가까운(잘 맞힌) 샘플은 $$(1-p_t)^\gamma$$가 0에 가�
 | v6 | Meituan, 재매개변수화 backbone, anchor-free |
 | v7 | E-ELAN, RepConv, compound scaling, auxiliary head |
 
-> 이후 버전들(YOLOX, YOLOv8 이후 등)은 anchor 없이 물체 중심과 크기를 바로 예측하는 **anchor-free** 방식, 학습 단계에서 중복 예측을 막아 추론 때 **NMS를 없애는** 방식 쪽으로 발전했다. 버전 번호가 같은 저자·같은 계보를 뜻하지 않으므로, 쓸 때는 어느 저장소의 어떤 버전인지 밝히는 것이 좋다.
+> 이후 버전들(YOLOX, YOLOv8 이후 등)은 anchor 없이 물체 중심과 크기를 바로 예측하는 **anchor-free** 방식과, 학습 단계에서 중복 예측을 막아 추론 때 **NMS를 없애는** 방식 쪽으로 발전했다. 버전 번호가 같은 저자·같은 계보를 뜻하지 않으므로, 쓸 때는 어느 저장소의 어떤 버전인지 밝히는 것이 좋다.
 {: .prompt-info }
 
 ## 6. 정리
 
 - Detection = **Localization + Classification**, 평가는 **IoU**와 **mAP**
-- 2-stage는 **Selective Search → RPN**으로 발전하며 빨라졌고, RoI Pooling으로 크기가 다른 영역을 처리한다.
+- 2-stage는 **Selective Search → RPN**으로 발전하며 빨라졌고 RoI Pooling으로 크기가 다른 영역을 처리한다.
 - 1-stage는 **YOLO v1**에서 시작해 multi-scale feature(SSD, FPN), anchor, **Focal loss**로 정확도를 따라잡았다.
-- 최신 Detector는 **Backbone–Neck–Head** 구조로 생각하며, 이 틀은 [경량 Vision Transformer]({% post_url 2025-07-22-lightweight-vision-transformer %})에서도 그대로 쓰인다.
+- 최신 Detector는 **Backbone–Neck–Head** 구조로 나눠 생각한다. 이 틀은 [경량 Vision Transformer]({% post_url 2025-07-22-lightweight-vision-transformer %})에서도 그대로 쓰인다.
 
 다음 글에서는 이미지가 아닌 시퀀스 데이터를 다루는 RNN, LSTM, GRU를 정리한다.
 

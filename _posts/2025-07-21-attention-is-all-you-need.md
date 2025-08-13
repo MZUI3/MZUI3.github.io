@@ -12,7 +12,7 @@ math: true
 > - **학회**: NeurIPS 2017 · [arXiv:1706.03762](https://arxiv.org/abs/1706.03762) · [코드(tensor2tensor)](https://github.com/tensorflow/tensor2tensor)
 {: .prompt-tip }
 
-> Transformer 시리즈의 첫 글이다. 이후 글에서 다룰 ViT, PoolFormer, Mobile-Former, GPT는 모두 이 구조에서 출발하기 때문에, 여기서는 **"왜 Attention만으로 충분했는가"**에 집중해서 정리한다.
+> Transformer 시리즈의 첫 글이다. 이후 글에서 다룰 ViT, PoolFormer, Mobile-Former, GPT는 모두 이 구조에서 출발하므로 여기서는 **"왜 Attention만으로 충분했는가"**에 집중해서 정리한다.
 
 ## 1. 등장 배경: seq2seq와 RNN의 한계
 
@@ -42,13 +42,13 @@ $$
 \text{softmax}([13, 9, 9]) \approx [0.964,\ 0.018,\ 0.018]
 $$
 
-이므로 Context는 거의 $$0.964 \cdot H_1$$이 된다. Score 차이가 4밖에 안 나도 Softmax가 지수 함수이기 때문에 한 단어에 강하게 집중하게 된다.
+이므로 Context는 거의 $$0.964 \cdot H_1$$이 된다. Score 차이가 4밖에 안 나도 Softmax가 지수 함수라서 한 단어에 강하게 집중한다.
 
-하지만 이 시점의 Attention은 여전히 RNN 위에 얹힌 보조 장치였고, 순차 연산 문제는 그대로였다.
+하지만 이 시점의 Attention은 여전히 RNN 위에 얹힌 보조 장치였고 순차 연산 문제는 그대로였다.
 
 ## 3. Transformer의 아이디어: RNN을 빼고 Attention만 남기자
 
-2017년 Vaswani et al.의 *Attention Is All You Need*는 RNN을 제거한다. 모든 단어를 한 번에 병렬로 넣고, 단어 사이의 관계는 전부 Attention으로 계산한다.
+2017년 Vaswani et al.의 *Attention Is All You Need*는 RNN을 제거한다. 모든 단어를 한 번에 병렬로 넣고 단어 사이의 관계는 전부 Attention으로 계산한다.
 
 이렇게 하면 두 가지가 새로 필요해진다.
 
@@ -61,7 +61,7 @@ $$
 
 > "The animal didn't cross the street because **it** was too tired."
 
-사람은 `it`이 `animal`을 가리킨다는 걸 바로 알지만, 모델은 문장 안의 다른 단어들과의 관계를 계산해야 알 수 있다. **Self-Attention**은 같은 문장 안의 단어들끼리 Attention을 수행해 이 관계를 학습한다.
+사람은 `it`이 `animal`을 가리킨다는 걸 바로 알지만, 모델은 이 단어가 문장 안의 다른 단어들과 어떤 관계인지 계산해야 알 수 있다. **Self-Attention**은 같은 문장 안의 단어들끼리 Attention을 수행해 이 관계를 학습한다.
 
 각 토큰 임베딩 $$X$$에 학습 가능한 행렬 세 개를 곱해 세 가지 역할의 벡터를 만든다.
 
@@ -75,10 +75,10 @@ $$
 | **Key** | 각 단어가 "어떤 정보를 갖고 있는지" 보여주는 꼬리표 | 문서 제목 |
 | **Value** | 실제로 가져갈 내용 | 문서 본문 |
 
-> 검색 비유는 "Query와 Key를 비교해 Value를 가져온다"는 흐름까지만 맞다. 실제 검색은 가장 잘 맞는 문서 하나를 고르지만, Attention은 **모든 Value를 가중 평균**한다. 또 Q, K, V는 모두 같은 입력 $$X$$에서 학습된 행렬로 만들어지므로, 무엇이 "검색어"가 될지도 학습으로 정해진다.
+> 검색 비유는 "Query와 Key를 비교해 Value를 가져온다"는 흐름까지만 맞다. 실제 검색은 가장 잘 맞는 문서 하나를 고르지만, Attention은 **모든 Value를 가중 평균**한다. 또 Q, K, V는 모두 같은 입력 $$X$$에 학습된 행렬을 곱해 만들므로 무엇이 "검색어"가 될지도 학습으로 정해진다.
 {: .prompt-info }
 
-Query와 모든 Key를 내적해 관련도를 구하고, 그 비율대로 Value를 섞는다. 이것이 **Scaled Dot-Product Attention**이다.
+Query와 모든 Key를 내적해 관련도를 구하고 그 비율대로 Value를 섞는 것이 **Scaled Dot-Product Attention**이다.
 
 $$
 \text{Attention}(Q, K, V) = \text{softmax}\left(\frac{QK^\top}{\sqrt{d_k}}\right)V
@@ -89,7 +89,7 @@ _Figure 2. 왼쪽: Scaled Dot-Product Attention (MatMul → Scale → 선택적 
 
 ### 왜 $$\sqrt{d_k}$$로 나누나?
 
-$$Q, K$$의 각 성분이 평균 0, 분산 1이라면 내적 $$q \cdot k$$의 분산은 $$d_k$$가 된다. 차원이 커질수록 값이 커지고, Softmax가 한쪽으로 극단적으로 쏠려 **gradient가 거의 0**이 된다. $$\sqrt{d_k}$$로 나눠 분산을 1로 되돌리는 것이다.
+$$Q, K$$의 각 성분이 평균 0, 분산 1이라면 내적 $$q \cdot k$$의 분산은 $$d_k$$가 된다. 차원이 커질수록 값이 커지고 Softmax가 한쪽으로 극단적으로 쏠려 **gradient가 거의 0**이 된다. 그래서 $$\sqrt{d_k}$$로 나눠 분산을 1로 되돌린다.
 
 논문은 내적 대신 작은 신경망으로 점수를 매기는 additive attention과도 비교한다. $$d_k$$가 작을 때는 두 방식이 비슷하지만, $$d_k$$가 크면 스케일링 없는 내적이 additive보다 나빠진다. 그래도 내적 방식을 고른 이유는 행렬 곱 하나로 계산할 수 있어 실제로 더 빠르고 메모리를 덜 쓰기 때문이다.
 
@@ -129,7 +129,7 @@ tensor([[1.0000, 0.0000, 0.0000, 0.0000],
 True
 ```
 
-각 행이 "이 토큰이 어떤 토큰을 얼마나 참고했는가"이고, 행의 합은 1이다. 마스크 때문에 대각선 위쪽(미래 토큰)은 모두 0이다. 실무에서는 직접 구현하기보다 PyTorch 2.0부터 제공되는 `F.scaled_dot_product_attention`을 쓴다. 이 함수는 조건이 맞으면 FlashAttention 같은 메모리 효율적인 커널로 자동 전환된다.
+각 행은 "이 토큰이 어떤 토큰을 얼마나 참고했는가"를 나타내고 행의 합은 1이다. 마스크 때문에 대각선 위쪽(미래 토큰)은 모두 0이다. 실무에서는 직접 구현하기보다 PyTorch 2.0부터 제공되는 `F.scaled_dot_product_attention`을 쓴다. 이 함수는 조건이 맞으면 FlashAttention처럼 메모리 효율이 좋은 커널로 자동 전환된다.
 
 ## 5. Multi-Head Attention: 여러 시각으로 보기
 
@@ -139,14 +139,14 @@ $$
 \text{MultiHead}(Q,K,V) = \text{Concat}(\text{head}_1, \dots, \text{head}_h)W_O
 $$
 
-head 수를 바꾸는 실험(연산량은 고정, 아래 9장 표)에서 single-head는 가장 좋은 설정보다 BLEU가 0.9 낮았고, head를 32개로 늘려도 오히려 떨어졌다.
+head 수를 바꾸는 실험(연산량은 고정, 아래 9장 표)에서 single-head는 가장 좋은 설정보다 BLEU가 0.9 낮았고, head를 32개로 늘리자 오히려 떨어졌다.
 
 학습된 모델을 분석해 보면 어떤 head는 문법적 관계를, 어떤 head는 가까운 위치를 주로 보는 식으로 역할이 나뉘는 경향이 관찰된다. 아래 Figure 4는 앞에서 본 `it` 예시처럼 대명사가 가리키는 대상을 찾는 것으로 보이는 head이다.
 
 ![대명사 its에서 나가는 attention](/assets/img/posts/attention-is-all-you-need/fig4.webp)
 _Figure 4. Encoder 5층(전체 6층)의 attention head 시각화. 오른쪽: head 5의 전체 attention, 왼쪽: 단어 'its'에서 나가는 attention만 따로 표시한 head 5·6. 'its'가 'Law'와 'application'에 집중한다. 원 논문의 세로 방향 그림을 가로로 돌렸다. (출처: Vaswani et al., 2017)_
 
-다만 역할이 항상 깔끔하게 나뉘는 것은 아니고, 상당수 head는 제거해도 성능이 거의 떨어지지 않는다는 연구(Michel et al., 2019)도 있다. head를 나눠도 전체 연산량은 single-head와 거의 같다는 점도 장점이다.
+다만 역할이 항상 깔끔하게 나뉘지는 않는다. 상당수 head는 제거해도 성능이 거의 떨어지지 않는다는 연구(Michel et al., 2019)도 있다. head를 나눠도 전체 연산량이 single-head와 거의 같은 것도 장점이다.
 
 ## 6. Word Embedding
 
@@ -179,7 +179,7 @@ sin과 cos을 함께 쓰는 이유는 다음과 같다.
 - **상대 위치를 선형 변환으로 표현**: 삼각함수 덧셈 정리 덕분에 $$PE_{pos+k}$$를 $$PE_{pos}$$의 선형 함수로 쓸 수 있다. 모델이 "k칸 떨어진 단어"라는 관계를 배우기 쉬워진다.
 - **값의 범위가 [-1, 1]**: 임베딩 값을 압도하지 않는다.
 
-논문은 학습 가능한 위치 임베딩도 실험했는데 성능은 거의 같았고(dev BLEU 25.7 vs sinusoidal 25.8), 학습 때보다 긴 문장에도 적용할 수 있을 것이라는 이유로 sinusoidal 방식을 택했다. 이후 BERT·GPT-2는 학습 가능한 위치 임베딩을, 최근 LLM은 RoPE(회전 위치 임베딩)를 주로 쓴다.
+논문은 학습 가능한 위치 임베딩도 실험했는데 성능은 거의 같았다(dev BLEU 25.7 vs sinusoidal 25.8). 그중 sinusoidal 방식을 택한 이유는 학습 때보다 긴 문장에도 적용할 수 있을 것으로 봤기 때문이다. 이후 BERT·GPT-2는 학습 가능한 위치 임베딩을, 최근 LLM은 RoPE(회전 위치 임베딩)를 주로 쓴다.
 
 ```python
 import math
@@ -213,7 +213,7 @@ _Figure 1. Transformer 전체 구조. 왼쪽이 Encoder, 오른쪽이 Decoder �
 3. Feed-Forward Network
 4. 각 단계마다 Add & LayerNorm
 
-> 원 논문은 `x + Sublayer(x)`를 더한 뒤에 LayerNorm을 하는 **Post-LN** 구조이다. 이후 층이 깊어지면 Post-LN이 학습 초기에 불안정하다는 점이 알려져, GPT-2 이후 대부분의 모델은 Sublayer 앞에 LayerNorm을 두는 **Pre-LN**(`x + Sublayer(LN(x))`)을 쓴다.
+> 원 논문은 `x + Sublayer(x)`를 더한 뒤에 LayerNorm을 하는 **Post-LN** 구조이다. 층이 깊어지면 Post-LN이 학습 초기에 불안정하다는 점이 나중에 알려져 GPT-2 이후 대부분의 모델은 Sublayer 앞에 LayerNorm을 두는 **Pre-LN**(`x + Sublayer(LN(x))`)을 쓴다.
 {: .prompt-info }
 
 ### Batch Norm 대신 Layer Norm을 쓰는 이유
@@ -266,7 +266,7 @@ Label smoothing은 모델을 덜 확신하게 만들어 perplexity는 나빠지�
 
 <small>논문 Table 2</small>
 
-- EN-DE에서 big 모델이 앙상블을 포함한 기존 최고 기록보다 BLEU가 2.0 이상 높다. base 모델도 기존 모든 모델·앙상블보다 좋은데, 학습 비용은 그 일부에 불과하다.
+- EN-DE에서 big 모델이 앙상블을 포함한 기존 최고 기록보다 BLEU가 2.0 이상 높다. base 모델도 기존 모델·앙상블을 모두 앞서면서 학습 비용은 그 일부만 들었다.
 - EN-FR에서는 단일 모델 최고 기록이고, 학습 비용은 이전 최고 모델의 1/4 미만이다. (본문 6.1절에는 41.0으로 적혀 있지만 표와 초록은 41.8이다.)
 
 ### Ablation (EN-DE dev, newstest2013)
@@ -287,7 +287,7 @@ Label smoothing은 모델을 덜 확신하게 만들어 perplexity는 나빠지�
 - $$d_k$$를 줄이면 성능이 떨어진다. 논문은 Query–Key 호환성을 판단하는 일이 쉽지 않아서, 내적보다 정교한 함수가 도움이 될 수 있다고 본다.
 - 모델이 클수록 좋고, dropout은 overfitting을 막는 데 효과가 크다.
 
-같은 구조를 영어 구문 분석(WSJ Penn Treebank)에 4층 Transformer로 적용해도 과제별 튜닝 없이 WSJ만 쓴 설정에서 F1 91.3(같은 설정 최고는 RNN Grammar의 91.7), semi-supervised 설정에서 92.7로 같은 설정의 기존 모델(최고 92.1)보다 높았다.
+논문은 같은 구조의 4층 Transformer를 영어 구문 분석(WSJ Penn Treebank)에도 적용했다. 과제별 튜닝 없이도 F1이 WSJ만 쓴 설정에서 91.3(같은 설정 최고는 RNN Grammar의 91.7), semi-supervised 설정에서 92.7이었다. semi-supervised 쪽은 같은 설정의 기존 모델(최고 92.1)보다 높았다.
 
 ## 10. 정리
 
