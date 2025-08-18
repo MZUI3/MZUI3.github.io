@@ -7,13 +7,13 @@ description: PyTorch로 실험할 때 매번 쓰는 도구들 — argparse, stat
 math: true
 ---
 
-> 시리즈의 마지막 글이다. 논문 코드를 돌려 보거나 직접 실험을 할 때 매번 쓰게 되는 도구들을 한곳에 모았다. 실행 옵션 받기(argparse), 모델 저장과 불러오기, 학습 곡선 기록(TensorBoard), 직접 만든 Data Augmentation, 그리고 큰 모델의 지식을 작은 모델로 옮기는 Knowledge Distillation까지 다룬다.
+> 시리즈의 마지막 글이다. 논문 코드를 돌려 보거나 직접 실험할 때 매번 쓰는 도구들을 한곳에 모았다. 실행 옵션 받기(argparse), 모델 저장과 불러오기, 학습 곡선 기록(TensorBoard), 직접 만든 Data Augmentation, 그리고 큰 모델의 지식을 작은 모델로 옮기는 Knowledge Distillation까지 다룬다.
 
 ## 1. argparse: 실행할 때 옵션 주기
 
 ### 왜 필요한가
 
-batch size, epoch, learning rate 같은 값을 바꿀 때마다 코드를 열어 고치면 번거롭고 실수도 생긴다. **argparse**는 파이썬 표준 라이브러리의 명령행 인자 처리 모듈로, 실행할 때 옵션을 넘길 수 있게 해 준다. ReActNet 같은 논문 공식 코드도 대부분 이 방식을 쓴다.
+batch size, epoch, learning rate 같은 값을 바꿀 때마다 코드를 열어 고치면 번거롭고 실수도 생긴다. **argparse**는 명령행 인자를 처리하는 파이썬 표준 라이브러리 모듈로, 실행할 때 옵션을 넘길 수 있게 해 준다. ReActNet 같은 논문 공식 코드도 대부분 이 방식을 쓴다.
 
 ### 사용 순서
 
@@ -43,11 +43,11 @@ print(vars(args))        # Namespace → dict 로 바꿔 한 번에 로그로 �
 python train.py --batch_size 128 --learning_rate 0.01 --resume
 ```
 
-`vars(args)`를 쓰면 객체의 변수를 dictionary 형태로 바꿀 수 있어, 실험 설정을 로그나 체크포인트에 같이 저장할 때 편하다.
+`vars(args)`를 쓰면 객체의 변수를 dictionary로 바꿀 수 있어 실험 설정을 로그나 체크포인트에 같이 저장할 때 편하다.
 
 ## 2. 모델 저장하기와 불러오기
 
-PyTorch는 Python의 pickle로 객체를 바이너리로 **직렬화(serialize)**해 저장하고, 불러올 때 **역직렬화(deserialize)**해서 메모리에 올린다. 저장 시점은 보통 학습이 끝난 후, 또는 특정 epoch마다이다.
+PyTorch는 Python의 pickle로 객체를 바이너리로 **직렬화(serialize)**해 저장하고, 불러올 때 **역직렬화(deserialize)**해서 메모리에 올린다. 저장은 보통 학습이 끝난 후에 하거나 특정 epoch마다 한다.
 
 ### 방법 1. 모델 전체 저장
 
@@ -57,9 +57,9 @@ model = torch.load("model.pt", weights_only=False)
 model.eval()
 ```
 
-간단하지만, 저장할 때의 클래스 정의와 디렉터리 구조에 묶여 코드가 바뀌면 불러오지 못할 수 있다.
+간단하지만 저장할 때의 클래스 정의와 디렉터리 구조에 묶여 있어 코드가 바뀌면 불러오지 못할 수 있다.
 
-> PyTorch 2.6부터 `torch.load`의 기본값이 `weights_only=True`로 바뀌어, 텐서·숫자·dict 같은 기본 자료형만 불러온다. 모델 객체 전체를 불러오려면 위처럼 `weights_only=False`를 줘야 하는데, 이 경우 pickle이 파일 안의 임의 코드를 실행할 수 있으므로 출처를 믿을 수 있는 파일에만 써야 한다. 이것도 state_dict 저장을 권장하는 이유이다.
+> PyTorch 2.6부터 `torch.load`의 기본값이 `weights_only=True`로 바뀌어, 텐서·숫자·dict 같은 기본 자료형만 불러온다. 모델 객체 전체를 불러오려면 위처럼 `weights_only=False`를 줘야 한다. 이 경우 pickle이 파일 안의 임의 코드를 실행할 수 있으므로 출처를 믿을 수 있는 파일에만 써야 한다. 이것도 state_dict 저장을 권장하는 이유이다.
 {: .prompt-warning }
 
 ### 방법 2. state_dict 저장 (권장)
@@ -77,7 +77,7 @@ model.load_state_dict(torch.load("cifar_net.pt"))      # 파라미터를 매핑
 model.eval()
 ```
 
-**불러올 모델은 저장한 모델과 같은 구조여야 한다.** 구조가 아니라 파라미터만 저장했기 때문이다.
+**불러올 모델은 저장한 모델과 같은 구조여야 한다.** 파라미터만 저장하고 구조는 저장하지 않았기 때문이다.
 
 ### model.eval()을 잊지 말 것
 
@@ -96,7 +96,7 @@ with torch.no_grad():
 
 ### 방법 3. Checkpoint: 학습을 이어서 하기
 
-학습을 중간에 멈췄다가 이어 하려면 모델 파라미터뿐 아니라 optimizer 상태(momentum 등), scheduler 상태, epoch, 최고 성능도 함께 저장해야 한다. dictionary에 모두 넣어 저장한다. 확장자는 관례적으로 `.tar` 또는 `.pth.tar`를 쓴다.
+학습을 중간에 멈췄다가 이어 하려면 모델 파라미터뿐 아니라 optimizer 상태(momentum 등), scheduler 상태, epoch, 최고 성능도 함께 저장해야 한다. 모두 dictionary에 담아 저장하며 확장자는 관례적으로 `.tar` 또는 `.pth.tar`를 쓴다.
 
 ```python
 import os, logging
@@ -130,7 +130,7 @@ if os.path.exists(checkpoint_tar):
 - `os.path.join`: 디렉터리 경로와 파일 이름을 합쳐 줌
 - `os.path.exists`: 체크포인트가 있는지 확인
 - `logging.info`: 진행 상황 추적용 로그
-- `strict=False`: **key가 일치하는 층만** 불러오고 나머지는 무시. 구조를 조금 바꾼 모델에 사전학습 가중치를 부분적으로 넣을 때 유용. 단, 학습 재개처럼 구조가 같아야 하는 상황에서는 `strict=True`(기본값)를 쓰는 편이 안전하다. 아래처럼 key가 하나도 맞지 않아도 에러 없이 넘어가기 때문이다.
+- `strict=False`: **key가 일치하는 층만** 불러오고 나머지는 무시한다. 구조를 조금 바꾼 모델에 사전학습 가중치를 부분적으로 넣을 때 유용하다. 위 코드도 `strict=False`로 적었지만, 학습 재개처럼 구조가 같아야 하는 상황에서는 `strict=True`(기본값)로 바꾸는 편이 안전하다. 아래처럼 key가 하나도 맞지 않아도 에러 없이 넘어가기 때문이다.
 - `map_location`: GPU에서 저장한 것을 CPU에서 열 때 필요
 
 ```python
@@ -146,7 +146,7 @@ print(result)
 #                   unexpected_keys=['module.weight', 'module.bias'])
 ```
 
-`DataParallel`로 감싼 모델을 그대로 저장하면 모든 key 앞에 `module.`이 붙는다. 이걸 감싸지 않은 모델에 `strict=False`로 넣으면 **아무 가중치도 들어가지 않았는데 에러도 나지 않는다.** 저장할 때 `model.module.state_dict()`로 저장하거나, 불러올 때 반환값의 `missing_keys`를 꼭 확인해야 한다.
+`DataParallel`로 감싼 모델을 그대로 저장하면 모든 key 앞에 `module.`이 붙는다. 감싸지 않은 모델에 이걸 `strict=False`로 넣으면 **아무 가중치도 들어가지 않았는데 에러도 나지 않는다.** 저장할 때 `model.module.state_dict()`를 쓰거나, 불러올 때 반환값의 `missing_keys`를 꼭 확인해야 한다.
 
 ### 사전학습 모델 불러오기와 고정하기
 
@@ -221,15 +221,15 @@ writer.close()
 tensorboard --logdir runs --port 6006
 ```
 
-브라우저에서 `localhost:6006`을 열면 원래 값(RealValue)과 부드럽게 만든 값(SmoothedValue)이 함께 그려진다. 여러 실험 폴더를 `runs/` 아래에 두면 한 화면에서 비교할 수 있어, 예를 들어 "Pruning 비율에 따른 accuracy" 같은 그래프를 쉽게 만들 수 있다. 원격 서버라면 SSH 포트 포워딩(`ssh -L 6006:localhost:6006 서버주소`)으로 볼 수 있다.
+브라우저에서 `localhost:6006`을 열면 원래 값(RealValue)과 부드럽게 만든 값(SmoothedValue)이 함께 그려진다. 여러 실험 폴더를 `runs/` 아래에 두면 한 화면에서 비교할 수 있어 "Pruning 비율에 따른 accuracy" 같은 그래프를 쉽게 만들 수 있다. 원격 서버라면 SSH 포트 포워딩(`ssh -L 6006:localhost:6006 서버주소`)으로 볼 수 있다.
 
 ## 4. Custom Data Augmentation 만들기
 
-[5편]({% post_url 2025-06-20-overfitting-regularization-augmentation %})에서 본 기본 augmentation은 `torchvision.transforms`에 대부분 있지만, 직접 만들어야 할 때도 있다.
+[5편]({% post_url 2025-06-20-overfitting-regularization-augmentation %})에서 본 기본 augmentation은 `torchvision.transforms`에 대부분 있지만 직접 만들어야 할 때도 있다.
 
 ### ToTensor와 Normalize
 
-PyTorch는 텐서로 작업하므로, 이미지(PIL)나 배열(numpy)은 `ToTensor()`로 바꿔야 한다. 이때 픽셀 값 0~255가 0~1로 바뀌고, 순서도 (H, W, C)에서 (C, H, W)로 바뀐다.
+PyTorch는 텐서로 작업하므로 이미지(PIL)나 배열(numpy)은 `ToTensor()`로 바꿔야 한다. 이때 픽셀 값 0~255가 0~1로 바뀌고, 순서도 (H, W, C)에서 (C, H, W)로 바뀐다.
 
 `Normalize(mean, std)`는 채널마다 $$(x - \text{mean}) / \text{std}$$를 계산한다.
 
@@ -314,14 +314,14 @@ Jupyter/Colab에서는 `%matplotlib inline`을 쓰면 셀 아래에 바로 그�
 
 ### 아이디어
 
-이미 잘 학습된 크고 무거운 Teacher 모델의 지식을 작고 가벼운 Student 모델에 옮긴다(Hinton et al., 2014). Student가 정답 label만 보는 것이 아니라, Teacher가 내놓은 **확률 분포(soft label)**도 따라 하게 한다.
+이미 잘 학습된 크고 무거운 Teacher 모델의 지식을 작고 가벼운 Student 모델에 옮긴다(Hinton et al., 2014). Student가 정답 label뿐 아니라 Teacher가 내놓은 **확률 분포(soft label)**도 따라 하게 한다.
 
 - **Hard label**: 정답은 "고양이" → [0, 1, 0]
 - **Soft label**: Teacher의 예측 → [0.05, 0.80, 0.15] ("호랑이와도 좀 비슷하다"는 정보가 담김)
 
 ### Temperature
 
-Softmax 출력은 보통 한 클래스에 거의 1이 몰려 있어 soft label의 정보가 잘 드러나지 않는다. 그래서 logit을 **temperature $$T$$로 나눠** 분포를 부드럽게 만든다.
+Softmax 출력은 보통 한 클래스만 1에 가까워서 soft label의 정보가 잘 드러나지 않는다. 그래서 logit을 **temperature $$T$$로 나눠** 분포를 부드럽게 만든다.
 
 $$
 p_i = \frac{\exp(z_i / T)}{\sum_j \exp(z_j / T)}
@@ -335,7 +335,7 @@ $$
 
 - **Student loss**: Student 예측과 정답 label의 Cross Entropy
 - **Distillation loss**: Teacher와 Student의 soft label 사이 **KL divergence**
-- $$T^2$$을 곱하는 이유: $$T$$로 나누면 기울기 크기가 $$1/T^2$$로 줄어들어서, 두 loss의 비중을 맞추기 위함
+- $$T^2$$을 곱하는 이유: $$T$$로 나누면 기울기 크기가 $$1/T^2$$로 줄어들므로 두 loss의 비중을 맞추기 위함
 - $$\alpha$$로 두 loss의 비율 조절
 
 ```python
@@ -402,7 +402,7 @@ for x, y in train_loader:
 
 `F.dropout`에 `training=self.training`을 넘겨야 `eval()`일 때 dropout이 꺼진다.
 
-KD로 학습한 Student는 같은 구조를 그냥 학습했을 때보다 Teacher에 가까운 정확도를 낸다. 이 아이디어는 [BNN]({% post_url 2025-07-27-binary-neural-networks %})의 Real-to-Binary, ReActNet처럼 실수 모델을 Teacher로, 이진 모델을 Student로 두는 방식으로 경량화 연구에서 널리 쓰인다.
+KD로 학습한 Student는 같은 구조를 그냥 학습했을 때보다 Teacher에 가까운 정확도를 낸다. 이 아이디어는 경량화 연구에서 널리 쓰인다. 예를 들어 [BNN]({% post_url 2025-07-27-binary-neural-networks %})의 Real-to-Binary와 ReActNet은 실수 모델을 Teacher로, 이진 모델을 Student로 둔다.
 
 ## 6. 전부 합친 학습 스크립트 뼈대
 

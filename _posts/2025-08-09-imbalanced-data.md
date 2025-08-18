@@ -19,7 +19,7 @@ math: true
 - **ImageNet-LT**, **iNaturalist**(실제 생물 종 분포)
 - **MS-Celeb-1M**: 사람마다 사진 수가 크게 다른 얼굴 데이터
 
-Long-tail 분포로 모델의 강건성과 일반화 능력을 시험하고, 데이터가 거의 없는 특수 클래스(예: 희귀 질병 검출)를 인식하는 방법을 연구한다.
+Long-tail 분포로 모델의 강건성과 일반화 능력을 시험하고 데이터가 거의 없는 특수 클래스(예: 희귀 질병 검출)를 인식하는 방법을 연구한다.
 
 ### 무엇이 문제인가
 
@@ -38,7 +38,7 @@ Long-tail 분포로 모델의 강건성과 일반화 능력을 시험하고, 데
 
 단점도 분명하다.
 
-- 데이터를 제거하면 정보를 잃고, 단순 복제하면 같은 샘플을 반복해서 **과적합**
+- 데이터를 제거하면 정보를 잃고, 단순 복제하면 같은 샘플이 반복되어 **과적합**됨
 - 데이터셋의 분포가 바뀌어 오히려 loss가 커질 수 있음
 
 ### SMOTE
@@ -81,17 +81,17 @@ sampler = WeightedRandomSampler(weights, num_samples=len(labels), replacement=Tr
 print(torch.bincount(labels[list(sampler)], minlength=3))   # 예: tensor([325, 355, 320]) 거의 1:1:1
 ```
 
-클래스 2는 원래 10개뿐인데 한 epoch에 약 320번 뽑힌다. 같은 10장을 평균 32번씩 반복해서 보는 셈이라, augmentation 없이 쓰면 tail 클래스에 과적합되기 쉽다는 위의 단점이 이것이다.
+클래스 2는 원래 10개뿐인데 한 epoch에 약 320번 뽑힌다. 같은 10장을 평균 32번씩 반복해서 보는 셈이다. 그래서 augmentation 없이 쓰면 tail 클래스에 과적합되기 쉬운데, 위에서 말한 단점이 이것이다.
 
 ## 3. Re-weighting
 
-데이터는 그대로 두고 **loss에서 클래스별 가중치**를 다르게 준다. Cross Entropy를 바탕으로 tail 클래스에 높은 가중치를 줘서, train과 test의 분포를 맞춘 것처럼 학습한다.
+데이터는 그대로 두고 **loss에서 클래스별 가중치**를 다르게 준다. Cross Entropy를 바탕으로 tail 클래스에 높은 가중치를 줘서 train과 test의 분포를 맞춘 것처럼 학습한다.
 
 - **Inverse frequency**: 가중치 $$\propto 1/n_c$$ ($$n_c$$: 클래스 $$c$$의 샘플 수)
 - **Effective number**(Class-Balanced Loss): 샘플이 많아질수록 새 정보가 줄어드는 점을 고려해 $$\frac{1-\beta}{1-\beta^{n_c}}$$로 가중
 - **Cost-sensitive learning**: 클래스별로 틀렸을 때의 비용을 다르게 설정
 
-단점은 head 클래스 성능이 떨어지고, 가중치가 큰 tail 클래스에 과적합이 생길 수 있다는 것이다.
+head 클래스 성능이 떨어지고 가중치가 큰 tail 클래스에 과적합이 생길 수 있다는 단점이 있다.
 
 ## 4. Loss Function 설계
 
@@ -103,7 +103,7 @@ $$
 \mathcal{L} = -\alpha_c\log p_c
 $$
 
-하지만 이미 잘 맞히는 **쉬운 예제(easy example)**도 loss가 조금씩 쌓여, 전체 loss를 쉬운 예제들이 지배할 수 있다.
+하지만 이미 잘 맞히는 **쉬운 예제(easy example)**의 loss도 조금씩 쌓여 전체 loss를 지배할 수 있다.
 
 ### Focal Loss
 
@@ -117,13 +117,13 @@ $$
 
 ### LDAM Loss (Label-Distribution-Aware Margin)
 
-Cao et al.(NeurIPS 2019)은 **클래스마다 다른 margin**을 준다. 데이터가 적은 클래스일수록 결정 경계에서 더 멀리 떨어지도록(더 큰 margin) 학습시켜, tail 클래스의 일반화 오차 상한을 줄인다.
+Cao et al.(NeurIPS 2019)은 **클래스마다 다른 margin**을 준다. 데이터가 적은 클래스일수록 결정 경계에서 더 멀리 떨어지도록(더 큰 margin) 학습시켜 tail 클래스의 일반화 오차 상한을 줄인다.
 
 $$
 \mathcal{L}_{LDAM} = -\log\frac{e^{z_y - \Delta_y}}{e^{z_y - \Delta_y} + \sum_{j \neq y}e^{z_j}},\qquad \Delta_c = \frac{C}{n_c^{1/4}}
 $$
 
-또 학습 처음부터 re-sampling이나 re-weighting을 쓰면 특징 학습을 방해한다고 보고, **DRW(Deferred Re-Weighting)**를 제안한다. 먼저 일반 방식으로 학습해 좋은 특징을 얻고, 후반에만 re-weighting을 적용한다.
+또 학습 처음부터 re-sampling이나 re-weighting을 쓰면 특징 학습을 방해한다고 보고 **DRW(Deferred Re-Weighting)**를 제안한다. 먼저 일반 방식으로 학습해 좋은 특징을 얻고, 후반에만 re-weighting을 적용한다.
 
 ```python
 import torch
@@ -146,23 +146,23 @@ criterion = LDAMLoss([900, 90, 10])
 print(criterion.m)                     # tensor([0.1623, 0.2887, 0.5000]) 적은 클래스일수록 큰 margin
 ```
 
-> 위 구현은 logit이 **[-1, 1] 범위의 코사인 유사도**라고 가정한다. 원 논문 구현도 마지막 층의 특징과 가중치를 각각 L2 정규화한 뒤 내적하고(`NormedLinear`), 그 값에 $$s = 30$$을 곱한다. 일반 `nn.Linear`의 logit에 그대로 쓰면 margin 0.5는 상대적으로 무의미해지고 $$s$$배 때문에 loss가 폭발한다. 같은 입력으로 시험해 보면 코사인 logit에서는 loss가 약 14.8, 정규화하지 않은 logit에서는 약 99.5가 나왔다(PyTorch 2.13).
+> 위 구현은 logit이 **[-1, 1] 범위의 코사인 유사도**라고 가정한다. 원 논문 구현도 마지막 층의 특징과 가중치를 각각 L2 정규화한 뒤 내적하고(`NormedLinear`), 그 값에 $$s = 30$$을 곱한다. 일반 `nn.Linear`의 logit에 그대로 쓰면 margin 0.5는 상대적으로 무의미해지고 $$s$$를 곱하기 때문에 loss가 폭발한다. 같은 입력으로 시험해 보니 코사인 logit에서는 loss가 약 14.8, 정규화하지 않은 logit에서는 약 99.5가 나왔다(PyTorch 2.13).
 {: .prompt-warning }
 
 ## 5. 여러 모델과 지식 증류 활용
 
 ### LFME (Learning From Multiple Experts)
 
-앙상블 학습의 한 방법이다. 데이터를 불균형이 덜한 여러 부분집합(예: head, medium, tail 그룹)으로 나눠 각각 **expert 모델**을 학습시킨 뒤, 이 expert들의 지식을 하나의 **통합 모델**에 증류한다. 통합 모델의 성능이 expert에 일정 임계값 이상 가까워지면 그 expert의 증류 비중을 점점 줄이고, 학습 샘플은 쉬운 것부터 단계적으로(curriculum) 늘려 간다.
+앙상블 학습의 한 방법이다. 데이터를 불균형이 덜한 여러 부분집합(예: head, medium, tail 그룹)으로 나눠 각각 **expert 모델**을 학습시킨 뒤, 이 expert들의 지식을 하나의 **통합 모델**에 증류한다. 통합 모델의 성능이 expert에 일정 임계값 이상 가까워지면 그 expert의 증류 비중을 점점 줄인다. 학습 샘플은 쉬운 것부터 단계적으로(curriculum) 늘려 간다.
 
 ### BKD (Balanced Knowledge Distillation)
 
 [Knowledge Distillation]({% post_url 2025-08-07-pytorch-training-toolkit %})을 불균형 문제에 맞게 바꾼다.
 
 - Instance-balanced CE로 일반적인 분류 학습을 하고
-- Teacher로부터의 증류 loss에는 **클래스별 가중치**를 줘서 tail 클래스의 지식이 묻히지 않게 함
+- Teacher의 지식을 전달받는 증류 loss에는 **클래스별 가중치**를 줘서 tail 클래스의 지식이 묻히지 않게 함
 
-증류의 temperature는 모든 클래스에 같은 값($$T = 2$$)을 쓰고, 클래스별 가중치로 중요한 클래스의 정보 손실을 줄이는 방향으로 학습한다.
+증류의 temperature는 모든 클래스에 같은 값($$T = 2$$)을 쓰고, 클래스별 가중치로 중요한 클래스의 정보 손실을 줄이도록 학습한다.
 
 ## 6. 정리
 

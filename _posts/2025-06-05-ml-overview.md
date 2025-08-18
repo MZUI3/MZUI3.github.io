@@ -7,7 +7,7 @@ description: 머신러닝의 세 가지 학습 방식(지도·비지도·강화�
 math: true
 ---
 
-> **AI 기초 시리즈**는 2022년 연구실 세미나에서 다룬 내용을 주제별로 묶어, 딥러닝 논문을 읽기 전에 알아야 할 기본 개념을 정리한다. 첫 글에서는 머신러닝이 데이터를 학습하는 세 가지 방식과, 이후 모든 글에서 반복해서 나올 **가설(Hypothesis), 비용 함수(Cost), 경사 하강법(Gradient Descent)**을 정리한다.
+> **AI 기초 시리즈**는 2022년 연구실 세미나에서 다룬 내용을 주제별로 묶어, 딥러닝 논문을 읽기 전에 알아야 할 기본 개념을 정리한다. 첫 글에서는 머신러닝이 데이터를 학습하는 세 가지 방식을 살펴보고, 이후 모든 글에서 반복해서 나올 **가설(Hypothesis), 비용 함수(Cost), 경사 하강법(Gradient Descent)**을 정리한다.
 
 ## 시리즈 목차
 
@@ -50,7 +50,7 @@ math: true
 용어 두 가지를 먼저 짚고 간다.
 
 - **Label**: 데이터의 정답 (예: 이 사진은 "고양이")
-- **Labeling**: 데이터에 Label을 붙이는 작업. 지도학습의 성능은 양질의 Labeling에 크게 좌우된다.
+- **Labeling**: 데이터에 Label을 붙이는 작업. 지도학습의 성능은 Labeling의 품질에 크게 좌우된다.
 
 ---
 
@@ -63,7 +63,7 @@ math: true
 
 ### 2.1 Linear Regression
 
-데이터가 대략 직선 형태라면, 데이터를 가장 잘 설명하는 직선을 찾으면 된다.
+데이터가 대략 직선 형태라면 그 데이터를 가장 잘 설명하는 직선을 찾으면 된다.
 
 $$
 H(x) = Wx + b
@@ -90,7 +90,7 @@ $$
 
 ### 2.2 Gradient Descent: 비용이 가장 낮은 곳 찾기
 
-MSE를 $$W$$에 대한 그래프로 그리면 **아래로 볼록한 2차 함수**가 된다. 가장 낮은 지점을 찾는 방법은 간단하다. 현재 위치의 기울기를 보고, 내려가는 방향으로 조금씩 이동하면 된다.
+$$W$$에 따른 MSE를 그래프로 그리면 **아래로 볼록한 2차 함수**가 된다. 가장 낮은 지점을 찾는 방법은 간단하다. 현재 위치의 기울기를 보고 내려가는 방향으로 조금씩 이동하면 된다.
 
 $$
 W := W - \alpha \frac{\partial}{\partial W}\text{Cost}(W)
@@ -120,7 +120,7 @@ for step in range(2000):
 print(f"W={W:.3f}, b={b:.3f}")          # W=1.987, b=0.992
 ```
 
-노이즈가 섞인 데이터라 정확히 2, 1이 나오지는 않지만 실제 값에 가깝게 찾아간다. 학습률을 0.1로 올리면 값이 발산하는 것도 확인할 수 있다.
+노이즈가 섞인 데이터라 정확히 2, 1이 나오지는 않지만 실제 값에 가까워진다. 학습률을 0.1로 올려 보면 값이 발산한다.
 
 ### 2.3 Multi-variable Regression
 
@@ -134,7 +134,7 @@ $$X$$의 각 행은 데이터 하나(instance), 각 열은 변수 하나(variabl
 
 ### 2.4 Logistic Regression: 0과 1로 판단하기
 
-"스팸인가 아닌가"처럼 결과가 0 또는 1이어야 할 때, $$H(x) = Wx+b$$는 0보다 작거나 1보다 큰 값이 나올 수 있어 곤란하다. 그래서 출력을 0~1로 눌러주는 **Sigmoid(Logistic) 함수**를 씌운다.
+"스팸인가 아닌가"처럼 결과가 0 또는 1이어야 할 때, $$H(x) = Wx+b$$는 0보다 작거나 1보다 큰 값을 낼 수 있어 곤란하다. 그래서 출력을 0~1로 눌러주는 **Sigmoid(Logistic) 함수**를 씌운다.
 
 $$
 H(x) = \sigma(Wx + b) = \frac{1}{1 + e^{-(Wx+b)}}
@@ -144,7 +144,7 @@ $$
 
 #### 왜 MSE를 쓰지 않을까
 
-Sigmoid를 거친 가설에 MSE를 쓰면 비용 함수가 울퉁불퉁한 **비볼록(non-convex)** 모양이 되어, 시작점에 따라 다른 지역 최솟값에 빠질 수 있다. 그래서 **최대우도법(Maximum Likelihood Estimation)**에서 유도한 비용 함수를 쓴다.
+Sigmoid를 거친 가설에 MSE를 쓰면 비용 함수가 울퉁불퉁한 **비볼록(non-convex)** 모양이 되어 시작점에 따라 다른 지역 최솟값에 빠질 수 있다. 그래서 **최대우도법(Maximum Likelihood Estimation)**에서 유도한 비용 함수를 쓴다.
 
 $$
 \text{Cost}(W) = -\frac{1}{m}\sum_{i=1}^{m}\Big[y\log H(x) + (1-y)\log\big(1 - H(x)\big)\Big]
@@ -155,18 +155,18 @@ $$
 - 정답이 1인데 $$H(x) \to 1$$이면 비용 0, $$H(x) \to 0$$이면 비용 → ∞
 - 정답이 0인데 $$H(x) \to 0$$이면 비용 0, $$H(x) \to 1$$이면 비용 → ∞
 
-틀릴수록 비용이 급격히 커지고, 이 함수는 볼록해서 경사 하강법으로 안정적으로 최적화된다. 이것이 **Binary Cross Entropy**이다.
+틀릴수록 비용이 급격히 커진다. 이 함수는 볼록해서 경사 하강법으로 안정적으로 최적화할 수 있다. 이 비용 함수를 **Binary Cross Entropy**라고 한다.
 
 ### 2.5 분류: Binary vs Multi-class
 
 - **Binary Classification**: 두 그룹으로 나눔. 로지스틱 회귀로 **결정 경계(decision boundary)**를 긋는다.
-- **Multi-class Classification**: 세 개 이상으로 나눔. 클래스마다 점수를 계산한 뒤 **Softmax**로 확률로 바꾼다.
+- **Multi-class Classification**: 세 개 이상으로 나눔. 클래스마다 점수를 계산한 뒤 **Softmax**를 써서 확률로 바꾼다.
 
 $$
 \text{softmax}(z)_k = \frac{e^{z_k}}{\sum_{j} e^{z_j}}
 $$
 
-모든 확률의 합이 1이 되고, 가장 큰 확률의 클래스를 예측값으로 고른다(argmax). 정답 label은 해당 클래스만 1이고 나머지는 0인 벡터로 표현하는데, 이를 **one-hot encoding**이라고 한다(예: 3개 클래스 중 2번 → `[0, 1, 0]`). 비용 함수는 Binary CE를 일반화한 **Cross Entropy**이다.
+모든 확률의 합은 1이 되고, 확률이 가장 큰 클래스를 예측값으로 고른다(argmax). 정답 label은 해당 클래스만 1이고 나머지는 0인 벡터로 표현하는데, 이를 **one-hot encoding**이라고 한다(예: 3개 클래스 중 2번 → `[0, 1, 0]`). 비용 함수는 Binary CE를 일반화한 **Cross Entropy**이다.
 
 $$
 \text{CE} = -\sum_{k} y_k \log \hat{y}_k
@@ -178,9 +178,9 @@ Cross Entropy는 원래 두 확률 분포의 차이를 재는 값이다. 딥러�
 
 ## 3. 비지도학습 (Unsupervised Learning)
 
-Label 없이 데이터끼리의 **패턴과 유사성**을 학습한다. Labeling 비용이 들지 않고, 비슷한 것끼리 묶거나 숨은 구조를 찾을 때 쓴다.
+Label 없이 데이터 사이의 **패턴과 유사성**을 학습한다. Labeling 비용이 들지 않고, 비슷한 것끼리 묶거나 숨은 구조를 찾을 때 쓴다.
 
-> **분류 vs 군집화**: 분류는 정답 그룹이 정해져 있고 "어디에 속하는가"를 맞히는 것, 군집화는 정답 없이 "비슷한 것끼리 그룹을 만드는" 것이다.
+> **분류 vs 군집화**: 분류는 정답 그룹이 정해져 있고 "어디에 속하는가"를 맞히는 것이고, 군집화는 정답 없이 "비슷한 것끼리 그룹을 만드는" 것이다.
 
 ### 3.1 Clustering: K-Means
 
@@ -226,7 +226,7 @@ print(np.bincount(km.labels_))        # 군집별 데이터 수
 | 신뢰도 (Confidence) | $$P(B \mid A) = \dfrac{P(A \cap B)}{P(A)}$$ | A를 샀을 때 B도 살 확률 |
 | 향상도 (Lift) | $$\dfrac{P(B \mid A)}{P(B)}$$ | 1이면 우연, 1보다 크면 양의 연관, 작으면 음의 연관 |
 
-신뢰도만 보면 원래 잘 팔리는 상품(B)이 늘 높게 나오기 때문에, 향상도로 "우연인지"를 함께 확인해야 한다.
+신뢰도만 보면 원래 잘 팔리는 상품(B)이 늘 높게 나오기 때문에 향상도로 "우연인지"도 함께 확인해야 한다.
 
 ---
 
@@ -291,13 +291,13 @@ for episode in range(1000):
 
 ### 알고리즘을 나누는 두 가지 기준
 
-- **Model-free vs Model-based**: 환경 모델(다음 상태와 보상의 예측)을 쓰는가. Q-learning, PPO는 model-free, AlphaZero·MuZero는 model-based이다.
-- **Value-based vs Policy-based**: 가치 함수를 학습해 행동을 고르는가(DQN), 정책을 직접 학습하는가(REINFORCE, PPO). 둘을 함께 쓰면 **Actor-Critic**이다.
-- 비슷하게 자주 나오는 구분으로 **On-policy vs Off-policy**가 있다. 지금 학습 중인 정책이 직접 모은 데이터로만 배우면 on-policy(PPO), 다른 정책이 모은 데이터(replay buffer)로도 배우면 off-policy(Q-learning, DQN)이다.
+- **Model-free vs Model-based**: 환경 모델(다음 상태와 보상의 예측)을 쓰는지로 나눈다. Q-learning, PPO는 model-free이고 AlphaZero·MuZero는 model-based이다.
+- **Value-based vs Policy-based**: 가치 함수를 학습해 행동을 고르는지(DQN), 정책을 직접 학습하는지(REINFORCE, PPO)로 나눈다. 둘을 함께 쓰면 **Actor-Critic**이다.
+- 비슷하게 자주 나오는 구분으로 **On-policy vs Off-policy**가 있다. 지금 학습 중인 정책이 직접 모은 데이터로만 배우면 on-policy(PPO)이고, 다른 정책이 모은 데이터(replay buffer)로도 배우면 off-policy(Q-learning, DQN)이다.
 
 ### DQN
 
-상태가 게임 화면처럼 매우 많으면 Q-table을 만들 수 없다. **DQN**(DeepMind, 2015)은 Q-table을 **심층 신경망**으로 대체해 Atari 게임을 화면만 보고 학습했다. 이후 강화학습 시리즈의 [TRPO·PPO 글]({% post_url 2025-08-19-trpo-to-ppo %})로 이어진다.
+게임 화면처럼 상태가 매우 많으면 Q-table을 만들 수 없다. **DQN**(DeepMind, 2015)은 Q-table을 **심층 신경망**으로 대체해 Atari 게임을 화면만 보고 학습했다. 이후 강화학습 시리즈의 [TRPO·PPO 글]({% post_url 2025-08-19-trpo-to-ppo %})로 이어진다.
 
 ---
 
@@ -313,7 +313,7 @@ for episode in range(1000):
 | 군집화 / 연관 | Label 없이 그룹 만들기 / 함께 일어나는 패턴 찾기 |
 | 강화학습 | 보상을 최대화하는 행동 정책 학습 |
 
-다음 글에서는 선형 모델을 여러 층으로 쌓은 **신경망**과, 그 신경망을 학습시키는 **역전파(Backpropagation)**를 숫자 예제로 직접 계산해 본다.
+다음 글에서는 선형 모델을 여러 층으로 쌓은 **신경망**과 그 신경망을 학습시키는 **역전파(Backpropagation)**를 숫자 예제로 직접 계산해 본다.
 
 ## References
 

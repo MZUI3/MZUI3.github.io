@@ -17,7 +17,7 @@ math: true
 | 입력 길이 | 고정 | **임의의 길이** 시퀀스 |
 | 기억 | 없음 (입력마다 독립) | 이전 시점의 정보를 **hidden state**로 전달 |
 
-> 이름이 비슷한 **Recursive Neural Network (RvNN)**은 다른 모델이다. 하나의 가중치 묶음을 **트리 구조**(예: 문장의 구문 트리)를 따라 재귀적으로 적용한다. RNN은 이 중 트리가 한 줄(시간 축)인 특수한 경우로 볼 수 있다.
+> 이름이 비슷한 **Recursive Neural Network (RvNN)**은 다른 모델이다. 가중치 묶음 하나를 **트리 구조**(예: 문장의 구문 트리)를 따라 재귀적으로 적용한다. RNN은 이 중 트리가 한 줄(시간 축)인 특수한 경우로 볼 수 있다.
 
 ## 2. RNN의 구조
 
@@ -49,9 +49,9 @@ x1 → [cell] → x2 → [cell] → x3 → [cell] → ...
 
 ### 왜 tanh를 쓰나
 
-- 출력이 **-1~1로 제한**되어, 같은 가중치가 시간마다 반복 곱해져도 값이 폭주하지 않음
-- 미분 최댓값이 1로 Sigmoid(0.25)보다 커서 **기울기가 더 오래 유지**됨
-- ReLU를 쓰면 출력이 위로 무한정 커질 수 있어, 반복 곱셈 과정에서 값과 기울기가 **발산**하기 쉬움
+- 출력이 **-1~1로 제한**되어, 같은 가중치가 시간마다 반복 곱해져도 값이 폭주하지 않는다.
+- 미분 최댓값이 1로 Sigmoid(0.25)보다 커서 **기울기가 더 오래 유지**된다.
+- ReLU를 쓰면 출력이 위로 무한정 커질 수 있어, 반복 곱셈 과정에서 값과 기울기가 **발산**하기 쉽다.
 
 자세한 비교는 [3편 활성화 함수]({% post_url 2025-06-14-activation-functions %})에 있다.
 
@@ -63,12 +63,12 @@ $$
 \frac{\partial h_t}{\partial h_{t-1}} = \text{diag}\big(1 - h_t^2\big)\,W_{hh}
 $$
 
-를 곱해야 한다. $$k$$ 시점 전까지 가려면 이것이 $$k$$번 곱해진다.
+를 곱해야 한다. $$k$$ 시점 전까지 가려면 이 곱셈을 $$k$$번 거쳐야 한다.
 
-- $$W_{hh}$$의 크기(가장 큰 특이값)가 **1보다 작으면** → tanh의 미분도 1 이하이므로 기울기가 지수적으로 사라짐 (**Vanishing**)
-- **1보다 크면** → 기울기가 지수적으로 커질 수 있음 (**Exploding**). tanh 미분이 1보다 작은 값을 곱해 주므로 항상 폭주하는 것은 아니다(Pascanu et al., 2013).
+- $$W_{hh}$$의 크기(가장 큰 특이값)가 **1보다 작으면** → tanh의 미분도 1 이하이므로 기울기가 지수적으로 사라진다(**Vanishing**).
+- **1보다 크면** → 기울기가 지수적으로 커질 수 있다(**Exploding**). tanh 미분으로 1보다 작은 값도 함께 곱해지므로 항상 폭주하는 것은 아니다(Pascanu et al., 2013).
 
-결과적으로 기본 RNN(Vanilla RNN)은 긴 시퀀스의 앞부분 정보를 학습하지 못한다. "나는 프랑스에서 자랐다. ... (긴 문장) ... 그래서 나는 ___를 유창하게 한다"에서 빈칸을 채우려면 멀리 떨어진 "프랑스"를 기억해야 하는데, 이것이 어렵다. 이를 **Long-Term Dependency 문제**라고 한다.
+결과적으로 기본 RNN(Vanilla RNN)은 긴 시퀀스의 앞부분 정보를 학습하지 못한다. "나는 프랑스에서 자랐다. ... (긴 문장) ... 그래서 나는 ___를 유창하게 한다"에서 빈칸을 채우려면 멀리 떨어진 "프랑스"를 기억해야 하는데 이게 어렵다. 이를 **Long-Term Dependency 문제**라고 한다.
 
 Exploding은 기울기의 크기를 잘라 내는 **gradient clipping**으로 비교적 쉽게 막을 수 있지만, Vanishing은 구조를 바꿔야 해결된다.
 
@@ -78,7 +78,7 @@ torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
 
 ## 4. LSTM (Long Short-Term Memory)
 
-LSTM(Hochreiter & Schmidhuber, 1997)은 **게이트(Gate)**로 정보를 얼마나 기억하고 잊을지 직접 조절한다. (1997년 원래 LSTM에는 forget gate가 없었고, 지금 쓰는 forget gate는 Gers et al.(2000)이 추가한 것이다.)
+LSTM(Hochreiter & Schmidhuber, 1997)은 **게이트(Gate)**로 정보를 얼마나 기억하고 잊을지 직접 조절한다. (1997년 원래 LSTM에는 forget gate가 없었고, 지금 쓰는 forget gate는 Gers et al.(2000)이 추가했다.)
 
 ### 게이트란
 
@@ -114,20 +114,20 @@ $$c_t$$의 기울기에서 게이트를 거치는 간접 경로를 빼고 cell s
 
 ## 5. GRU (Gated Recurrent Unit)
 
-GRU(Cho et al., 2014)는 LSTM을 **단순화**한 구조이다. Cell state와 hidden state를 하나로 합치고, 게이트를 두 개로 줄였다.
+GRU(Cho et al., 2014)는 LSTM을 **단순화**한 구조이다. Cell state와 hidden state를 하나로 합치고 게이트를 두 개로 줄였다.
 
 $$
 \begin{aligned}
-z_t &= \sigma(W_z[h_{t-1}, x_t]) && \text{Update gate: 이전 상태를 얼마나 유지할지} \\
+z_t &= \sigma(W_z[h_{t-1}, x_t]) && \text{Update gate: 이전 상태를 얼마나 새로 채울지} \\
 r_t &= \sigma(W_r[h_{t-1}, x_t]) && \text{Reset gate: 이전 상태를 얼마나 무시할지} \\
 \tilde{h}_t &= \tanh(W[r_t \odot h_{t-1}, x_t]) \\
 h_t &= (1 - z_t)\odot h_{t-1} + z_t \odot \tilde{h}_t
 \end{aligned}
 $$
 
-- **Update gate**가 LSTM의 forget gate와 input gate 역할을 하나로 합친다. 기억을 $$1-z$$만큼 남기고 $$z$$만큼 새로 채운다.
-- 주의: $$z$$와 $$1-z$$의 역할은 문헌마다 반대로 쓰기도 한다. PyTorch `nn.GRU` 문서의 식은 $$h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$$로, $$z$$가 **이전 상태를 유지하는 비율**이다. 직접 구현한 GRU와 PyTorch 결과를 비교할 때 헷갈리기 쉬운 부분이다.
-- 성능은 LSTM과 비슷한 경우가 많고, 파라미터와 연산량은 약 3/4 수준이다.
+- **Update gate**가 LSTM의 forget gate와 input gate 역할을 함께 맡는다. 기억을 $$1-z$$만큼 남기고 $$z$$만큼 새로 채운다.
+- 주의: $$z$$와 $$1-z$$의 역할은 문헌마다 반대로 쓰기도 한다. PyTorch `nn.GRU` 문서의 식은 $$h_t = (1 - z_t) \odot n_t + z_t \odot h_{t-1}$$로, $$z$$가 **이전 상태를 유지하는 비율**이다. 직접 구현한 GRU와 PyTorch 결과를 비교할 때 헷갈리기 쉽다.
+- 성능은 LSTM과 비슷한 경우가 많고 파라미터와 연산량은 약 3/4 수준이다.
 
 ## 6. 비교
 
@@ -177,16 +177,16 @@ class SeqClassifier(nn.Module):
 - **임의 길이 입력**: 고정 길이가 아닌 시퀀스를 그대로 처리
 - **CNN과 함께 사용**: CNN으로 공간적 특징을, RNN으로 시간적 특징을 추출
 
-마지막 조합은 특히 음성에서 많이 쓴다. 음성을 **spectrogram**(시간 × 주파수 이미지)으로 바꾼 뒤 CNN으로 주파수 패턴을, RNN으로 시간 흐름을 학습하는 **CRNN** 구조이다([14편 음성 분류]({% post_url 2025-08-03-audio-classification %})).
+마지막 조합은 특히 음성에서 많이 쓴다. 음성을 **spectrogram**(시간 × 주파수 이미지)으로 바꾼 뒤 CNN으로 주파수 패턴을, RNN으로 시간 흐름을 학습하는데, 이런 구조를 **CRNN**이라고 한다([14편 음성 분류]({% post_url 2025-08-03-audio-classification %})).
 
 ## 9. RNN의 한계와 그 이후
 
 LSTM과 GRU에도 근본적인 한계가 남아 있다.
 
-1. **순차 연산**: $$h_t$$를 계산하려면 $$h_{t-1}$$이 끝나야 해서 GPU로 병렬화하기 어렵다.
+1. **순차 연산**: $$h_t$$를 계산하려면 $$h_{t-1}$$이 먼저 나와야 해서 GPU로 병렬화하기 어렵다.
 2. **고정 길이 병목**: seq2seq에서 Encoder의 모든 정보를 마지막 hidden state 하나에 담아야 한다.
 
-이를 해결하려고 **Attention**이 나왔고, 이후 RNN을 완전히 빼고 Attention만 남긴 **Transformer**가 등장했다. 자세한 내용은 [Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})에서 이어진다.
+이를 해결하려고 **Attention**이 나왔고, 이후 RNN을 완전히 빼고 Attention만 남긴 **Transformer**가 등장했다. 자세한 내용은 [Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})에서 다룬다.
 
 ## 10. 정리
 
