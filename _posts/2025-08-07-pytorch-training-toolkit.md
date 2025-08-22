@@ -276,7 +276,7 @@ class RandomCrop:
 
 `image[행 시작:행 끝, 열 시작:열 끝]` 슬라이싱으로 특정 영역을 잘라낸다. 끝 인덱스는 포함되지 않는다.
 
-> `skimage.transform.resize`는 결과를 0~1 범위의 float64 배열로 돌려준다. 이 배열에 `ToTensor()`를 쓰면 이미 0~1이라 255로 나누지 않고, dtype도 **`torch.float64`** 그대로 남는다. 모델 가중치는 float32라서 그대로 넣으면 dtype 오류가 난다. 아래처럼 확인용으로 그림만 그릴 때는 괜찮지만, 학습에 쓸 때는 `ToTensor()` 뒤에 `T.ConvertImageDtype(torch.float32)`를 붙이거나 `Lambda(lambda x: x.float())`로 바꿔야 한다.
+> `skimage.transform.resize`는 결과를 0~1 범위의 float64 배열로 돌려준다. 이 배열에 `ToTensor()`를 쓰면 dtype이 uint8이 아니라서 255로 나누지 않고, dtype도 **`torch.float64`** 그대로 남는다. 모델 가중치는 float32라서 그대로 넣으면 dtype 오류가 난다. 아래처럼 확인용으로 그림만 그릴 때는 괜찮지만, 학습에 쓸 때는 `ToTensor()` 뒤에 `T.ConvertImageDtype(torch.float32)`를 붙이거나 `Lambda(lambda x: x.float())`로 바꿔야 한다.
 {: .prompt-warning }
 
 ### Dataset에 적용하고 확인하기
