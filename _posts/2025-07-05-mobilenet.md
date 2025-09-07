@@ -40,9 +40,9 @@ $$
 5 \times 5 = 25 \quad\rightarrow\quad 3\times3 + 3\times3 = 18
 $$
 
-로 **약 28% 줄어든다.** 그 사이에 ReLU를 넣으면 비선형성까지 늘어나 성능도 좋아진다. 요지는 "큰 연산을 작은 연산 여러 개로 나눠도 표현력은 크게 잃지 않는다"는 것이다.
+로 **약 28% 줄어든다.** 그 사이에 ReLU를 넣으면 비선형성까지 늘어나 성능도 좋아진다. "큰 연산을 작은 연산 여러 개로 나눠도 표현력은 크게 잃지 않는다"는 것이 요지이다.
 
-MobileNet은 이를 **공간 방향과 채널 방향**으로 분해한다.
+MobileNet은 합성곱을 **공간 방향과 채널 방향**으로 분해한다.
 
 ## 3. 일반 Convolution의 연산량
 
@@ -64,7 +64,7 @@ $$
 
 ## 4. Depthwise Separable Convolution
 
-일반 conv가 한 번에 하던 두 가지 일, 즉 **공간 정보 섞기**와 **채널 정보 섞기**를 두 단계로 나눈다. 아래 Figure 2가 필터 모양의 차이이다.
+일반 conv가 한 번에 하던 **공간 정보 섞기**와 **채널 정보 섞기**를 두 단계로 나눈다. 필터 모양의 차이는 아래 Figure 2와 같다.
 
 ![일반 conv, depthwise conv, pointwise conv 필터](/assets/img/posts/mobilenet/fig2.webp)
 _Figure 2. (a) 일반 합성곱 필터 $$N$$개(각각 $$D_K \times D_K \times M$$), (b) 채널마다 하나씩인 depthwise 필터 $$M$$개($$D_K \times D_K \times 1$$), (c) 채널을 섞는 1×1 pointwise 필터 $$N$$개($$1 \times 1 \times M$$). (출처: Howard et al., 2017)_
@@ -99,7 +99,7 @@ $$
 = \frac{1}{N} + \frac{1}{D_K^2}
 $$
 
-3×3 커널($$D_K=3$$)이고 출력 채널이 충분히 크면 $$1/N$$은 무시할 수 있으므로 **연산량이 약 1/8 ~ 1/9**로 줄어든다. 논문에서는 이렇게 줄여도 ImageNet 정확도가 약 1%p밖에 떨어지지 않았다고 보고한다(논문 Table 4).
+3×3 커널($$D_K=3$$)이고 출력 채널이 충분히 크면 $$1/N$$은 무시할 수 있으므로 **연산량이 약 1/8 ~ 1/9**로 줄어든다. 논문은 이렇게 줄여도 ImageNet 정확도가 약 1%p밖에 떨어지지 않았다고 보고한다(논문 Table 4).
 
 | 모델 | ImageNet Top-1 | Mult-Adds | 파라미터 |
 |---|---|---|---|
@@ -122,7 +122,7 @@ def depthwise_separable(in_ch, out_ch, stride=1):
     )
 ```
 
-PyTorch에서는 `groups=in_ch` 한 줄이 depthwise conv를 만든다. (원 논문은 ReLU라고만 적었지만, 공식 TensorFlow 구현과 MobileNetV2는 저정밀도 연산에 유리하도록 출력을 6에서 자르는 **ReLU6**를 썼다.)
+PyTorch에서는 `groups=in_ch` 한 줄로 depthwise conv를 만든다. (원 논문은 ReLU라고만 적었지만 공식 TensorFlow 구현과 MobileNetV2는 저정밀도 연산에 유리하도록 출력을 6에서 자르는 **ReLU6**를 썼다.)
 
 ### 직접 비교: 파라미터는 1/9, 속도는?
 
@@ -154,15 +154,15 @@ standard      60.1 ms
 dw-separable  34.8 ms
 ```
 
-(PyTorch 2.13 CPU에서 측정한 예시이며, 시간은 환경마다 다르다.)
+(PyTorch 2.13 CPU에서 측정한 예시이고 시간은 환경마다 다르다.)
 
-파라미터와 연산량은 약 1/9로 줄었는데 시간은 2배도 빨라지지 않았다. Depthwise conv는 채널마다 따로 계산해서 불러온 데이터 하나당 계산량(arithmetic intensity)이 매우 낮다. 그래서 연산 장치보다 **메모리 대역폭**이 병목이 되고, GPU처럼 큰 행렬 곱에 최적화된 하드웨어에서는 이 차이가 더 두드러지기도 한다. "FLOPs가 적다 = 빠르다"가 아니라는 점은 [ShuffleNetV2]({% post_url 2025-07-10-cnn-architectures %})가 설계 원칙으로 정리했다.
+파라미터와 연산량은 약 1/9로 줄었는데 시간은 2배도 빨라지지 않았다. Depthwise conv는 채널마다 따로 계산하기 때문에 불러온 데이터 하나당 계산량(arithmetic intensity)이 매우 적다. 그래서 연산 장치보다 **메모리 대역폭**이 병목이 된다. GPU처럼 큰 행렬 곱에 최적화된 하드웨어에서는 이 차이가 더 두드러지기도 한다. "FLOPs가 적다 = 빠르다"가 아니라는 점은 [ShuffleNetV2]({% post_url 2025-07-10-cnn-architectures %})가 설계 원칙으로 정리했다.
 
 ### 전체 구조와 학습 설정
 
-MobileNet은 첫 층만 일반 3×3 conv(stride 2, 32채널)이고 나머지는 모두 depthwise separable 블록이다. 다운샘플링은 depthwise conv의 stride 2로 하고, 채널은 32 → 64 → 128 → 256 → 512(14×14에서 5번 반복) → 1024로 늘어난 뒤 7×7 평균 풀링과 FC 1000으로 끝난다. depthwise와 pointwise를 따로 세면 **28층**이고, 모든 conv 뒤에 BN과 ReLU가 붙는다.
+MobileNet은 첫 층만 일반 3×3 conv(stride 2, 32채널)이고 나머지는 모두 depthwise separable 블록이다. 다운샘플링은 depthwise conv의 stride 2로 한다. 채널은 32 → 64 → 128 → 256 → 512(14×14에서 5번 반복) → 1024로 늘어나고, 마지막에 7×7 평균 풀링과 FC 1000이 온다. depthwise와 pointwise를 따로 세면 **28층**이고 모든 conv 뒤에 BN과 ReLU가 붙는다.
 
-연산의 대부분은 1×1 conv에 몰려 있다(논문 Table 2). 1×1 conv는 im2col 재배열 없이 바로 GEMM으로 계산할 수 있어 구현 효율이 좋다는 것이 저자들의 설계 근거이다.
+연산의 대부분은 1×1 conv에 몰려 있다(논문 Table 2). 저자들은 1×1 conv가 im2col 재배열 없이 바로 GEMM으로 계산할 수 있어 구현 효율이 좋다는 점을 설계 근거로 든다.
 
 | 층 종류 | Mult-Adds 비중 | 파라미터 비중 |
 |---|---|---|
@@ -181,7 +181,7 @@ MobileNet은 첫 층만 일반 3×3 conv(stride 2, 32채널)이고 나머지는 
 
 ## 5. 더 줄이기: 두 개의 Hyper-parameter
 
-MobileNet은 기기 사양에 맞게 모델 크기를 조절할 수 있는 손잡이를 두 개 제공한다.
+MobileNet에는 기기 사양에 맞게 모델 크기를 조절하는 손잡이가 두 개 있다.
 
 ### Width Multiplier $$\alpha$$
 
@@ -189,7 +189,7 @@ MobileNet은 기기 사양에 맞게 모델 크기를 조절할 수 있는 손�
 
 ### Resolution Multiplier $$\rho$$
 
-입력 해상도를 줄인다. 224, 192, 160, 128 같은 값을 쓰며, feature map 크기가 줄어드니 연산량이 대략 $$\rho^2$$배가 된다. 파라미터 수는 변하지 않는다.
+입력 해상도를 줄인다. 224, 192, 160, 128 같은 값을 쓴다. feature map 크기가 줄어드니 연산량이 대략 $$\rho^2$$배가 된다. 파라미터 수는 변하지 않는다.
 
 $$
 \text{Cost} = D_K^2 \cdot \alpha M \cdot \rho^2 D_F^2 + \alpha M \cdot \alpha N \cdot \rho^2 D_F^2
@@ -229,7 +229,7 @@ _Figure 4. $$\alpha \in \{1, 0.75, 0.5, 0.25\}$$와 해상도 $$\{224, 192, 160,
 | GoogLeNet | 69.8% | 6.8M | 1,550M |
 | **MobileNet 1.0-224** | **70.6%** | **4.2M** | **569M** |
 
-VGG-16과 거의 같은 정확도를 **파라미터 1/32, 연산량 1/27**로 달성했다. 더 작은 0.50 MobileNet-160은 60.2%(76M Mult-Adds, 1.32M 파라미터)로, AlexNet(57.2%, 720M, 60M)보다 4%p 높으면서 45배 작고 연산은 9.4배 적고, SqueezeNet(57.5%, 1,700M, 1.25M)과 크기는 비슷하면서 연산은 22배 적다.
+VGG-16과 거의 같은 정확도를 **파라미터 1/32, 연산량 1/27**로 달성했다. 더 작은 0.50 MobileNet-160은 60.2%(76M Mult-Adds, 1.32M 파라미터)로, AlexNet(57.2%, 720M, 60M)보다 4%p 높으면서 45배 작고 연산은 9.4배 적다. SqueezeNet(57.5%, 1,700M, 1.25M)과는 크기가 비슷하면서 연산은 22배 적다.
 
 분류 밖에서도 백본으로 쓴다. COCO 검출(mAP, AP@[.5:.95]) 결과는 다음과 같다(논문 Table 13).
 
@@ -270,7 +270,7 @@ ResNet의 bottleneck은 "넓게 → 좁게 → 넓게"이고 넓은 쪽끼리 sh
 | $$\alpha$$, $$\rho$$ | 채널 폭과 해상도로 크기–정확도 trade-off 조절 |
 | V2 | Linear Bottleneck + Inverted Residual |
 
-1×1 pointwise conv마저 무겁다는 문제를 **Group Convolution + Channel Shuffle**로 푼 **ShuffleNet**은 [CNN 아키텍처 계보 글]({% post_url 2025-07-10-cnn-architectures %})에서 다룬다.
+**ShuffleNet**은 1×1 pointwise conv마저 무겁다는 문제를 **Group Convolution + Channel Shuffle**로 푼다. 이 모델은 [CNN 아키텍처 계보 글]({% post_url 2025-07-10-cnn-architectures %})에서 다룬다.
 
 ## References
 
