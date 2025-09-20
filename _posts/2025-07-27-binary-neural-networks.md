@@ -389,7 +389,7 @@ RB-Net(Liu et al., 2022)은 두 개의 plug-and-play 모듈을 제안한다.
 
 ### BA (Balanced Activation)
 
-ReActNet("활성값 분포가 BNN 표현력에 민감하다")과 Real-to-Binary("1-bit conv 후 SE로 채널별 scale")의 아이디어를 함께 쓴다. SE를 통과한 값을 **ReLU + BN**으로 이루어진 Balanced Activation에 넣어 분포를 고르게 맞춘다.
+ReActNet("BNN 성능은 활성값 분포 변화에 민감하다")과 Real-to-Binary("1-bit conv 후 SE로 채널별 scale")의 아이디어를 함께 쓴다. SE를 통과한 값을 **ReLU + BN**으로 이루어진 Balanced Activation에 넣어 분포를 고르게 맞춘다.
 
 ### 결과
 

@@ -28,7 +28,7 @@ _Figure 2. 사전 정의 가지치기는 모든 층에서 같은 비율 $$x\%$$�
 쟁점은 **작은 모델을 얼마나 오래 학습하느냐**이다. 큰 모델과 같은 에폭을 쓰면 작은 모델은 에폭당 계산이 적어 불리하다. 그래서 두 가지 예산의 결과를 모두 보고한다.
 
 - **Scratch-E**: 큰 모델과 같은 에폭 수.
-- **Scratch-B**: 큰 모델 학습과 같은 **FLOPs 예산**(ImageNet에서는 FLOPs가 2배 이상 줄면 에폭을 2배로 늘리며, 그래도 큰 모델보다 계산이 적다). 학습률 스케줄도 비례해 늘린다.
+- **Scratch-B**: 큰 모델 학습과 같은 **FLOPs 예산**(ImageNet에서는 FLOPs가 2배 넘게 줄면 에폭을 2배로 늘리며, 그래도 큰 모델보다 계산이 적다). 학습률 스케줄도 비례해 늘린다.
 
 미세조정 비용은 계산에 넣지 않았으므로 비교는 오히려 가지치기 쪽에 유리하다. 원 논문의 공개 구현이 있으면 그대로 쓰고, 없으면 재구현해 비슷한 결과가 나오는지 확인한다. 모델만 공개된 경우(ThiNet, He 등)는 프레임워크 차이 때문에 큰 모델 대비 상대 정확도 하락으로 비교한다. CIFAR 결과는 5개 시드의 평균이다. 학습/미세조정은 CIFAR에서 160/40 에폭, ImageNet에서 90/20 에폭이다.
 
@@ -45,7 +45,7 @@ _Figure 2. 사전 정의 가지치기는 모든 층에서 같은 비율 $$x\%$$�
 
 ## 3. 결과
 
-**사전 정의 구조적 가지치기.** L1 필터 가지치기(표 1)는 모든 행에서 처음부터 학습한 쪽이 미세조정 이상이고, ImageNet ResNet-34에서는 Scratch-B가 눈에 띄게 높다(ResNet-34-A: 미세조정 72.56, Scratch-E 72.77, Scratch-B 73.03). ThiNet(표 2)에서는 VGG-16과 ResNet-50 모두 Scratch가 대부분 더 좋다. 유일한 예외는 FLOPs를 15배 줄인 VGG-Tiny의 Scratch-E인데, 예산이 너무 작기 때문이다. 같은 모델의 Scratch-B(큰 모델의 1/7 예산)는 미세조정과 같다. 회귀 기반 채널 가지치기(표 3)도 같은 결론이다.
+**사전 정의 구조적 가지치기.** L1 필터 가지치기(표 1)는 모든 행에서 처음부터 학습한 쪽이 미세조정 이상이고, ImageNet ResNet-34에서는 Scratch-B가 눈에 띄게 높다(ResNet-34-A: 미세조정 72.56, Scratch-E 72.77, Scratch-B 73.03). ThiNet(표 2)에서는 ResNet-50은 두 Scratch 모두, VGG-16은 Scratch-B가 미세조정 이상이다. VGG-16의 Scratch-E는 미세조정보다 낮은데, 논문은 그중 FLOPs를 15배 줄인 VGG-Tiny만 예외로 들며 예산이 너무 작기 때문이라고 설명한다. 같은 모델의 Scratch-B(큰 모델의 1/7 예산)는 미세조정과 같다. 회귀 기반 채널 가지치기(표 3)도 같은 결론이다.
 
 아래는 각 방법의 대표 행을 모은 것이다(Top-1 정확도 %, CIFAR는 5회 평균. ThiNet은 큰 모델 대비 상대 변화).
 
@@ -98,7 +98,7 @@ _Figure 5. 같은 비교를 PreResNet-164(CIFAR-10, 채널 가지치기)와 PreR
 
 ## 5. 코드로 보기: 미세조정 대 처음부터 학습
 
-합성 10클래스 문제에서 256유닛 2층 MLP를 학습한 뒤, 각 층에서 L1 노름이 큰 유닛 64/32/16개만 남기는 사전 정의 구조적 가지치기를 한다. 그다음 (a) 물려받은 가중치를 미세조정한 것, (b) 같은 구조를 같은 스텝으로 처음부터 학습한 것(Scratch-E), (c) 같은 계산 예산으로 처음부터 학습한 것(Scratch-B)을 3개 시드로 비교한다.
+합성 10클래스 문제에서 256유닛 2층 MLP를 학습한 뒤, 각 층에서 L1 노름이 큰 유닛 64/32/16개만 남기는 사전 정의 구조적 가지치기를 한다. 그다음 (a) 물려받은 가중치를 미세조정한 것, (b) 같은 구조를 같은 스텝으로 처음부터 학습한 것(Scratch-E), (c) 스텝을 4배로 늘려 처음부터 학습한 것(Scratch-B)을 3개 시드로 비교한다.
 
 ```python
 import torch, torch.nn as nn, torch.nn.functional as F
@@ -126,7 +126,7 @@ def prune_channels(net, keep):                       # structured: keep the hidd
 E = 600
 big = make(256); train(big, E)
 print(f"large model (256 units): {acc(big):.1f}%   trained {E} steps")
-print("\nkeep   fine-tuned pruned   Scratch-E (same steps)   Scratch-B (same compute)   [mean of 3 seeds]")
+print("\nkeep   fine-tuned pruned   Scratch-E (same steps)   Scratch-B (4x steps)       [mean of 3 seeds]")
 for keep in (64, 32, 16):
     ft, se, sb = [], [], []
     for seed in range(3):
@@ -140,7 +140,7 @@ for keep in (64, 32, 16):
 ```text
 large model (256 units): 80.3%   trained 600 steps
 
-keep   fine-tuned pruned   Scratch-E (same steps)   Scratch-B (same compute)   [mean of 3 seeds]
+keep   fine-tuned pruned   Scratch-E (same steps)   Scratch-B (4x steps)       [mean of 3 seeds]
   64             70.5%                   80.8%                     79.1%
   32             56.6%                   80.8%                     79.4%
   16             36.3%                   78.7%                     80.5%

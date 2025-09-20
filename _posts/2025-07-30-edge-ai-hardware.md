@@ -127,7 +127,7 @@ TinyTL 이후에는 *On-Device Training Under 256KB Memory*(Lin et al., NeurIPS 
 
 트랜지스터 6개로 이루어진다.
 
-- **두 쌍의 인버터**(트랜지스터 4개)가 서로 맞물려 0과 1을 안정적으로 유지
+- **두 인버터**(트랜지스터 4개)가 서로 맞물려 0과 1을 안정적으로 유지
 - **접근 트랜지스터 2개**가 읽기·쓰기를 담당
 - **Word Line (WL)**: cell을 선택하는 신호선
 - **Bit Line (BL, /BL)**: 데이터가 실리는 선
@@ -242,7 +242,7 @@ IEEE 754 부동소수점에는 몇 가지 불편함이 있다.
 
 ## 8. Posit 형식
 
-Posit(Gustafson, 2017)은 IEEE 754를 대체하려고 제안된 숫자 체계이다. $$n$$bit posit은 네 부분으로 구성된다.
+Posit(Gustafson, 2017)은 IEEE 754를 대체하려고 제안된 숫자 체계이다. $$n$$bit posit은 네 부분으로 구성되며, 음수는 2의 보수를 취한 뒤 읽는다.
 
 ```
 | sign | regime (가변 길이) | exponent (es bit) | fraction (나머지) |
