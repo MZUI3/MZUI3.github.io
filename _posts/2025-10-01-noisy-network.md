@@ -18,8 +18,8 @@ math: true
 
 DQN은 **ε-greedy**, A3C는 **entropy bonus**로 탐험한다.
 
-- **ε-greedy**: step마다 독립적으로 확률 $$\varepsilon$$만큼 무작위 행동. 상태와 무관하게 무작위성이 들어가고, 연속적이고 일관된 탐험(예: 한 방향으로 꾸준히 가 보기)을 하기 어렵다.
-- **Entropy bonus**: 정책이 너무 빨리 확정되지 않게 막지만, 역시 행동 수준의 국소적인 무작위성이다.
+- **ε-greedy**: step마다 독립적으로 확률 $$\varepsilon$$로 무작위 행동을 한다. 상태와 무관하게 무작위성이 들어가고, 연속적이고 일관된 탐험(예: 한 방향으로 꾸준히 가 보기)을 하기 어렵다.
+- **Entropy bonus**: 정책이 너무 빨리 확정되지 않게 막지만 역시 행동 수준의 국소적인 무작위성이다.
 
 두 방법 모두 얼마나 탐험할지($$\varepsilon$$, 엔트로피 계수)를 사람이 정해야 하고, 상태마다 다르게 조절하지 못한다.
 
@@ -36,7 +36,7 @@ DQN은 **ε-greedy**, A3C는 **entropy bonus**로 탐험한다.
 
 ## 3. Noisy Linear Layer
 
-일반 선형층은
+일반 선형층은 다음과 같이 계산한다.
 
 $$
 y = wx + b
@@ -55,11 +55,11 @@ $$
 ![Noisy linear layer](/assets/img/posts/noisy-network/fig4.webp)
 _Figure 4. Noisy linear layer. 학습 파라미터 $$\mu, \sigma$$와 외부에서 들어오는 노이즈 $$\varepsilon$$로 가중치·bias를 만든 뒤, 일반 선형층처럼 $$y = wx + b$$를 계산한다. (출처: Fortunato et al., 2018)_
 
-네트워크가 $$\sigma$$를 키우면 탐험을 많이, 줄이면 적게 하게 된다. 탐험 정도를 데이터로부터 스스로 정하는 것이다.
+네트워크가 $$\sigma$$를 키우면 탐험을 많이, 줄이면 적게 하게 된다. 탐험 정도를 데이터로부터 스스로 정한다.
 
 ### 노이즈를 만드는 두 가지 방법
 
-입력이 $$p$$차원, 출력이 $$q$$차원인 층이라면
+입력이 $$p$$차원, 출력이 $$q$$차원인 층에서 두 방법을 비교하면 다음과 같다.
 
 | | Independent Gaussian | Factorized Gaussian |
 |---|---|---|
@@ -92,7 +92,7 @@ $$
 | Independent | $$\mathcal{U}\left[-\sqrt{3/p},\ \sqrt{3/p}\right]$$ | $$0.017$$ |
 | Factorized | $$\mathcal{U}\left[-1/\sqrt{p},\ 1/\sqrt{p}\right]$$ | $$\sigma_0/\sqrt{p}$$, $$\sigma_0 = 0.5$$ |
 
-Independent 쪽의 0.017은 저자들의 이전 지도학습 연구에서 잘 동작한 값을 가져온 것이고, 따로 튜닝하지 않았다고 밝힌다.
+Independent 쪽의 0.017은 저자들의 이전 지도학습 연구에서 잘 동작한 값을 가져온 것이다. 논문은 이 값을 따로 튜닝하지 않았다고 밝힌다.
 
 ```python
 import math
@@ -150,14 +150,14 @@ eval: [[-0.559  0.46 ]]
 
 ## 4. 알고리즘에 적용하기
 
-NoisyNet 에이전트는 **최적화 step마다 새 노이즈를 샘플링**하고, 그 사이에는 고정된 가중치로 행동한다. 논문의 DQN·Dueling 설정은 행동 한 번마다 최적화를 한 번 하므로 행동할 때마다 노이즈를 새로 뽑고, A3C는 $$n$$-step rollout마다 한 번 최적화하므로 rollout 하나 동안 같은 노이즈로 행동한다. 노이즈가 행동이 아니라 가중치에 들어가므로, ε-greedy보다 **상태에 의존하는 탐험**이 된다.
+NoisyNet 에이전트는 **최적화 step마다 새 노이즈를 샘플링**하고, 그 사이에는 고정된 가중치로 행동한다. 논문의 DQN·Dueling 설정은 행동 한 번마다 최적화를 한 번 하므로 행동할 때마다 노이즈를 새로 뽑는다. A3C는 $$n$$-step rollout마다 한 번 최적화하므로 rollout 하나 동안 같은 노이즈로 행동한다. 노이즈가 행동이 아니라 가중치에 들어가므로, ε-greedy보다 **상태에 의존하는 탐험**이 된다.
 
 > 왜 "상태에 의존"할까? ε-greedy의 무작위성은 상태와 상관없이 동전을 던지는 것이지만, NoisyNet은 가중치가 흔들리므로 같은 노이즈라도 상태에 따라 Q 값이 흔들리는 정도가 달라진다. 어떤 상태에서는 노이즈가 있어도 최선의 행동이 분명해 거의 바뀌지 않고, 애매한 상태에서는 쉽게 다른 행동이 선택된다.
 {: .prompt-info }
 
 ### NoisyNet-DQN / Dueling DQN
 
-- **ε-greedy를 쓰지 않는다.** 노이즈가 섞인 Q 값에 대해 그냥 greedy하게 행동한다.
+- **ε-greedy를 쓰지 않는다.** 노이즈가 섞인 Q 값에 따라 그냥 greedy하게 행동한다.
 - Value network의 **FC layer**를 noisy layer로 바꾼다. (Factorized Gaussian)
 - Replay batch 하나를 학습하는 동안에는 현재 노이즈 샘플을 batch 전체에 고정한다.
 - Online network와 target network에 **서로 독립적인 노이즈** $$\varepsilon, \varepsilon'$$를 써서, 두 네트워크 노이즈의 상관관계로 생기는 편향을 피한다. 행동 선택에는 online network에 또 다른 독립 노이즈 $$\varepsilon''$$를 쓴다.
@@ -203,7 +203,7 @@ A3C는 원래 정책에서 행동을 샘플링하므로 별도의 탐험 장치�
 
 ### 정량 결과
 
-Atari 57개 게임에서 DQN, Dueling DQN, A3C 세 baseline 모두에 NoisyNet을 적용했을 때
+Atari 57개 게임에서 DQN, Dueling DQN, A3C 세 baseline 모두에 NoisyNet을 적용한 결과는 다음과 같다.
 
 | 에이전트 | Baseline 평균 | Baseline 중앙값 | NoisyNet 평균 | NoisyNet 중앙값 | 중앙값 향상 |
 |---|---|---|---|---|---|
@@ -214,8 +214,8 @@ Atari 57개 게임에서 DQN, Dueling DQN, A3C 세 baseline 모두에 NoisyNet�
 
 <small>사람 대비 정규화 점수(%), 논문 Table 1·2</small>
 
-- 대부분의 게임에서 점수가 올랐고
-- 사람 대비 정규화 점수의 **중앙값이 세 알고리즘 모두에서 향상**. 평균도 세 알고리즘 모두 올랐다. (A3C에 factorized 노이즈를 쓴 추가 실험에서는 중앙값은 99로 더 좋았지만 평균은 276으로 baseline보다 낮았다.)
+- 대부분의 게임에서 점수가 올랐다.
+- 사람 대비 정규화 점수의 **중앙값이 세 알고리즘 모두에서 향상**됐고 평균도 모두 올랐다. (A3C에 factorized 노이즈를 쓴 추가 실험에서는 중앙값은 99로 더 좋았지만 평균은 276으로 baseline보다 낮았다.)
 - Dueling처럼 이미 여러 개선이 들어간 에이전트에서도 효과가 있어, NoisyNet이 다른 DQN 개선과 겹치지 않는다는 근거가 된다.
 - 아래 Figure 2처럼 학습 곡선 전 구간에서 더 높은 점수를 유지하고, 차이는 DQN과 Dueling에서 특히 크다.
 
@@ -232,7 +232,7 @@ _Figure 1. 게임별로 NoisyNet이 baseline보다 점수를 몇 % 올렸는지 
 
 ### 노이즈는 결국 사라질까?
 
-$$\sigma$$는 학습되는 값이므로, 최적해가 결정적(deterministic)이라면 네트워크가 $$\sigma$$를 0으로 줄여 노이즈를 없앨 것이라고 예상할 수 있다. 이를 확인하기 위해 noisy layer의 평균 노이즈 크기를 측정했다.
+$$\sigma$$는 학습되는 값이므로, 최적해가 결정적(deterministic)이라면 네트워크가 $$\sigma$$를 0으로 줄여 노이즈를 없앨 것이라고 예상할 수 있다. 저자들은 이를 확인하려고 noisy layer의 평균 노이즈 크기를 측정했다.
 
 $$
 \bar{\Sigma} = \frac{1}{N_{weights}}\sum_i \lvert\sigma_i^w\rvert
@@ -241,11 +241,11 @@ $$
 ![noisy layer의 평균 노이즈 크기 변화](/assets/img/posts/noisy-network/fig3.webp)
 _Figure 3. NoisyNet-DQN에서 5개 게임의 $$\bar{\Sigma}$$ 학습 곡선 (3 seed 평균, 막대는 표준편차). 왼쪽: 마지막 직전 층, 오른쪽: 마지막 층. (출처: Fortunato et al., 2018)_
 
-- **마지막 층**에서는 모든 게임에서 $$\bar{\Sigma}$$가 줄었지만
+- **마지막 층**에서는 모든 게임에서 $$\bar{\Sigma}$$가 줄었다.
 - **그 앞 층(penultimate layer)**에서는 5개 중 2개 게임(Pong, Beam Rider)에서만 줄었고, 나머지 3개(Breakout, Road Runner, Space Invaders)에서는 오히려 늘었다.
 - 게임마다, 같은 게임이라도 seed마다 변화 양상이 크게 달랐다.
 
-이는 에이전트가 무조건 결정적인 해로 수렴하는 것이 아니라, **문제마다 다른 탐험 전략**을 스스로 만들어 낸다는 뜻이다.
+에이전트가 무조건 결정적인 해로 수렴하는 것이 아니라 **문제마다 다른 탐험 전략**을 스스로 만들어 낸다는 뜻이다.
 
 ## 6. 정리
 

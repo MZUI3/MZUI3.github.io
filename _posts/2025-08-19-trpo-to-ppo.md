@@ -7,7 +7,7 @@ description: Policy gradient의 step size 문제에서 출발해 TRPO의 surroga
 math: true
 ---
 
-> 강화학습 시리즈의 첫 글이다. PPO는 지금도 가장 많이 쓰이는 on-policy 알고리즘이고, LLM의 RLHF에서도 핵심으로 쓰인다. PPO가 왜 그런 모양이 됐는지 이해하려면 TRPO부터 보는 것이 가장 빠르기 때문에 두 논문을 한 글로 묶었다.
+> 강화학습 시리즈의 첫 글이다. PPO는 지금도 가장 많이 쓰이는 on-policy 알고리즘이고, LLM의 RLHF에서도 핵심으로 쓰인다. PPO가 왜 그런 모양이 됐는지 이해하려면 TRPO부터 보는 것이 가장 빨라서 두 논문을 한 글로 묶었다.
 
 ## 1. 출발점: Policy Gradient의 불안정성
 
@@ -25,7 +25,7 @@ $$
 - 너무 작으면 학습이 느리고
 - 너무 크면 정책이 크게 바뀌어 성능이 무너진다.
 
-지도학습과 달리 강화학습은 현재 정책이 다음에 쓸 데이터를 만든다. 한 번 나쁜 정책으로 크게 업데이트되면 나쁜 데이터를 모으고, 그것으로 또 학습하면서 회복하기 어려워진다. 또 데이터 샘플 하나당 gradient 업데이트를 한 번만 할 수 있어서 샘플 효율도 낮다.
+지도학습과 달리 강화학습은 현재 정책이 다음에 쓸 데이터를 만든다. 한 번 나쁜 정책으로 크게 업데이트되면 나쁜 데이터를 모으고, 그 데이터로 다시 학습하면서 회복하기 어려워진다. 또 데이터 샘플 하나당 gradient 업데이트를 한 번만 할 수 있어서 샘플 효율도 낮다.
 
 ---
 
@@ -33,7 +33,7 @@ $$
 
 ## 2. 새 정책의 성능을 옛 정책으로 표현하기
 
-TRPO는 다음 항등식에서 출발한다. 새 정책 $$\tilde\pi$$의 성능은 **옛 정책 $$\pi$$의 성능 + 새 정책이 고른 행동들의 (옛 정책 기준) advantage 합**과 같다.
+TRPO는 다음 항등식에서 출발한다. 새 정책 $$\tilde\pi$$의 성능은 옛 정책 $$\pi$$의 성능에 새 정책이 고른 행동들의 advantage(옛 정책 기준) 합을 더한 값과 같다.
 
 $$
 \eta(\tilde\pi) = \eta(\pi) + \mathbb{E}_{\tau\sim\tilde\pi}\left[\sum_t \gamma^t A_\pi(s_t, a_t)\right]
@@ -55,7 +55,7 @@ $$
 L_\pi(\tilde\pi) = \eta(\pi) + \sum_s \rho_\pi(s)\sum_a \tilde\pi(a\mid s)\,A_\pi(s,a)
 $$
 
-$$L_\pi$$와 $$\eta$$는 현재 정책에서 값과 gradient가 같다. 따라서 충분히 작게만 움직이면 $$L$$을 올리는 것이 곧 $$\eta$$를 올리는 것이다. 그런데 "얼마나 작게?"에 대한 답이 없다.
+$$L_\pi$$와 $$\eta$$는 현재 정책에서 값과 gradient가 같다. 따라서 충분히 작게만 움직이면 $$L$$을 올릴 때 $$\eta$$도 올라간다. 그런데 "얼마나 작게?"라는 물음에는 답이 없다.
 
 TRPO는 두 정책의 차이(KL divergence)로 **성능 하한(lower bound)**을 유도한다.
 
@@ -65,14 +65,14 @@ $$
 
 ($$\epsilon = \max_{s,a}\lvert A_\pi(s,a)\rvert$$, 즉 advantage 절댓값의 최댓값이다. PPO의 clipping 범위 $$\epsilon$$과는 다른 기호이다.)
 
-우변을 최대화하면 $$\eta$$가 **단조 증가(monotonic improvement)**하는 것이 이론적으로 보장된다.
+우변을 최대화하면 이론적으로 $$\eta$$의 **단조 증가(monotonic improvement)**가 보장된다.
 
 ## 4. 실용적인 알고리즘으로 바꾸기
 
 이론식 그대로는 쓰기 어려워서 몇 가지 근사를 한다.
 
-1. **Penalty → Constraint**: $$C$$가 너무 커서 step이 지나치게 작아지므로, KL을 penalty 대신 제약 조건으로 바꾼다. 이것이 **Trust Region**이다.
-2. **max KL → 평균 KL**: 모든 상태에 대한 max는 계산할 수 없으니 기댓값으로 대체한다. (논문에서도 이론적 근거가 아닌 heuristic 근사라고 밝힌다.)
+1. **Penalty → Constraint**: $$C$$가 너무 커서 step이 지나치게 작아지므로, KL을 penalty 대신 제약 조건으로 둔다. 이것이 **Trust Region**이다.
+2. **max KL → 평균 KL**: 모든 상태에 걸친 max는 계산할 수 없으니 기댓값으로 대체한다. (논문에서도 이론적 근거가 있는 것이 아니라 heuristic 근사라고 밝힌다.)
 3. **Importance Sampling**: 옛 정책으로 모은 샘플로 새 정책을 평가한다.
 
 최종 문제는 다음과 같다.
@@ -82,12 +82,12 @@ $$
 \quad \text{s.t.}\quad \mathbb{E}_t\left[D_{KL}\big(\pi_{\theta_{old}}(\cdot\mid s_t)\ \|\ \pi_\theta(\cdot\mid s_t)\big)\right] \le \delta
 $$
 
-이 제약 최적화는 **Conjugate Gradient + Line Search**로 푼다. 샘플 수집 방식으로는 하나의 trajectory를 따라가는 **single path**와, 일부 상태에서 여러 행동을 다시 rollout해 분산을 줄이는 **vine** 두 가지를 제안한다(vine은 분산이 작지만 시뮬레이터를 더 많이 호출해야 한다).
+이 제약 최적화는 **Conjugate Gradient + Line Search**로 푼다. 샘플 수집 방식은 두 가지를 제안한다. **single path**는 하나의 trajectory를 따라가고, **vine**은 일부 상태에서 여러 행동을 다시 rollout해 분산을 줄인다(vine은 분산이 작지만 시뮬레이터를 더 많이 호출해야 한다).
 
 ### TRPO의 한계
 
 - 2차 미분(Fisher 정보 행렬) 근사와 conjugate gradient가 들어가 **구현이 복잡**하다.
-- 정책과 가치 함수가 파라미터를 공유하거나, dropout 같은 noise가 있는 구조와 잘 맞지 않는다.
+- 정책과 가치 함수가 파라미터를 공유하거나 dropout 같은 noise가 있는 구조와 잘 맞지 않는다.
 
 ---
 
@@ -95,7 +95,7 @@ $$
 
 ## 5. 목표: TRPO의 안정성은 유지하고 구현은 단순하게
 
-PPO는 "**1차 미분(SGD)만으로** TRPO처럼 정책을 조금씩만 바꿀 수 없을까?"라는 질문에서 출발한다. 그리고 같은 데이터로 여러 epoch 동안 minibatch 업데이트를 할 수 있게 만들어 샘플 효율도 높인다.
+PPO는 "**1차 미분(SGD)만으로** TRPO처럼 정책을 조금씩만 바꿀 수 없을까?"라는 질문에서 출발한다. 같은 데이터로 여러 epoch 동안 minibatch 업데이트를 할 수 있게 해서 샘플 효율도 높인다.
 
 ### 왜 KL penalty가 아니었나
 
@@ -105,11 +105,11 @@ $$
 \max_\theta\ \mathbb{E}_t\left[r_t(\theta)\hat{A}_t - \beta\, D_{KL}(\pi_{\theta_{old}} \| \pi_\theta)\right]
 $$
 
-하지만 문제마다, 심지어 한 문제의 학습 도중에도 잘 맞는 $$\beta$$ 값 하나를 고르기가 어렵다. 그래서 TRPO는 constraint를 썼던 것이다.
+하지만 문제마다, 심지어 한 문제의 학습 도중에도 잘 맞는 $$\beta$$ 값 하나를 고르기가 어렵다. 그래서 TRPO는 constraint를 썼다.
 
 ## 6. Clipped Surrogate Objective
 
-확률 비율을 $$r_t(\theta) = \dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)}$$로 두면 TRPO의 목적 함수는 $$L^{CPI} = \mathbb{E}_t[r_t(\theta)\hat{A}_t]$$이다. 제약이 없으면 $$r_t$$가 한없이 커질 수 있으므로, PPO는 **$$r_t$$가 1에서 멀어지는 것 자체를 잘라낸다.**
+확률 비율을 $$r_t(\theta) = \dfrac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{old}}(a_t\mid s_t)}$$로 두면 TRPO의 목적 함수는 $$L^{CPI} = \mathbb{E}_t[r_t(\theta)\hat{A}_t]$$이다. 제약이 없으면 $$r_t$$가 한없이 커질 수 있으므로, PPO는 $$r_t$$가 1에서 멀어지는 것 자체를 잘라낸다.
 
 $$
 L^{CLIP}(\theta) = \mathbb{E}_t\left[\min\Big(r_t(\theta)\hat{A}_t,\ \text{clip}\big(r_t(\theta), 1-\epsilon, 1+\epsilon\big)\hat{A}_t\Big)\right]
@@ -137,7 +137,7 @@ $$
 
 (아래 9절의 `ppo_loss`와 같은 식으로 계산해 PyTorch 2.13에서 확인한 값이다.) 범위를 벗어나면 그 샘플은 기울기가 0이 되어 더 이상 정책을 밀지 않는다.
 
-`min`을 씌운 이유는 **비관적인 하한(pessimistic bound)**을 만들기 위해서이다. clip은 성능을 좋게 보이게 만드는 방향으로는 작동하지 않고, 정책이 너무 멀리 가서 objective가 좋아 보이는 경우만 잘라낸다. 결과적으로 $$L^{CLIP}$$은 $$L^{CPI}$$의 하한이 되고, 정책 업데이트가 클수록 페널티를 받는다.
+`min`을 씌운 이유는 **비관적인 하한(pessimistic bound)**을 만들기 위해서이다. clip은 성능을 좋아 보이게 하는 방향으로는 작동하지 않고, 정책이 너무 멀리 가서 objective가 좋아 보이는 경우만 잘라낸다. 결과적으로 $$L^{CLIP}$$은 $$L^{CPI}$$의 하한이 되고, 정책 업데이트가 클수록 페널티를 받는다.
 
 ## 7. 전체 Loss
 
@@ -164,7 +164,7 @@ $$
 \hat{A}_t^{GAE(\gamma,\lambda)} = \sum_{l=0}^{\infty}(\gamma\lambda)^l\,\delta_{t+l}
 $$
 
-$$\lambda=0$$이면 1-step, $$\lambda=1$$이면 Monte Carlo가 되고, 보통 $$\lambda = 0.95$$ 근처를 쓴다. PPO는 길이 $$T$$로 자른(truncated) 버전을 사용한다.
+$$\lambda=0$$이면 1-step, $$\lambda=1$$이면 Monte Carlo가 된다. 보통 $$\lambda = 0.95$$ 근처를 쓴다. PPO는 길이 $$T$$로 자른(truncated) 버전을 사용한다.
 
 ## 9. 알고리즘과 코드
 
@@ -220,9 +220,9 @@ $$\lambda = 0$$이면 바로 다음 step의 가치 추정만 믿는 1-step TD($$
 
 ## 10. 실험 결과
 
-- **Surrogate objective 비교** (MuJoCo 7개 환경): clip/penalty가 없는 경우는 무작위 정책보다도 점수가 낮았고, 고정 β와 adaptive β의 KL penalty보다 clipping($$\epsilon=0.2$$)이 가장 좋았다.
-- **연속 제어**: TRPO, CEM, A2C 등과 비교해 대부분의 환경에서 PPO가 가장 좋은 성능을 보였고, 3D Humanoid 달리기·방향 전환·일어나기 같은 고차원 과제도 학습했다.
-- **Atari**: 학습 전체의 평균 reward(학습 속도)는 PPO가 가장 좋았고, 마지막 100 에피소드 기준(최종 성능)은 ACER가 더 좋았다.
+- **Surrogate objective 비교** (MuJoCo 7개 환경): clip/penalty가 없으면 무작위 정책보다도 점수가 낮았다. 고정 β와 adaptive β의 KL penalty까지 비교했을 때 clipping($$\epsilon=0.2$$)이 가장 좋았다.
+- **연속 제어**: TRPO, CEM, A2C 등과 비교해 대부분의 환경에서 PPO의 성능이 가장 좋았고, 3D Humanoid 달리기·방향 전환·일어나기 같은 고차원 과제도 학습했다.
+- **Atari**: 학습 전체의 평균 reward(학습 속도)는 PPO가 가장 좋았고, 마지막 100 에피소드 기준(최종 성능)으로는 ACER가 더 좋았다.
 
 ## 11. 정리
 
@@ -236,7 +236,7 @@ $$\lambda = 0$$이면 바로 다음 step의 가치 추정만 믿는 1-step TD($$
 
 PPO는 "이론적으로 엄밀한 TRPO를 실용적으로 단순화한 것"으로 정리할 수 있다. 이 단순함 덕분에 로보틱스, 게임, 그리고 **LLM의 RLHF**까지 폭넓게 쓰이게 됐다.
 
-다음 글에서는 off-policy 쪽으로 넘어가서, replay buffer를 쓰면서도 actor-critic을 안정적으로 학습시키는 [ACER]({% post_url 2025-10-09-acer %})를 다룬다.
+다음 글에서는 off-policy 쪽으로 넘어가 replay buffer를 쓰면서도 actor-critic을 안정적으로 학습시키는 [ACER]({% post_url 2025-10-09-acer %})를 다룬다.
 
 ## References
 
