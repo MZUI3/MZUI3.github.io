@@ -12,7 +12,7 @@ math: true
 > - **학회**: ICCV 2017 · [arXiv:1703.06211](https://arxiv.org/abs/1703.06211) · [코드](https://github.com/msracver/Deformable-ConvNets)
 {: .prompt-tip }
 
-> [CNN 기초]({% post_url 2025-07-01-cnn-basics %})에서 본 convolution은 항상 **정사각형 격자** 모양으로 주변을 본다. 하지만 실제 물체는 크기, 자세, 관점, 부분 변형에 따라 모양이 제각각이다. **Deformable Convolutional Networks(DCN)**는 필터가 볼 위치를 입력에 맞춰 학습으로 움직이게 한다.
+> [CNN 기초]({% post_url 2025-07-01-cnn-basics %})에서 본 convolution은 항상 **정사각형 격자** 모양으로 주변을 본다. 하지만 실제 물체는 크기, 자세, 관점, 부분 변형에 따라 모양이 제각각이다. **Deformable Convolutional Networks(DCN)**는 필터가 볼 위치를 입력에 맞춰 움직이도록 학습한다.
 
 ## 1. CNN의 특징 복습
 
@@ -27,7 +27,7 @@ math: true
 | 연결 | 모든 입력이 결과에 영향 | **가까운 입력만** 영향 |
 | 결과 | 입력의 중요도 판별이 어려움 | 지역 특징을 잘 파악 |
 
-비슷하게 RNN은 **시간**에 대한 inductive bias를 가져 음성 같은 순차 데이터에 강하다.
+비슷하게 RNN에는 **시간**에 대한 inductive bias가 있어 음성 같은 순차 데이터에 강하다.
 
 ## 2. CNN의 약점: 기하학적 변형
 
@@ -39,7 +39,7 @@ CNN은 같은 크기·모양의 격자로만 보기 때문에, 크기와 모양�
 | 변환 불변 특징 | SIFT 같은 불변 특징·알고리즘 | 수작업 설계, 복잡한 변형에는 어려움 |
 | Multi-scale 집계 | 해상도를 줄여 가며 여러 feature map에서 추출 | 새 구조를 만들고 다시 학습해야 함 |
 
-공통 한계는 **기하학적 변환을 고정되고 알려진 것으로 가정**한다는 점이다. 모델링하지 못한 새로운 변형에는 일반화되지 않는다.
+세 방법에는 모두 **기하학적 변환을 고정되고 알려진 것으로 가정**한다는 한계가 있다. 모델링하지 못한 새로운 변형에는 일반화되지 않는다.
 
 ## 3. Deformable Convolution
 
@@ -57,7 +57,7 @@ $$
 y(p_0) = \sum_{p_n \in \mathcal{R}} w(p_n)\cdot x(p_0 + p_n)
 $$
 
-이다. 위치가 항상 같은 격자이다.
+이다. 샘플링하는 위치는 항상 같은 격자이다.
 
 ### Offset 추가
 
@@ -115,9 +115,9 @@ x = torch.randn(1, 8, 16, 16)
 print(torch.allclose(m(x), torch.nn.functional.conv2d(x, m.weight, padding=1), atol=1e-5))  # True
 ```
 
-offset 층을 0으로 초기화했으므로 학습 시작 시점에는 일반 convolution과 정확히 같다. 사전학습된 CNN의 conv 층을 deformable 버전으로 바꿔 끼워도 처음에는 성능이 그대로이고, 학습하면서 필요한 만큼만 격자를 벗어나게 된다. 실무에서 DCN을 기존 backbone에 "안전하게" 추가할 수 있는 이유이다.
+offset 층을 0으로 초기화했으므로 학습 시작 시점에는 일반 convolution과 정확히 같다. 사전학습된 CNN의 conv 층을 deformable 버전으로 바꿔 끼워도 처음에는 성능이 그대로이고, 학습하면서 필요한 만큼만 격자를 벗어나게 된다. 실무에서 DCN을 기존 backbone에 "안전하게" 추가할 수 있는 것도 이 때문이다.
 
-> 대가도 있다. 위 예에서 offset 층의 파라미터(1,314개)가 본래 conv 가중치(576개)보다 많고, 샘플링 위치가 불규칙해져 메모리 접근이 흩어지기 때문에 같은 FLOPs의 일반 conv보다 실제 실행이 느리다. 그래서 보통 모든 층이 아니라 backbone의 뒤쪽 몇 단계에만 넣는다.
+> 대가도 있다. 위 예에서 offset 층의 파라미터(1,314개)가 본래 conv 가중치(576개)보다 많다. 또 샘플링 위치가 불규칙해져 메모리 접근이 흩어지기 때문에 같은 FLOPs의 일반 conv보다 실제 실행이 느리다. 그래서 보통 모든 층이 아니라 backbone의 뒤쪽 몇 단계에만 넣는다.
 {: .prompt-info }
 
 ## 4. Deformable RoI Pooling
@@ -140,10 +140,10 @@ $$
 ![3x3 deformable RoI pooling](/assets/img/posts/deformable-convolution/fig3.webp)
 _Figure 3. 3×3 deformable RoI pooling. 일반 RoI pooling 결과를 fc 층에 넣어 칸별 offset을 얻고, 옮겨진 칸에서 다시 pooling한다. (출처: Dai et al., 2017)_
 
-물체의 부분(머리, 다리 등)이 어디 있든 각 칸이 해당 부분으로 이동해 특징을 뽑는다. offset을 RoI의 너비·높이로 정규화하는 이유는 offset 학습이 RoI 크기와 무관해지게 하기 위해서이다. R-FCN의 position-sensitive RoI pooling에도 같은 방식을 적용하는데, 이때는 fc 대신 conv 층이 전체 해상도의 offset field를 만든다.
+물체의 부분(머리, 다리 등)이 어디 있든 각 칸이 해당 부분으로 이동해 특징을 뽑는다. offset을 RoI의 너비·높이로 정규화하는 것은 offset 학습이 RoI 크기와 무관해지게 하기 위해서이다. R-FCN의 position-sensitive RoI pooling에도 같은 방식을 적용하는데, 이때는 fc 대신 conv 층이 전체 해상도의 offset field를 만든다.
 
 ![deformable PS RoI pooling의 칸 이동](/assets/img/posts/deformable-convolution/fig7.webp)
-_Figure 7. R-FCN의 deformable PS RoI pooling에서 입력 RoI(노란 상자)의 3×3 칸(빨간 상자)이 옮겨진 결과이다. 칸들이 고정 격자를 버리고 사람·말·고양이처럼 모양이 일정하지 않은 물체의 부분 쪽으로 이동한다. (출처: Dai et al., 2017)_
+_Figure 7. R-FCN의 deformable PS RoI pooling에서 입력 RoI(노란 상자)의 3×3 칸(빨간 상자)이 옮겨진 결과이다. 칸들이 고정 격자를 벗어나 사람·말·고양이처럼 모양이 일정하지 않은 물체의 부분 쪽으로 이동한다. (출처: Dai et al., 2017)_
 
 ## 5. 구현 디테일
 
@@ -160,15 +160,15 @@ _Figure 7. R-FCN의 deformable PS RoI pooling에서 입력 RoI(노란 상자)의
 ## 6. 결과
 
 - 기존 네트워크의 일부 conv 층과 RoI pooling만 바꾸면 되므로, 새 구조를 설계하지 않고 간단한 수정으로 적용할 수 있다.
-- ResNet-101 기준 파라미터 증가는 작았고(DeepLab 46.0M → 46.1M, 논문 Table 4), COCO test-dev에서 ResNet-101 기반 Faster R-CNN의 mAP@[0.5:0.95]가 **29.4 → 33.1**(상대적으로 약 13%), R-FCN은 **30.8 → 34.5**로 올랐다(논문 Table 5).
+- ResNet-101 기준 파라미터 증가는 작았다(DeepLab 46.0M → 46.1M, 논문 Table 4). COCO test-dev에서 ResNet-101 기반 Faster R-CNN의 mAP@[0.5:0.95]가 **29.4 → 33.1**(상대적으로 약 13%), R-FCN은 **30.8 → 34.5**로 올랐다(논문 Table 5).
 - Semantic segmentation(DeepLab), 객체 검출(Faster R-CNN, R-FCN)에서 일관되게 성능이 올랐다.
-- 학습된 offset을 시각화하면, 큰 물체에서는 샘플링 위치가 넓게 퍼지고 작은 물체에서는 좁게 모이며 배경에서는 비교적 넓게 퍼지는 등 물체의 크기와 모양에 맞춰 적응했다(아래 Figure 5, Figure 6).
+- 학습된 offset을 시각화하면 샘플링 위치가 물체의 크기와 모양에 맞춰 적응한 것을 볼 수 있다. 큰 물체에서는 넓게 퍼지고, 작은 물체에서는 좁게 모이며, 배경에서는 비교적 넓게 퍼진다(아래 Figure 5, Figure 6).
 
 ![고정 receptive field와 적응형 receptive field](/assets/img/posts/deformable-convolution/fig5.webp)
-_Figure 5. 두 층을 쌓았을 때의 receptive field. (a) 일반 convolution은 물체 크기와 상관없이 같은 격자로 샘플링하지만, (b) deformable convolution은 물체 모양을 따라 샘플링 위치가 퍼지는데, 작은 양(주황)에서는 좁게, 큰 양(파랑)에서는 넓게 퍼진다. (출처: Dai et al., 2017)_
+_Figure 5. 두 층을 쌓았을 때의 receptive field. (a) 일반 convolution은 물체 크기와 상관없이 같은 격자로 샘플링하지만, (b) deformable convolution은 물체 모양을 따라 샘플링 위치가 퍼진다. 작은 양(주황)에서는 좁게, 큰 양(파랑)에서는 넓게 퍼진다. (출처: Dai et al., 2017)_
 
 ![deformable 필터의 샘플링 위치](/assets/img/posts/deformable-convolution/fig6.webp)
-_Figure 6. 세 장씩 한 묶음으로, 3층의 3×3 deformable 필터를 거슬러 올라간 샘플링 위치($$9^3 = 729$$개, 빨간 점)를 배경(왼쪽), 작은 물체(가운데), 큰 물체(오른쪽)의 활성 위치(초록 점)에 대해 그린 것이다. (출처: Dai et al., 2017)_
+_Figure 6. 세 장이 한 묶음이다. 3층의 3×3 deformable 필터를 거슬러 올라간 샘플링 위치($$9^3 = 729$$개, 빨간 점)를 활성 위치(초록 점)가 배경(왼쪽), 작은 물체(가운데), 큰 물체(오른쪽)에 있을 때로 나눠 그렸다. (출처: Dai et al., 2017)_
 
 ### COCO test-dev 검출 (Table 5, mAP@[0.5:0.95])
 
@@ -184,7 +184,7 @@ R-FCN + Aligned-Inception-ResNet에 multi-scale test와 iterative box averaging�
 
 ### Ablation (ResNet-101, VOC·Cityscapes)
 
-몇 개 층을 deformable로 바꿀지(Table 1)와 dilation을 키운 atrous conv와의 비교(Table 3)이다. DeepLab은 mIoU(VOC / Cityscapes), 검출기는 VOC 2007 test의 mAP@0.5 / mAP@0.7이다.
+deformable로 바꾸는 층 수를 달리한 실험(Table 1)과 dilation을 키운 atrous conv와 비교한 실험(Table 3)이다. DeepLab은 mIoU(VOC / Cityscapes), 검출기는 VOC 2007 test의 mAP@0.5 / mAP@0.7이다.
 
 | 설정 | DeepLab | Faster R-CNN | R-FCN |
 |---|---|---|---|
@@ -199,9 +199,9 @@ R-FCN + Aligned-Inception-ResNet에 multi-scale test와 iterative box averaging�
 - dilation을 키우는 것만으로도 성능이 오르지만 과제마다 최적 값이 달랐다(DeepLab은 6, Faster R-CNN은 4). deformable은 값을 고를 필요 없이 그보다 좋다.
 - deformable RoI pooling은 엄격한 mAP@0.7에서 효과가 크다(Faster R-CNN 62.1 → 66.6).
 - Table 3의 deformable conv 줄에서 DeepLab VOC 값은 75.3으로, Table 1의 75.2와 0.1 다르다(논문 원문 그대로).
-- 실행 시간(K40 GPU, Table 4)은 Faster R-CNN이 0.190초 → 0.234초, R-FCN이 0.170초 → 0.193초로 늘었다. 파라미터는 58.3M → 59.9M, 47.1M → 49.5M이다.
+- 실행 시간(K40 GPU, Table 4)은 Faster R-CNN이 0.190초 → 0.234초, R-FCN이 0.170초 → 0.193초로 늘었다. 파라미터는 각각 58.3M → 59.9M, 47.1M → 49.5M이다.
 
-offset이 물체 크기를 따라간다는 것도 숫자로 확인했다. 필터 안 인접 샘플링 위치 사이 거리의 평균(effective dilation)이 res5c 층에서 작은 물체 5.3, 중간 5.8, 큰 물체 8.4, 배경 6.2였다.
+offset이 물체 크기를 따라간다는 것도 숫자로 확인했다. 필터 안에서 인접한 샘플링 위치 사이의 평균 거리(effective dilation)는 res5c 층에서 작은 물체 5.3, 중간 5.8, 큰 물체 8.4, 배경 6.2였다.
 
 후속 **DCNv2**는 각 샘플링 위치에 **변조(modulation) 가중치**까지 학습해, 어느 위치를 얼마나 반영할지도 조절한다.
 
