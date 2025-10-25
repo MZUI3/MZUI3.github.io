@@ -21,7 +21,7 @@ Diffusion Model은 두 과정으로 이루어진다.
 - **Forward process**: 이미지 $$x_0$$에 가우시안 노이즈를 조금씩 $$T$$번 더해서 완전한 노이즈 $$x_T$$로 만든다. 학습할 것이 없는 고정된 과정이다.
 - **Reverse process**: 노이즈에서 시작해 한 step씩 노이즈를 걷어내며 이미지를 복원한다. 이 과정을 신경망(보통 U-Net)이 학습한다.
 
-실제로 학습하는 것은 "이 step에서 더해진 노이즈가 무엇인지" 맞히는 것이다.
+실제 학습에서는 "이 step에서 더해진 노이즈가 무엇인지" 맞힌다.
 
 $$
 L_{DM} = \mathbb{E}_{x,\ \epsilon \sim \mathcal{N}(0,1),\ t}\left[\ \lVert \epsilon - \epsilon_\theta(x_t, t) \rVert_2^2\ \right]
@@ -45,7 +45,7 @@ _픽셀 공간 Diffusion: 저해상도(64) 이미지에서 직접 denoising (출
 더 근본적인 문제도 있다. 이미지의 bit 중 상당수는 사람이 거의 알아채지 못하는 고주파 디테일이다. 픽셀 공간 diffusion은 이런 의미 없는 디테일까지 모델링하느라 연산을 낭비한다.
 
 ![지각적 압축과 의미적 압축](/assets/img/posts/latent-diffusion/fig2.webp)
-_Figure 2. 학습된 픽셀 공간 diffusion 모델의 rate-distortion 곡선. 오른쪽 긴 꼬리(perceptual compression)는 bit를 많이 쓰지만 왜곡은 거의 줄지 않는 구간으로, 눈에 띄지 않는 디테일에 해당한다. LDM은 이 구간을 autoencoder+GAN에 맡기고, 왼쪽의 의미를 정하는 구간(semantic compression)만 diffusion으로 학습한다. (출처: Rombach et al., 2022)_
+_Figure 2. 학습된 픽셀 공간 diffusion 모델의 rate-distortion 곡선. 오른쪽 긴 꼬리(perceptual compression)는 bit를 많이 쓰지만 왜곡은 거의 줄지 않는 구간으로, 눈에 띄지 않는 디테일에 해당한다. LDM은 이 구간을 autoencoder+GAN에 맡기고 왼쪽의 의미를 정하는 구간(semantic compression)만 diffusion으로 학습한다. (출처: Rombach et al., 2022)_
 
 ## 3. 아이디어: 압축은 Autoencoder에, 생성은 Diffusion에
 
@@ -68,7 +68,7 @@ _Figure 3. LDM 구조. 조건은 입력에 이어 붙이거나(concat) U-Net 중
 
 ## 4. Stage 1: Perceptual Image Compression
 
-Encoder $$\mathcal{E}$$는 이미지 $$x \in \mathbb{R}^{H\times W\times 3}$$를 latent $$z = \mathcal{E}(x) \in \mathbb{R}^{h \times w \times c}$$로 압축하고, Decoder $$\mathcal{D}$$가 다시 복원한다.
+Encoder $$\mathcal{E}$$는 이미지 $$x \in \mathbb{R}^{H\times W\times 3}$$를 latent $$z = \mathcal{E}(x) \in \mathbb{R}^{h \times w \times c}$$로 압축하고 Decoder $$\mathcal{D}$$가 다시 복원한다.
 
 $$
 f = \frac{H}{h} \in \{1, 2, 4, 8, 16, 32\}
@@ -87,9 +87,9 @@ latent 공간이 너무 제멋대로 퍼지지 않도록 약한 KL 정규화(KL-
 
 ### 2D 구조를 유지한다
 
-이전 연구(예: VQGAN + Transformer)는 latent를 1D 시퀀스로 펼쳐서 썼지만, LDM은 latent를 **2D feature map 그대로** 둔다. 그래서 diffusion에서 U-Net의 convolution이 가진 inductive bias(공간적 국소성)를 그대로 활용할 수 있고, 압축률을 크게 높이지 않아도 품질이 유지된다.
+이전 연구(예: VQGAN + Transformer)는 latent를 1D 시퀀스로 펼쳐서 썼지만 LDM은 latent를 **2D feature map 그대로** 둔다. 그래서 diffusion에서 U-Net convolution의 inductive bias(공간적 국소성)를 활용할 수 있고, 압축률을 크게 높이지 않아도 품질이 유지된다.
 
-반대로 1D 시퀀스를 autoregressive로 모델링하는 방식은 시퀀스가 길면 감당이 안 되어 강하게 압축할 수밖에 없고, 그만큼 복원 품질을 잃는다. 논문 Figure 1·Table 8의 ImageNet-val 복원 성능이 그 차이를 보여 준다.
+반대로 1D 시퀀스를 autoregressive로 모델링하는 방식은 시퀀스가 길면 감당이 안 되어 강하게 압축할 수밖에 없고 그만큼 복원 품질을 잃는다. 논문 Figure 1·Table 8의 ImageNet-val 복원 성능이 그 차이를 보여 준다.
 
 | Autoencoder | $$f$$ | PSNR ↑ | R-FID ↓ |
 |---|---|---|---|
@@ -125,7 +125,7 @@ $$f=8$$이면 512×512 이미지가 64×64 latent가 되므로 U-Net이 처리�
 <details markdown="1">
 <summary>더 알아보기: Stable Diffusion 코드에 나오는 0.18215는 무엇인가</summary>
 
-KL 정규화를 약하게 건 Autoencoder의 latent는 분산이 1이 아니다. 그런데 diffusion은 데이터가 대략 표준정규분포 크기라고 가정하고 노이즈 스케줄을 짠다. 그래서 LDM 논문은 KL 쪽 latent를 첫 학습 배치에서 추정한 표준편차 $$\hat\sigma$$로 나눠 분산을 1 근처로 맞추는데(VQ 쪽은 원래 분산이 1에 가까워 그대로 둔다), Stable Diffusion v1에서 이 값이 `1 / 0.18215`이다. `diffusers`의 `vae.config.scaling_factor`가 이 값이고, Encoder 출력에는 곱하고 Decoder 입력 전에는 나눈다. 이 상수를 빼먹어 생성 이미지가 엉망이 되는 것이 흔한 실수이다.
+KL 정규화를 약하게 건 Autoencoder의 latent는 분산이 1이 아니다. 그런데 diffusion은 데이터가 대략 표준정규분포 크기라고 가정하고 노이즈 스케줄을 짠다. 그래서 LDM 논문은 KL 쪽 latent를 첫 학습 배치에서 추정한 표준편차 $$\hat\sigma$$로 나눠 분산을 1 근처로 맞춘다(VQ 쪽은 원래 분산이 1에 가까워 그대로 둔다). Stable Diffusion v1에서 이 표준편차가 `1 / 0.18215`이다. `diffusers`의 `vae.config.scaling_factor`가 이 표준편차의 역수이고, Encoder 출력에는 곱하고 Decoder 입력 전에는 나눈다. 이 상수를 빼먹어 생성 이미지가 엉망이 되는 실수가 흔하다.
 </details>
 
 ## 6. Conditioning: Cross-Attention으로 텍스트를 넣기
@@ -143,9 +143,9 @@ $$
 - **Query**: U-Net의 중간 feature(이미지 쪽)
 - **Key, Value**: 조건 $$y$$를 인코더 $$\tau_\theta$$로 변환한 것(텍스트 쪽)
 
-[Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})의 Self-Attention과 수식은 같지만, **Q와 K/V가 서로 다른 출처**라는 점만 다르다. 이미지의 각 위치가 "텍스트의 어떤 단어와 관련 있는지" 보고 그 정보를 가져오는 구조이다.
+[Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})의 Self-Attention과 수식은 같고, **Q와 K/V를 서로 다른 출처**에서 얻는다는 점만 다르다. 이미지의 각 위치가 "텍스트의 어떤 단어와 관련 있는지" 보고 그 정보를 가져온다.
 
-$$\tau_\theta$$를 바꾸면 텍스트뿐 아니라 semantic map, layout, 저해상도 이미지 등 다양한 조건을 같은 방식으로 넣을 수 있다는 것이 큰 장점이다. (LDM 논문의 text-to-image 모델은 $$\tau_\theta$$로 Transformer를 처음부터 함께 학습했고, 이후 Stable Diffusion v1은 이를 **고정된(frozen) CLIP ViT-L/14 텍스트 인코더**로 바꿨다.) 논문의 $$\tau_\theta$$는 BERT 토크나이저로 자른 토큰 77개를 받는 32층, 1280차원 Transformer이고, 식 (3)처럼 U-Net $$\epsilon_\theta$$와 함께 학습된다.
+$$\tau_\theta$$를 바꾸면 텍스트뿐 아니라 semantic map, layout, 저해상도 이미지 등 다양한 조건을 같은 방식으로 넣을 수 있다는 것이 큰 장점이다. (LDM 논문의 text-to-image 모델은 $$\tau_\theta$$로 Transformer를 처음부터 함께 학습했고 이후 Stable Diffusion v1은 이를 **고정된(frozen) CLIP ViT-L/14 텍스트 인코더**로 바꿨다.) 논문의 $$\tau_\theta$$는 BERT 토크나이저로 자른 토큰 77개를 받는 32층, 1280차원 Transformer이고 식 (3)처럼 U-Net $$\epsilon_\theta$$와 함께 학습된다.
 
 $$
 L_{LDM} = \mathbb{E}_{\mathcal{E}(x),\ y,\ \epsilon \sim \mathcal{N}(0,1),\ t}\left[\ \lVert \epsilon - \epsilon_\theta(z_t, t, \tau_\theta(y)) \rVert_2^2\ \right]
@@ -184,7 +184,7 @@ ctx = torch.randn(2, 77, 768)                           # 토큰 77개짜리 텍
 print(attn(x, ctx).shape)                               # torch.Size([2, 4096, 320])
 ```
 
-출력 크기는 이미지 쪽(Query)과 같고, 텍스트 길이(77)는 attention 안에서만 쓰인다. 이미지의 4096개 위치가 각각 77개 토큰 중 어디를 참고할지 고르는 구조이다.
+출력 크기는 이미지 쪽(Query)과 같고, 텍스트 길이(77)는 attention 안에서만 쓰인다. 이미지의 4096개 위치가 각각 77개 토큰 중 어디를 참고할지 고른다.
 
 ## 7. 평가 지표
 
@@ -218,16 +218,16 @@ print(attn(x, ctx).shape)                               # torch.Size([2, 4096, 3
 
 ### Downsampling factor의 trade-off
 
-논문은 $$f \in \{1, 2, 4, 8, 16, 32\}$$로 바꿔가며 LDM-$$f$$를 비교한다. 계산 자원(A100 1장), 학습 step, 파라미터 수를 모두 맞춘 비교이다.
+논문은 $$f \in \{1, 2, 4, 8, 16, 32\}$$로 바꿔가며 LDM-$$f$$를 비교한다. 계산 자원(A100 1장), 학습 step, 파라미터 수는 모두 맞췄다.
 
 ![downsampling factor별 학습 곡선](/assets/img/posts/latent-diffusion/fig6.webp)
 _Figure 6. ImageNet class-conditional LDM을 2M step 학습하며 잰 FID(왼쪽)와 Inception Score(오른쪽). 100 DDIM step으로 샘플링했다. (출처: Rombach et al., 2022)_
 
-- **$$f$$가 작을 때 (LDM-1, 2)**: 사실상 픽셀 공간과 같아서 학습이 매우 느림
-- **$$f$$가 너무 클 때 (LDM-32)**: 압축 과정에서 정보가 너무 많이 사라져 품질이 일찍 정체됨
-- **$$f = 4 \sim 16$$**: 효율과 품질의 균형이 가장 좋음. 2M step 뒤 LDM-8과 픽셀 기반 LDM-1의 FID 차이가 **38**이다.
+- **$$f$$가 작을 때 (LDM-1, 2)**: 사실상 픽셀 공간과 같아서 학습이 매우 느리다.
+- **$$f$$가 너무 클 때 (LDM-32)**: 압축 과정에서 정보가 너무 많이 사라져 품질이 일찍 정체된다.
+- **$$f = 4 \sim 16$$**: 효율과 품질의 균형이 가장 좋다. 2M step 뒤 LDM-8과 픽셀 기반 LDM-1의 FID 차이가 **38**이다.
 
-샘플링 속도까지 함께 본 비교(논문 Figure 7)에서는 LDM-4와 LDM-8이 가장 좋았고, ImageNet처럼 복잡한 데이터일수록 압축을 덜 해야 품질이 유지됐다. 학습 속도와 샘플 품질은 $$f$$에 대해 trade-off 관계이고, 그 균형점을 찾은 것이 LDM의 성과이다.
+샘플링 속도까지 함께 본 비교(논문 Figure 7)에서는 LDM-4와 LDM-8이 가장 좋았고, ImageNet처럼 복잡한 데이터일수록 압축을 덜 해야 품질이 유지됐다. 학습 속도와 샘플 품질은 $$f$$를 두고 trade-off 관계이고 그 균형점을 찾은 것이 LDM의 성과이다.
 
 ![샘플링 속도 대비 FID](/assets/img/posts/latent-diffusion/fig7.webp)
 _Figure 7. CelebA-HQ(왼쪽)와 ImageNet(오른쪽)에서 압축률별 LDM의 처리량 대비 log FID. 한 선 위의 점은 오른쪽부터 DDIM 10, 20, 50, 100, 200 step이고, 점선은 200 step 결과를 이은 것이다. LDM-4와 LDM-8(초록, 빨강)이 같은 처리량에서 가장 낮은 FID를 낸다. (출처: Rombach et al., 2022)_
@@ -241,7 +241,7 @@ _Figure 7. CelebA-HQ(왼쪽)와 ImageNet(오른쪽)에서 압축률별 LDM의 �
 | LSUN-Churches | 4.02 (LDM-8, 200 step) | StyleGAN2 3.86, DDPM 7.89 |
 | LSUN-Bedrooms | 2.95 (LDM-4, 200 step) | ADM 1.90, StyleGAN 2.35 |
 
-CelebA-HQ에서는 당시 최고 FID를 냈다. 나머지에서는 GAN과 ADM보다 약간 뒤지지만, Precision·Recall에서는 GAN보다 Recall이 높다(예: FFHQ에서 LDM 0.50, StyleGAN 0.46). LSUN-Bedrooms에서 ADM에 근접한 것은 파라미터 절반, 학습 자원 1/4로 얻은 결과이다.
+CelebA-HQ에서는 당시 최고 FID를 냈다. 나머지에서는 GAN과 ADM보다 약간 뒤지지만, Precision·Recall을 보면 GAN보다 Recall이 높다(예: FFHQ에서 LDM 0.50, StyleGAN 0.46). LSUN-Bedrooms에서는 파라미터 절반, 학습 자원 1/4로 ADM에 근접했다.
 
 ### Class-conditional ImageNet (Table 3, 256×256)
 
@@ -287,7 +287,7 @@ _Figure 11. 큰 inpainting LDM(fine-tuning 포함)으로 빨간 선 안의 사�
 
 논문이 직접 밝힌 한계는 두 가지이다.
 
-- 픽셀 diffusion보다 훨씬 싸졌지만, 순차 샘플링은 여전히 GAN보다 느리다.
+- 픽셀 diffusion보다 훨씬 싸졌지만 순차 샘플링은 여전히 GAN보다 느리다.
 - Autoencoder 복원 손실은 $$f = 4$$에서 매우 작지만, 픽셀 단위 정밀도가 필요한 작업에서는 **복원 능력 자체가 병목**이 될 수 있다. 논문은 super-resolution 모델이 이미 이 영향을 받는다고 본다.
 
 ## 11. 정리
@@ -301,7 +301,7 @@ _Figure 11. 큰 inpainting LDM(fine-tuning 포함)으로 빨간 선 안의 사�
 | Trade-off | Downsampling factor $$f$$: 작으면 느리고, 크면 품질 정체. LDM-4·8이 최선 |
 | 결과 | ImageNet FID 3.60(ADM-G 4.59), CelebA-HQ FID 5.11, Places inpainting FID 1.50, A100 1장으로 학습 |
 
-LDM 덕분에 diffusion 연산량은 크게 줄었지만, sampling step이 수십 번 필요하다는 문제는 남았다. 다음 글에서는 이를 **1~4 step**까지 줄인 **Latent Consistency Model(LCM)**을 다룬다.
+LDM 덕분에 diffusion 연산량은 크게 줄었지만 sampling step이 수십 번 필요하다는 문제는 남았다. 다음 글에서는 이를 **1~4 step**까지 줄인 **Latent Consistency Model(LCM)**을 다룬다.
 
 ## References
 

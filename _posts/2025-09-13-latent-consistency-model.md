@@ -12,16 +12,16 @@ math: true
 > - **학회**: arXiv preprint, 2023 · [arXiv:2310.04378](https://arxiv.org/abs/2310.04378) · [프로젝트 페이지](https://latent-consistency-models.github.io/)
 {: .prompt-tip }
 
-> [Latent Diffusion Model]({% post_url 2025-08-16-latent-diffusion-models %})은 연산을 latent 공간으로 옮겨 diffusion을 크게 가볍게 만들었지만, 여전히 이미지 한 장에 수십 step의 denoising이 필요했다. **Latent Consistency Model(LCM)**(Luo et al., 2023)은 Stable Diffusion을 **2~4 step**만으로 고해상도 이미지를 만드는 모델로 증류(distillation)한다.
+> [Latent Diffusion Model]({% post_url 2025-08-16-latent-diffusion-models %})은 연산을 latent 공간으로 옮겨 diffusion을 훨씬 가볍게 만들었지만 여전히 이미지 한 장에 수십 step의 denoising이 필요했다. **Latent Consistency Model(LCM)**(Luo et al., 2023)은 Stable Diffusion을 **2~4 step**만으로 고해상도 이미지를 만드는 모델로 증류(distillation)한다.
 
 ## 1. 문제: Diffusion은 느리다
 
-Diffusion 모델은 노이즈에서 시작해 reverse process를 수십~수백 번 반복해야 이미지가 나온다. 그래서 생성 속도가 느리다. 이를 줄이는 방법은 크게 두 가지이다.
+Diffusion 모델은 노이즈에서 시작해 reverse process를 수십~수백 번 반복해야 이미지가 나와서 생성 속도가 느리다. step 수를 줄이는 방법은 크게 두 가지이다.
 
 1. **더 좋은 ODE solver**: DDIM, DPM-Solver처럼 같은 궤적을 더 큰 보폭으로 따라가기 (그래도 보통 20 step 이상)
 2. **Distillation**: 여러 step을 몇 step 만에 해내는 모델로 지식을 증류하기
 
-LCM은 2번 방향이며, 그중 **Consistency Model**(Song et al., 2023)을 latent 공간과 텍스트 조건 생성으로 확장한 것이다.
+LCM은 2번 방향이며 그중 **Consistency Model**(Song et al., 2023)을 latent 공간과 텍스트 조건 생성으로 확장했다.
 
 ## 2. 배경: SDE와 PF-ODE
 
@@ -38,13 +38,13 @@ $$
 
 ### PF-ODE (Probability Flow ODE)
 
-같은 SDE에 대해, **시점마다 같은 확률 분포 $$p_t(x)$$를 갖지만 노이즈 항이 없는(결정적인) ODE**가 존재한다.
+위 SDE와 **시점마다 같은 확률 분포 $$p_t(x)$$를 갖지만 노이즈 항이 없는(결정적인) ODE**가 존재한다.
 
 $$
 \frac{dx_t}{dt} = f(t)\,x_t - \frac{1}{2}g(t)^2\,\nabla_x\log p_t(x_t)
 $$
 
-여기서 $$\nabla_x \log p_t$$(score)는 학습된 diffusion 모델의 노이즈 예측으로 근사한다. 이렇게 하면 노이즈 $$x_T$$에서 데이터 $$x_0$$까지 가는 경로가 하나의 정해진 궤적이 된다. 기존 diffusion 샘플링은 이 궤적을 여러 step으로 수치 적분하며 따라가는 것이다.
+여기서 $$\nabla_x \log p_t$$(score)는 학습된 diffusion 모델의 노이즈 예측으로 근사한다. 이렇게 하면 노이즈 $$x_T$$에서 데이터 $$x_0$$까지 가는 경로가 하나의 정해진 궤적이 된다. 기존 diffusion 샘플링은 이 궤적을 여러 step으로 수치 적분하며 따라간다.
 
 ## 3. Consistency Model
 
@@ -82,8 +82,8 @@ $$t = \epsilon$$이면 네트워크 출력 $$F_\theta$$가 무시되고 입력�
 
 ### 학습 방법 두 가지
 
-- **Consistency Training (CT)**: 사전학습 모델 없이, 같은 데이터에 다른 노이즈 수준을 준 두 점의 consistency function 출력 차이를 줄이도록 처음부터 학습
-- **Consistency Distillation (CD)**: **사전학습된 diffusion 모델(teacher)**을 이용해 학습. LCM이 쓰는 방식이다.
+- **Consistency Training (CT)**: 사전학습 모델 없이 처음부터 학습한다. 같은 데이터에 노이즈 수준을 달리 준 두 점에서 consistency function의 출력 차이를 줄인다.
+- **Consistency Distillation (CD)**: **사전학습된 diffusion 모델(teacher)**을 이용해 학습한다. LCM이 쓰는 방식이다.
 
 ### Consistency Distillation
 
@@ -104,13 +104,13 @@ $$
 | $$\lambda$$ | 시점별 가중치 |
 | $$d$$ | 거리 함수 (L2, LPIPS 등) |
 
-이웃한 두 점의 출력을 같게 만드는 것을 모든 구간에서 반복하면 궤적 전체의 출력이 $$x_0$$로 일치하게 된다. DQN의 target 네트워크처럼 EMA 모델을 목표로 써서 학습을 안정시킨다.
+이웃한 두 점의 출력을 같게 만드는 학습을 모든 구간에서 반복하면 궤적 전체의 출력이 $$x_0$$로 일치한다. DQN의 target 네트워크처럼 EMA 모델을 목표로 써서 학습을 안정시킨다.
 
 ## 4. Latent Consistency Model
 
 ### 구조 비교
 
-일반 diffusion은 저해상도(64) 픽셀 공간에서 여러 step denoising한다.
+일반 diffusion은 저해상도(64) 픽셀 공간에서 여러 step에 걸쳐 denoising한다.
 
 ![Pixel-space Diffusion](/assets/img/posts/latent-diffusion/diffusion.png)
 _픽셀 공간 Diffusion (출처: 직접 작성)_
@@ -125,14 +125,14 @@ LDM은 512 해상도 이미지를 Encoder로 64 크기 latent로 압축한 뒤 d
 ![Latent Diffusion](/assets/img/posts/latent-diffusion/latent-diffusion.png)
 _Latent Diffusion Model (출처: 직접 작성)_
 
-LCM은 두 아이디어를 합친다. Stable Diffusion(LDM)의 latent 공간에서 consistency distillation을 수행한다.
+LCM은 두 아이디어를 합쳐 Stable Diffusion(LDM)의 latent 공간에서 consistency distillation을 한다.
 
 ![Latent Consistency Model](/assets/img/posts/latent-consistency-model/latent-consistency-model.png)
 _Latent Consistency Model: latent 공간에서 teacher LDM을 few-step 모델로 증류 (출처: 직접 작성)_
 
 픽셀 대신 작은 latent에서 증류하므로 학습이 가볍고, 원래 Consistency Model이 다루기 어려웠던 **512~768 고해상도 텍스트 조건 생성**이 가능해진다. 원래 Consistency Model 논문의 실험은 ImageNet 64×64, LSUN 256×256 같은 픽셀 공간 이미지 생성에 머물렀다.
 
-Consistency function은 teacher의 noise 예측 $$\hat\epsilon_\theta$$로 parameterize하고, teacher와 같은 가중치로 초기화한다.
+Consistency function은 teacher의 noise 예측 $$\hat\epsilon_\theta$$로 parameterize하고 teacher와 같은 가중치로 초기화한다.
 
 $$
 f_\theta(z, c, t) = c_{skip}(t)\,z + c_{out}(t)\left(\frac{z - \sigma_t\,\hat\epsilon_\theta(z, c, t)}{\alpha_t}\right)
@@ -142,7 +142,7 @@ $$
 
 ### Classifier-Free Guidance (CFG) 복습
 
-텍스트 조건 생성에서는 품질을 위해 **CFG**를 쓴다. 조건이 있는 예측과 없는 예측을 섞어, 조건 쪽에 더 큰 가중치를 준다.
+텍스트 조건 생성에서는 품질을 위해 **CFG**를 쓴다. 조건이 있는 예측과 없는 예측을 섞되 조건 쪽에 더 큰 가중치를 준다.
 
 $$
 \tilde{\epsilon}_\theta(z_t, \omega, c, t) = (1 + \omega)\,\epsilon_\theta(z_t, c, t) - \omega\,\epsilon_\theta(z_t, \varnothing, t)
@@ -155,7 +155,7 @@ $$
 > 이 식은 LCM 논문의 표기이다. `diffusers` 등에서 흔히 쓰는 $$\epsilon_\varnothing + s(\epsilon_c - \epsilon_\varnothing)$$ 형태로 바꾸면 $$s = 1 + \omega$$이다. 그래서 라이브러리의 `guidance_scale` 값과 논문의 $$\omega$$는 1만큼 차이 날 수 있다.
 {: .prompt-info }
 
-문제는 CFG를 쓰면 step마다 모델을 두 번 돌려야 한다는 것이다.
+다만 CFG를 쓰면 step마다 모델을 두 번 돌려야 한다.
 
 ### One-Stage Guided Distillation
 
@@ -171,13 +171,13 @@ $$
 \hat{z}^{\Psi,\omega}_{t_n} \approx z_{t_{n+1}} + (1+\omega)\,\Psi(z_{t_{n+1}}, t_{n+1}, t_n, c) - \omega\,\Psi(z_{t_{n+1}}, t_{n+1}, t_n, \varnothing)
 $$
 
-학습할 때 $$\omega$$는 $$[\omega_{min}, \omega_{max}] = [2, 14]$$에서 균등하게 뽑는다. $$\omega$$는 Fourier embedding을 거쳐 원래 timestep embedding에 더해지고, 이 projection은 ControlNet처럼 0으로 초기화해 학습 초반에 teacher의 동작을 망가뜨리지 않게 한다.
+학습할 때 $$\omega$$는 $$[\omega_{min}, \omega_{max}] = [2, 14]$$에서 균등하게 뽑는다. $$\omega$$는 Fourier embedding을 거쳐 원래 timestep embedding에 더해진다. 이 projection은 ControlNet처럼 0으로 초기화해 학습 초반에 teacher의 동작을 망가뜨리지 않게 한다.
 
-그래서 추론할 때는 CFG를 위해 두 번 돌릴 필요 없이 한 번의 forward로 guidance가 반영된 결과가 나온다. 기존 Guided-Distill(Meng et al., 2023)은 CFG 증류와 step 수 줄이기를 두 단계로 나눠서, 2-step 모델 하나에 A100 최소 45 GPU-day가 든다는 추정이 있다. LCM은 한 단계로 끝내므로 이 비용과 단계 사이 오차 누적을 피한다.
+그래서 추론할 때는 CFG 때문에 모델을 두 번 돌릴 필요 없이 forward 한 번으로 guidance가 반영된 결과가 나온다. 기존 Guided-Distill(Meng et al., 2023)은 CFG 증류와 step 수 줄이기를 두 단계로 나눠서, 2-step 모델 하나에 A100 최소 45 GPU-day가 든다는 추정이 있다. LCM은 한 단계로 끝내므로 이 비용과 단계 사이 오차 누적을 피한다.
 
 ### Skipping-Step
 
-이웃한 step($$t_{n+1} \to t_n$$)끼리만 consistency를 맞추면 문제가 생긴다. Stable Diffusion의 time schedule은 1,000 step이라 이웃한 두 점 $$z_{t_{n+1}}$$, $$z_{t_n}$$이 이미 거의 같고, 그래서 consistency loss가 아주 작아 수렴이 느리다. LCM은 **$$k$$ step 떨어진 점**($$t_{n+k} \to t_n$$)끼리 맞춰 schedule 길이를 수천에서 수십으로 줄인다. $$k$$가 너무 크면 이번에는 ODE solver의 근사 오차가 커지므로, 논문은 $$k = 20$$을 쓴다.
+이웃한 step($$t_{n+1} \to t_n$$)끼리만 consistency를 맞추면 문제가 생긴다. Stable Diffusion의 time schedule은 1,000 step이라 이웃한 두 점 $$z_{t_{n+1}}$$, $$z_{t_n}$$이 이미 거의 같다. 그래서 consistency loss가 아주 작아 수렴이 느리다. LCM은 **$$k$$ step 떨어진 점**($$t_{n+k} \to t_n$$)끼리 맞춰 schedule 길이를 수천에서 수십으로 줄인다. $$k$$가 너무 크면 이번에는 ODE solver의 근사 오차가 커지므로, 논문은 $$k = 20$$을 쓴다.
 
 ![ODE solver와 skipping step k에 따른 FID](/assets/img/posts/latent-consistency-model/fig3.webp)
 _Figure 3. ODE solver(DDIM, DPM-Solver, DPM-Solver++)와 skipping step $$k$$에 따른 4-step FID 학습 곡선. DDIM에서 $$k=1$$은 느리게 수렴하고, $$k=5\sim20$$은 2,000 iteration 안에 거의 수렴한다. (출처: Luo et al., 2023)_
@@ -190,12 +190,12 @@ _Figure 3. ODE solver(DDIM, DPM-Solver, DPM-Solver++)와 skipping step $$k$$에 
 
 ## 5. Multi-step 샘플링
 
-LCM은 1 step으로도 이미지를 만들 수 있지만, 몇 step을 쓰면 품질이 좋아진다. 방법은 **"한 번에 $$z_0$$ 예측 → 다시 노이즈 추가 → 다시 예측"**을 반복하는 것이다.
+LCM은 1 step으로도 이미지를 만들 수 있지만, 몇 step을 쓰면 품질이 좋아진다. 이때는 **"한 번에 $$z_0$$ 예측 → 다시 노이즈 추가 → 다시 예측"**을 반복한다.
 
 1. $$\hat{z}_0 = f_\theta(z_{T}, \omega, c, T)$$
-2. $$\hat{z}_0$$에 더 작은 시점 $$t$$만큼 노이즈를 다시 더해 $$z_t$$
+2. $$\hat{z}_0$$에 더 작은 시점 $$t$$만큼 노이즈를 다시 더해 $$z_t$$를 만든다.
 3. $$\hat{z}_0 = f_\theta(z_t, \omega, c, t)$$
-4. 정해진 step 수만큼 반복 후 Decoder로 이미지 복원
+4. 정해진 step 수만큼 반복한 뒤 Decoder로 이미지를 복원한다.
 
 `diffusers` 라이브러리로 바로 써 볼 수 있다. (CUDA GPU가 필요하고, LCM 파이프라인은 diffusers 0.22 이후 버전에 포함되어 있다. 처음 실행하면 수 GB의 모델 가중치를 내려받는다.)
 
@@ -213,7 +213,7 @@ image = pipe(
 image.save("lcm_cat.png")
 ```
 
-> CFG가 모델 안에 증류되어 있어서, 일반 Stable Diffusion처럼 매 step 조건 없는 예측을 따로 계산하지 않는다. 그 대가로 **negative prompt가 거의 효과가 없고**, guidance 세기를 바꾸는 폭도 학습 때 넣어 준 $$\omega$$ 범위 안으로 제한된다. 속도와 맞바꾼 제어 자유도라고 볼 수 있다.
+> CFG가 모델 안에 증류되어 있어서, 일반 Stable Diffusion처럼 매 step 조건 없는 예측을 따로 계산하지 않는다. 그 대가로 **negative prompt가 거의 효과가 없고**, guidance 세기를 바꾸는 폭도 학습 때 넣어 준 $$\omega$$ 범위 안으로 제한된다. 속도를 얻는 대신 제어 자유도를 내준 것으로 볼 수 있다.
 {: .prompt-warning }
 
 ## 6. 구현 디테일
@@ -228,7 +228,7 @@ image.save("lcm_cat.png")
 | Guidance 범위 | $$\omega \in [2, 14]$$, Fourier embedding + zero init | 같음 |
 | 평가 | 테스트 프롬프트 10K개 × 3장 = 30K장, FID와 CLIP score(ViT-g/14) | 같음 |
 
-ODE solver는 학습(증류)할 때만 쓰고 추론에는 쓰지 않는다. 비교 대상 Guided-Distill은 코드가 공개되지 않아 저자들이 직접 재현했고, 원 논문의 batch 512 대신 LCM과 같은 batch(72/16)·100K iteration으로 맞췄다. 그래서 Guided-Distill 수치는 원 논문 설정보다 불리할 수 있다고 논문도 인정한다.
+ODE solver는 학습(증류)할 때만 쓰고 추론에는 쓰지 않는다. 비교 대상 Guided-Distill은 코드가 공개되지 않아 저자들이 직접 재현했다. 원 논문의 batch 512 대신 LCM과 같은 batch(72/16)·100K iteration으로 맞췄기 때문에 Guided-Distill 수치는 원 논문 설정보다 불리할 수 있다고 논문도 인정한다.
 
 ## 7. 실험 결과
 
@@ -251,11 +251,11 @@ ODE solver는 학습(증류)할 때만 쓰고 추론에는 쓰지 않는다. 비
 ![2-step, 4-step 생성 결과 비교](/assets/img/posts/latent-consistency-model/fig2.webp)
 _Figure 2. LAION-Aesthetic-6.5+ 프롬프트로 2 step(왼쪽), 4 step(오른쪽) 생성한 결과. 각 묶음은 LCM, Guided-Distill, DPM-Solver++ 순서이다. (출처: Luo et al., 2023)_
 
-Figure 2에서 DPM-Solver++ 2 step은 형체만 남은 흐릿한 이미지이고, Guided-Distill도 디테일이 뭉개지는 반면 LCM은 2 step에서도 윤곽과 질감이 살아 있다.
+Figure 2에서 DPM-Solver++ 2 step은 형체만 남은 흐릿한 이미지이고 Guided-Distill도 디테일이 뭉개진다. 반면 LCM은 2 step에서도 윤곽과 질감이 살아 있다.
 
 ### Guidance scale $$\omega$$의 효과
 
-$$\omega$$를 키우면 CLIP score(프롬프트 일치·품질)는 오르고 FID(다양성)는 나빠지는, 일반 CFG와 같은 trade-off가 나타난다. 2, 4, 8 step 사이의 성능 차이는 작지만 1 step은 뚜렷하게 뒤처져, 논문도 1 step은 개선 여지가 있다고 적는다.
+$$\omega$$를 키우면 일반 CFG와 마찬가지로 CLIP score(프롬프트 일치·품질)는 오르고 FID(다양성)는 나빠지는 trade-off가 나타난다. 2, 4, 8 step 사이의 성능 차이는 작지만 1 step은 뚜렷하게 뒤처져, 논문도 1 step은 개선 여지가 있다고 적는다.
 
 ![CFG scale에 따른 4-step LCM 결과](/assets/img/posts/latent-consistency-model/fig5.webp)
 _Figure 5. 같은 프롬프트를 $$\omega$$ = 2, 4, 8, 12로 바꿔 4 step 생성한 결과. $$\omega$$가 입력으로 증류되어 있어 한 번의 forward로 guidance 세기를 바꿀 수 있다. (출처: Luo et al., 2023)_
@@ -264,7 +264,7 @@ _Figure 5. 같은 프롬프트를 $$\omega$$ = 2, 4, 8, 12로 바꿔 4 step 생�
 
 이미 증류된 LCM을 teacher 없이 특정 스타일 데이터셋에 맞춰 바로 fine-tuning하는 방법도 제안한다. Consistency Training처럼 데이터만으로 학습하므로, 그 데이터로 학습된 teacher diffusion이 필요 없다. Pokemon, Simpsons 데이터셋(각각 수백 쌍, 90% 학습 / 10% 테스트)에 768 해상도 LCM을 lr 8e-6으로 30K iteration fine-tuning해 4 step으로 해당 스타일 이미지를 생성했다. 이 부분은 정성 결과만 있고 정량 수치는 없다.
 
-이후 LCM 증류를 LoRA 가중치로 만들어 다른 Stable Diffusion 모델에 끼워 쓰는 **LCM-LoRA**로 발전해, 실시간 이미지 생성 도구에 널리 쓰였다.
+이후 LCM은 증류 결과를 LoRA 가중치로 만들어 다른 Stable Diffusion 모델에 끼워 쓰는 **LCM-LoRA**로 발전해 실시간 이미지 생성 도구에 널리 쓰였다.
 
 ## 8. 정리
 

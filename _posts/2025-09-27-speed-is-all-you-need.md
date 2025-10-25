@@ -12,7 +12,7 @@ math: true
 > - **학회**: CVPR 2023 Workshop · [arXiv:2304.11267](https://arxiv.org/abs/2304.11267)
 {: .prompt-tip }
 
-> [Latent Diffusion Model]({% post_url 2025-08-16-latent-diffusion-models %})은 10억 개가 넘는 파라미터를 가진 모델이다. 이를 서버가 아니라 휴대폰에서 돌리면 서버 비용이 들지 않고, 오프라인에서 동작하며, 데이터가 기기를 떠나지 않는다. 문제는 연산과 메모리이다. **Speed Is All You Need**는 모델 구조나 양자화 없이 **GPU 커널 구현만으로** Stable Diffusion 1.4의 UNet 한 iteration 지연을 Samsung S23 Ultra에서 52%, iPhone 14 Pro Max에서 33% 줄이고, 512×512 이미지 20 step 생성을 11.5초로 끌어내렸다(INT8 양자화 없이). 5쪽짜리 짧은 논문이지만 [Edge AI]({% post_url 2025-07-30-edge-ai-hardware %})에서 다룬 "하드웨어를 아는 구현"이 무엇인지 보여 주는 좋은 사례이다.
+> [Latent Diffusion Model]({% post_url 2025-08-16-latent-diffusion-models %})은 파라미터가 10억 개를 넘는 모델이다. 이를 서버가 아니라 휴대폰에서 돌리면 서버 비용이 들지 않고, 오프라인에서 동작하며, 데이터가 기기를 떠나지 않는다. 문제는 연산과 메모리이다. **Speed Is All You Need**는 모델 구조를 바꾸거나 양자화하지 않고 **GPU 커널 구현만으로** Stable Diffusion 1.4의 UNet 한 iteration 지연을 Samsung S23 Ultra에서 52%, iPhone 14 Pro Max에서 33% 줄였다. S23 Ultra에서는 512×512 이미지 20 step 생성을 11.5초로 끌어내렸다(INT8 양자화 없이). 5쪽짜리 짧은 논문이지만 [Edge AI]({% post_url 2025-07-30-edge-ai-hardware %})에서 다룬 "하드웨어를 아는 구현"이 무엇인지 보여 주는 좋은 사례이다.
 
 ## 1. Stable Diffusion의 네 부품
 
@@ -40,7 +40,7 @@ $$
 \hat x_i = \frac{1}{\sigma_g}(x_i - \mu_g)
 $$
 
-보통 구현은 reshape → mean → variance → normalize를 순서대로 별개의 연산으로 실행하며 중간 텐서를 만든다. 이를 GPU shader 하나로 합쳐 **GPU 명령 한 번에** 중간 텐서 없이 끝낸다.
+보통 구현은 reshape → mean → variance → normalize를 순서대로 별개의 연산으로 실행하며 중간 텐서를 만든다. 논문은 이 과정을 GPU shader 하나로 합쳐 **GPU 명령 한 번에** 중간 텐서 없이 끝낸다.
 
 **GELU**도 마찬가지이다.
 
@@ -52,7 +52,7 @@ $$
 
 ### Partially fused softmax
 
-UNet 중간 층의 attention은 $$\text{softmax}(QK^\top/\sqrt d)\, V$$인데, $$Q \in \mathbb{R}^{N \times d}$$, $$K, V \in \mathbb{R}^{M \times d}$$에서 $$N, M \gg d$$라 $$A = QK^\top/\sqrt d$$가 거대하다. softmax를 두 단계로 나눈다.
+UNet 중간 층의 attention은 $$\text{softmax}(QK^\top/\sqrt d)\, V$$이다. $$Q \in \mathbb{R}^{N \times d}$$, $$K, V \in \mathbb{R}^{M \times d}$$이고 $$N, M \gg d$$라 $$A = QK^\top/\sqrt d$$가 거대하다. softmax를 두 단계로 나눈다.
 
 1. **축소 연산**: 행별 최댓값 $$L$$과, 최댓값을 뺀 지수의 합 $$S$$
 
@@ -67,15 +67,15 @@ $$
 ![partially fused softmax](/assets/img/posts/speed-is-all-you-need/fig2.webp)
 _Figure 2. 위: $$QK^\top/\sqrt d$$ 전체에 softmax를 적용하는 원래 구현. 아래: 축소 연산으로 $$[L, S]$$만 만들고 원소별 정규화를 $$V$$와의 MatMul에 합친 구현(빨간색). (출처: Chen et al., 2023)_
 
-$$A$$에서 $$L, S$$로 가는 축소는 출력이 입력보다 훨씬 작아 병렬성이 제한된다. 그래서 $$A$$의 원소를 블록으로 묶어 블록마다 계산한 뒤 최종 결과로 다시 축소하는 **다단계** 구조로 병렬성을 높였고, 스레딩과 메모리 캐시를 세심하게 관리해 이 다단계도 GPU 명령 한 번에 끝낸다.
+$$A$$에서 $$L, S$$로 가는 축소는 출력이 입력보다 훨씬 작아 병렬성이 제한된다. 그래서 $$A$$의 원소를 블록으로 묶어 블록마다 계산한 뒤 최종 결과로 다시 축소하는 **다단계** 구조로 병렬성을 높였다. 스레딩과 메모리 캐시를 세심하게 관리해 이 다단계도 GPU 명령 한 번에 끝낸다.
 
 ### FlashAttention은 골라서
 
-근사 attention(Reformer, Performer 등)은 품질을 내주지만 FlashAttention은 정확한 attention이다. 타일링으로 GPU의 HBM과 on-chip SRAM 사이의 읽기·쓰기를 줄이는 IO-aware 알고리즘이다. 다만 커널이 레지스터를 많이 쓴다. 그래서 Adreno와 Apple GPU에서 attention 차원 **$$d = 40$$인 경우에만** FlashAttention을 쓰고, 나머지는 partially fused softmax를 쓴다.
+근사 attention(Reformer, Performer 등)은 품질을 내주지만 FlashAttention은 정확한 attention이다. 타일링으로 GPU의 HBM과 on-chip SRAM 사이의 읽기·쓰기를 줄이는 IO-aware 알고리즘이다. 다만 커널이 레지스터를 많이 써서, Adreno와 Apple GPU에서 attention 차원이 **$$d = 40$$인 경우에만** FlashAttention을 쓰고 나머지는 partially fused softmax를 쓴다.
 
 ### Winograd convolution
 
-Winograd는 합성곱을 행렬곱의 연속으로 바꾸고, 변환 행렬을 잘 고르면 필요한 곱셈 수를 줄인다. 대신 메모리와 수치 오차가 늘고, 타일이 클수록 심하다. Stable Diffusion은 3×3 합성곱에 크게 의존하고, 특히 image decoder는 90% 이상이 3×3 합성곱이다.
+Winograd는 합성곱을 행렬곱의 연속으로 바꾼다. 변환 행렬을 잘 고르면 필요한 곱셈 수가 줄어든다. 대신 메모리와 수치 오차가 늘고, 타일이 클수록 심하다. Stable Diffusion은 3×3 합성곱에 크게 의존한다. 특히 image decoder는 90% 이상이 3×3 합성곱이다.
 
 | 타일 크기 | FLOPs 절감 | 중간 텐서 메모리 | 가중치 메모리 |
 |---|---|---|---|
@@ -133,8 +133,8 @@ Winograd F(2x2,3x3)와 직접 합성곱의 최대 차이: 1.9e-06
 softmax 중간 텐서: 원래 N×M = 1,048,576개 → 융합 후 N×2 = 2,048개
 ```
 
-- Winograd의 곱셈은 $$U \odot V$$ 한 줄뿐이고 나머지 변환은 덧셈·뺄셈이다. 2×2 타일에서 곱셈이 2.25배 줄고 변환된 커널이 1.78배 커지는데, 논문 Table 2의 2×2 행과 같은 값이다(논문은 16/9 = 1.777…을 1.77배로 적었다). 4×4 타일이면 곱셈 4배 절감에 가중치 4배 증가이다. 결과는 직접 합성곱과 $$10^{-6}$$ 이내로 같고, 타일이 커질수록 이 오차가 커지는 것이 큰 타일을 피하는 이유이다.
-- softmax의 정규화를 $$V$$ 곱 뒤로 미루면 결과가 같으면서 중간에 들고 있어야 할 것이 $$N \times M$$ 행렬에서 $$N \times 2$$ 벡터 둘로 줄어든다. 실제 shader는 $$\exp(A - L)$$조차 만들지 않고 행렬곱 커널 안에서 계산한다.
+- Winograd의 곱셈은 $$U \odot V$$ 한 줄뿐이고 나머지 변환은 덧셈·뺄셈이다. 2×2 타일에서 곱셈이 2.25배 줄고 변환된 커널이 1.78배 커지는데, 논문 Table 2의 2×2 행과 같은 값이다(논문은 16/9 = 1.777…을 1.77배로 적었다). 4×4 타일이면 곱셈이 4배 줄고 가중치가 4배 늘어난다. 결과는 직접 합성곱과 $$10^{-6}$$ 이내로 같고, 타일이 커질수록 이 오차가 커지는 것이 큰 타일을 피하는 이유이다.
+- softmax의 정규화를 $$V$$ 곱 뒤로 미루면 결과는 그대로이면서 중간에 들고 있어야 할 것이 $$N \times M$$ 행렬에서 $$N \times 2$$ 벡터 둘로 줄어든다. 실제 shader는 $$\exp(A - L)$$조차 만들지 않고 행렬곱 커널 안에서 계산한다.
 
 ## 4. 결과
 
@@ -161,23 +161,23 @@ softmax 중간 텐서: 원래 N×M = 1,048,576개 → 융합 후 N×2 = 2,048개
 | + FlashAttention | 660 | 80 | 1639 | 1309 |
 | + Winograd (All) | **525** | 84 | 2093 | **1043** |
 
-- S23 Ultra(Adreno 740)에서 **52.2%**, iPhone 14 Pro Max(A16)에서 **32.9%** 지연 감소이다.
-- 가장 큰 단일 효과는 S23에서는 Opt. Softmax(1098→908ms), iPhone에서는 Winograd(1309→1043ms)이다. Winograd는 S23에서도 660→525ms로 지연을 줄였지만, 가중치 메모리가 1,640MB에서 2,093MB로 늘었다. 변환된 커널이 커지기 때문이다.
+- 지연은 S23 Ultra(Adreno 740)에서 **52.2%**, iPhone 14 Pro Max(A16)에서 **32.9%** 줄었다.
+- 가장 큰 단일 효과는 S23에서는 Opt. Softmax(1098→908ms), iPhone에서는 Winograd(1309→1043ms)이다. Winograd는 S23에서도 660→525ms로 지연을 줄였지만 가중치 메모리가 1,640MB에서 2,093MB로 늘었다. 변환된 커널이 커지기 때문이다.
 - 전용 커널(GN/GELU)은 중간 텐서를 105MB에서 85MB로 줄이며 속도도 올린다. 중간 텐서를 만들지 않는 효과이다.
-- 끝에서 끝까지(텍스트 입력부터 디코딩된 이미지까지) S23 Ultra에서 20 step, 512×512 생성이 **11.5초**로, 논문 초록의 표현으로는 "12초 미만"이다.
+- S23 Ultra에서 20 step으로 512×512 이미지를 생성하는 데는 처음부터 끝까지(텍스트 입력부터 디코딩된 이미지까지) **11.5초**가 걸린다. 논문 초록의 표현으로는 "12초 미만"이다.
 - iPhone 14 Pro Max의 중간 텐서·가중치 메모리는 모든 행에서 S23 Ultra와 같은 값(105→84MB, 1640→2093MB)이다.
 
 ## 5. 해석
 
-**1. 모델은 한 글자도 바꾸지 않았다.** 양자화도, 증류도, step 줄이기도 없다. 출력은 원래 Stable Diffusion과 같고(Winograd의 미세한 수치 오차만 제외), 얻은 것은 순수하게 구현에서 나왔다. 모바일 배포에서 "모델을 바꾸기 전에 구현부터 보라"는 교훈이다. [Speculative Decoding]({% post_url 2025-08-15-speculative-decoding %})이나 [ParaDiGMS]({% post_url 2025-09-15-paradigms %})처럼 출력을 보존하는 가속이지만, 저쪽이 알고리즘이라면 이쪽은 커널이다.
+**1. 모델은 한 글자도 바꾸지 않았다.** 양자화도, 증류도, step 줄이기도 없다. 출력은 원래 Stable Diffusion과 같고(Winograd의 미세한 수치 오차만 제외), 이득은 모두 구현에서 나왔다. 모바일 배포에서 "모델을 바꾸기 전에 구현부터 보라"는 교훈이다. [Speculative Decoding]({% post_url 2025-08-15-speculative-decoding %})이나 [ParaDiGMS]({% post_url 2025-09-15-paradigms %})처럼 출력을 보존하는 가속이지만, 저쪽은 알고리즘을 바꾸고 이쪽은 커널을 바꾼다.
 
-**2. 네 최적화의 공통 주제는 "메모리 왕복 줄이기"이다.** GN/GELU 융합은 중간 텐서를 없애고, fused softmax는 $$N \times M$$ 행렬을 저장하지 않으며, FlashAttention은 HBM 접근을 줄인다. Winograd만 연산 자체를 줄이는데, 그 대가로 메모리를 더 쓴다. 모바일 GPU는 대역폭이 데스크톱보다 훨씬 좁아서 이 주제가 더 중요하다.
+**2. 네 최적화의 공통 주제는 "메모리 왕복 줄이기"이다.** GN/GELU 융합은 중간 텐서를 없애고, fused softmax는 $$N \times M$$ 행렬을 저장하지 않으며, FlashAttention은 HBM 접근을 줄인다. Winograd만 연산 자체를 줄이는데, 그 대가로 메모리를 더 쓴다. 모바일 GPU는 대역폭이 데스크톱보다 훨씬 좁아서 메모리 왕복을 줄이는 일이 더 중요하다.
 
-**3. 하드웨어마다 답이 다르다.** FlashAttention을 $$d = 40$$에서만 쓴 것은 레지스터 압박 때문이고, Winograd 타일을 4×4로 고른 것은 메모리 때문이며, 같은 최적화가 S23에서는 52%, iPhone에서는 33%의 효과를 냈다. 범용 해법 대신 프로파일링으로 기기별로 고르는 과정이 이 논문의 실제 내용이다. [AdderNet 글]({% post_url 2025-09-11-addernet %})이나 [ASIP 글]({% post_url 2026-10-12-asip-posit %})에서 본 것처럼 알고리즘의 이득은 하드웨어가 받쳐 줄 때만 실현된다.
+**3. 하드웨어마다 답이 다르다.** FlashAttention을 $$d = 40$$에서만 쓴 것은 레지스터 압박 때문이고, Winograd 타일을 4×4로 고른 것은 메모리 때문이다. 같은 최적화의 효과도 S23에서는 52%, iPhone에서는 33%로 달랐다. 범용 해법 대신 프로파일링으로 기기별로 고르는 과정이 이 논문의 실제 내용이다. [AdderNet 글]({% post_url 2025-09-11-addernet %})이나 [ASIP 글]({% post_url 2026-10-12-asip-posit %})에서 본 것처럼 알고리즘의 이득은 하드웨어가 받쳐 줄 때만 실현된다.
 
-**4. 메모리 trade-off를 숨기지 않았다.** Winograd로 가중치가 450MB 늘어난 것을 표에 그대로 적었다. 모바일에서 메모리는 지연만큼 중요한 제약이라, 이 표가 없었다면 "52% 빨라졌다"는 결과를 반만 전달한 셈이 된다.
+**4. 메모리 trade-off를 숨기지 않았다.** Winograd로 가중치가 450MB 늘어난 것을 표에 그대로 적었다. 모바일에서 메모리는 지연만큼 중요한 제약이라, 이 표가 없었다면 "52% 빨라졌다"는 결과를 반만 전달했을 것이다.
 
-**5. 평가를 읽을 때 주의할 점.** 기기 두 대, 해상도 하나, UNet 한 iteration이 주 측정이고 end-to-end 시간은 S23에서만 보고했다. baseline은 공개 구현을 저자들의 내부 OpenCL 커널로 옮긴 것이라, 다른 프레임워크의 baseline과 직접 비교하기 어렵다. 생성 품질에 대한 측정은 없고(원리상 같아야 하지만 Winograd의 수치 오차는 검증하지 않음), 전력 소모도 다루지 않았다.
+**5. 평가를 읽을 때 주의할 점.** 주 측정은 기기 두 대, 해상도 하나, UNet 한 iteration이고 end-to-end 시간은 S23에서만 보고했다. baseline은 공개 구현을 저자들의 내부 OpenCL 커널로 옮긴 것이라, 다른 프레임워크의 baseline과 직접 비교하기 어렵다. 생성 품질은 측정하지 않았고(원리상 같아야 하지만 Winograd의 수치 오차는 검증하지 않음), 전력 소모도 다루지 않았다.
 
 ## 6. 정리
 
