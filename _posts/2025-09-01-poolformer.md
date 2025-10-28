@@ -12,7 +12,7 @@ math: true
 > - **학회**: CVPR 2022 · [arXiv:2111.11418](https://arxiv.org/abs/2111.11418) · [코드](https://github.com/sail-sg/poolformer)
 {: .prompt-tip }
 
-> Vision Transformer가 잘되는 것은 흔히 Self-Attention 덕분이라고 생각한다. 이 논문은 이 생각에 의문을 던진다. Attention을 아무 학습 파라미터도 없는 평균 풀링으로 바꿔도 성능이 거의 유지된다면, 성능을 좌우하는 것은 attention이 아니라 **Transformer의 전체 구조(MetaFormer)**라는 주장이다.
+> Vision Transformer가 잘되는 것은 흔히 Self-Attention 덕분이라고 생각한다. 이 논문은 여기에 의문을 던진다. Attention을 학습 파라미터가 전혀 없는 평균 풀링으로 바꿔도 성능이 거의 유지된다면, 성능을 좌우하는 것은 attention이 아니라 **Transformer의 전체 구조(MetaFormer)**라는 주장이다.
 
 ## 1. Transformer 블록 다시 보기
 
@@ -22,7 +22,7 @@ $$
 Y = \text{Attention}\big(\text{Norm}(X)\big) + X,\qquad Z = \text{MLP}\big(\text{Norm}(Y)\big) + Y
 $$
 
-이를 두 부분으로 나눠 볼 수 있다.
+이 블록은 두 부분으로 나눠 볼 수 있다.
 
 1. **토큰 사이의 정보를 섞는 부분** (Self-Attention) → **Token Mixer**
 2. **그 나머지** (Normalization, Shortcut, Channel MLP)
@@ -40,9 +40,9 @@ $$
 Z = \sigma\big(\text{Norm}(Y)\,W_1\big)W_2 + Y
 $$
 
-- 입력 이미지를 패치로 나눠 $$N$$개의 토큰, 각 $$C$$차원으로 임베딩
-- Norm은 Layer Normalization 또는 Batch Normalization 등
-- Channel MLP는 채널을 $$C \to rC \to C$$로 늘렸다 줄임 ($$W_1, W_2$$는 학습 파라미터, $$\sigma$$는 GELU나 ReLU)
+- 입력 이미지를 패치로 나눠 $$N$$개의 $$C$$차원 토큰으로 임베딩한다.
+- Norm은 Layer Normalization이나 Batch Normalization 등이다.
+- Channel MLP는 채널을 $$C \to rC \to C$$로 늘렸다 줄인다($$W_1, W_2$$는 학습 파라미터, $$\sigma$$는 GELU나 ReLU).
 
 ## 2. 기존의 생각: Attention이 핵심이다
 
@@ -53,12 +53,12 @@ ViT 이후 많은 연구가 attention을 더 잘 만드는 데 집중했다. Att
 - Transformer in Transformer
 - Swin Transformer (shifted window attention)
 
-한편 최근에는 attention 같은 입력 의존적(token dependent) 모듈이 비효율적이라는 연구들도 나왔다. 고정된 attention 패턴이나 하드코딩된 가우시안 attention으로도 번역 성능이 크게 떨어지지 않는다는 결과들이다.
+한편 최근에는 attention 같은 입력 의존적(token dependent) 모듈이 비효율적이라는 연구도 나왔다. 고정된 attention 패턴이나 하드코딩된 가우시안 attention으로도 번역 성능이 크게 떨어지지 않는다는 결과이다.
 
 ### 다른 Token Mixer들
 
-- **FNet**: Token Mixer 자리에 **푸리에 변환**을 넣어 토큰을 섞음. 학습 파라미터 없이 추론이 크게 빨라지고 정확도 손실은 작았다.
-- **MLP-Mixer**: 모든 층을 **MLP로만** 구성. 토큰 축으로 MLP를 적용해 토큰을 섞는다. MetaFormer 구조를 그대로 지키면서 Token Mixer만 바꾼 예이고, ViT에 근접한 성능을 냈다.
+- **FNet**: Token Mixer 자리에 **푸리에 변환**을 넣어 토큰을 섞는다. 학습 파라미터 없이 추론이 크게 빨라지고 정확도 손실은 작았다.
+- **MLP-Mixer**: 모든 층을 **MLP로만** 구성한다. 토큰 축으로 MLP를 적용해 토큰을 섞는다. MetaFormer 구조를 그대로 지키면서 Token Mixer만 바꾼 예로, ViT에 근접한 성능을 냈다.
 
 Token Mixer를 바꿔도 잘된다면, 중요한 것은 공통된 나머지 구조일 수 있다.
 
@@ -70,11 +70,11 @@ $$
 T' = \text{AvgPool}(T) - T
 $$
 
-- 입력은 $$C \times H \times W$$ 형태의 feature map
-- 풀링 크기 $$K$$(기본 3)의 **stride 1** average pooling으로 주변 토큰 정보를 섞음
-- **원래 값 $$T$$를 빼는** 이유: 바로 뒤에 residual shortcut으로 $$T$$가 다시 더해지므로, 빼지 않으면 자기 자신이 두 번 들어감
+- 입력은 $$C \times H \times W$$ 형태의 feature map이다.
+- 풀링 크기 $$K$$(기본 3)의 **stride 1** average pooling으로 주변 토큰 정보를 섞는다.
+- **원래 값 $$T$$를 빼는** 이유: 바로 뒤에 residual shortcut으로 $$T$$가 다시 더해지므로, 빼지 않으면 자기 자신이 두 번 들어간다.
 
-**학습 파라미터가 하나도 없고**, 연산량은 토큰 수에 선형이다. Attention은 $$O(N^2)$$이다.
+**학습 파라미터가 하나도 없고**, 연산량은 토큰 수에 비례한다. Attention은 $$O(N^2)$$이다.
 
 ```python
 import torch.nn as nn
@@ -111,7 +111,7 @@ print(sum(p.numel() for p in block.parameters()))               # 33344 → 전�
 
 블록의 파라미터는 모두 Norm과 Channel MLP에 있고, 토큰을 섞는 부분에는 하나도 없다. 그런데도 잘 동작한다는 것이 이 논문의 주장이다.
 
-> 다만 "attention이 필요 없다"로 확대 해석하면 안 된다. 이 결과는 ImageNet 분류처럼 지역 정보가 중요한 비전 과제에서 나온 것이고, 아래 ablation에서도 뒤쪽 단계에 attention을 섞으면 성능이 더 올랐다. 긴 거리의 관계가 중요한 언어 모델에서는 여전히 attention이 핵심이다.
+> 다만 "attention이 필요 없다"로 확대 해석하면 안 된다. 이 결과는 ImageNet 분류처럼 지역 정보가 중요한 비전 과제에서 나온 것이다. 아래 ablation에서도 뒤쪽 단계에 attention을 섞으면 성능이 더 올랐다. 긴 거리의 관계가 중요한 언어 모델에서는 여전히 attention이 핵심이다.
 {: .prompt-info }
 
 ### 전체 구조
@@ -119,9 +119,9 @@ print(sum(p.numel() for p in block.parameters()))               # 33344 → 전�
 ![PoolFormer 전체 구조](/assets/img/posts/poolformer/fig2.webp)
 _Figure 2. (a) 블록 $$L$$개를 네 단계에 $$L/6, L/6, L/2, L/6$$개씩 나눈 PoolFormer 전체 구조. 단계 사이의 patch embedding이 해상도를 줄인다. (b) PoolFormer 블록. (출처: Yu et al., 2022)_
 
-- CNN처럼 **4단계 계층 구조**: 해상도를 $$\frac{H}{4} \to \frac{H}{8} \to \frac{H}{16} \to \frac{H}{32}$$로 줄이며 채널을 늘림. 단계 사이에서 patch embedding으로 downsampling(첫 단계 7×7 stride 4, 나머지 3×3 stride 2)
+- CNN처럼 **4단계 계층 구조**: 해상도를 $$\frac{H}{4} \to \frac{H}{8} \to \frac{H}{16} \to \frac{H}{32}$$로 줄이며 채널을 늘린다. 단계 사이에서 patch embedding으로 downsampling한다(첫 단계 7×7 stride 4, 나머지 3×3 stride 2).
 - 크기별 변형: **PoolFormer-S12, S24, S36, M36, M48** (숫자는 전체 블록 수, S/M은 채널 폭)
-- 계층 구조라 Detection, Segmentation의 backbone으로 바로 쓸 수 있음
+- 계층 구조라 Detection, Segmentation의 backbone으로 바로 쓸 수 있다.
 
 | 모델 | 단계별 채널 | 단계별 블록 수 | 파라미터 | MACs |
 |---|---|---|---|---|
@@ -173,7 +173,7 @@ _Figure 2. (a) 블록 $$L$$개를 네 단계에 $$L/6, L/6, L/2, L/6$$개씩 나
 - PoolFormer-S36(81.4%)은 PVT-Medium(81.2%)보다 파라미터 30%, MACs 25%가 적다.
 - PoolFormer-M48(82.5%)은 DeiT-B(81.8%)보다 파라미터가 적고(73M 대 86M) MACs는 2/3 수준이다.
 
-학습 파라미터가 없는 pooling으로, **더 적은 파라미터와 연산**에서 attention 기반 모델 이상의 정확도를 냈다. 같은 300 epoch로 학습한 RSB-ResNet보다도 좋다. 저자들은 pooling의 지역 모델링 능력이 convolution보다 훨씬 약하므로, 이 성능은 MetaFormer라는 구조 덕분이라고 해석한다. 부록에서는 S12를 더 오래 학습하면 77.2%(300 epoch)에서 78.8%(2000 epoch 이상)까지 오른다.
+학습 파라미터가 없는 pooling을 쓰고도 **더 적은 파라미터와 연산**으로 attention 기반 모델 이상의 정확도를 냈다. 같은 300 epoch로 학습한 RSB-ResNet보다도 좋다. 저자들은 pooling의 지역 모델링 능력이 convolution보다 훨씬 약하므로, 이 성능은 MetaFormer라는 구조 덕분이라고 해석한다. 부록에서는 S12를 더 오래 학습하면 77.2%(300 epoch)에서 78.8%(2000 epoch 이상)까지 오른다.
 
 ### Ablation (PoolFormer-S12, Table 5)
 
@@ -192,7 +192,7 @@ _Figure 2. (a) 블록 $$L$$개를 네 단계에 $$L/6, L/6, L/2, L/6$$개씩 나
 | 4단계만 Spatial FC / 3·4단계 Spatial FC | 77.5 / 77.9 |
 
 - Pooling 대신 아무것도 하지 않는 identity를 Token Mixer로 써도 ImageNet top-1이 **74.3%**나 나왔다. 토큰을 섞지 않아도 MetaFormer 구조만으로 상당한 성능이 나온다는 뜻이다. 학습하지 않는 무작위 행렬로 섞어도 75.8%이다.
-- 반대로 Norm(46.1%), residual(0.1%), Channel MLP(5.7%)를 빼면 학습이 무너진다. "나머지 구조"가 중요하다는 주장을 반대쪽에서 보여 주는 결과이다.
+- 반대로 Norm(46.1%), residual(0.1%), Channel MLP(5.7%)를 빼면 학습이 무너진다. "나머지 구조"가 중요하다는 주장을 반대쪽에서 뒷받침하는 결과이다.
 - 앞쪽 단계는 pooling, 뒤쪽 두 단계만 attention을 쓰는 **혼합 구조**는 81.0%로 pooling만 쓴 것보다 3.8%p 높다. 같은 81.0%를 내는 ResMLP-B24는 파라미터 7배(116M), MACs 9.2배(23.0G)가 필요하다.
 
 ### 다른 과제 (Table 3, 4)
@@ -206,15 +206,15 @@ _Figure 2. (a) 블록 $$L$$개를 네 단계에 $$L/6, L/6, L/2, L/6$$개씩 나
 | ResNet-101 | 38.5 | 40.4 / 36.4 | 38.8 |
 | **PoolFormer-S36** | **39.5** | **41.0 / 37.7** | **42.0** |
 
-COCO 객체 검출·인스턴스 분할, ADE20K 의미 분할 모두에서 같은 급의 ResNet backbone보다 좋고, ADE20K에서는 PVT(Tiny 35.7, Small 39.8, Medium 41.6)보다도 높다.
+COCO 객체 검출·인스턴스 분할, ADE20K 의미 분할에서 모두 같은 급의 ResNet backbone보다 좋고, ADE20K에서는 PVT(Tiny 35.7, Small 39.8, Medium 41.6)보다도 높다.
 
 ## 6. Contribution: Attention is not all you need
 
 - Transformer 계열 모델의 성능 원인은 attention이 아니라 **MetaFormer라는 일반 구조**에 있다.
 - MetaFormer 형태의 모델 자체가 분류·검출·분할 등 컴퓨터 비전 전반에서 핵심이다.
-- PoolFormer 자체가 최고 성능 모델은 아니지만, 평균 풀링만으로도 높은 성능을 보인 만큼 MetaFormer 구조에 대한 연구를 촉진했다.
+- PoolFormer 자체가 최고 성능 모델은 아니지만, 평균 풀링만으로도 높은 성능을 보인 만큼 MetaFormer 구조 연구를 촉진했다.
 
-이후 같은 저자들은 다양한 Token Mixer를 MetaFormer 틀에서 비교하는 후속 연구로 이어갔고, [경량 ViT]({% post_url 2025-07-22-lightweight-vision-transformer %}) 설계에서도 "attention을 일부만 쓰는" 방향의 근거가 됐다.
+이후 같은 저자들은 다양한 Token Mixer를 MetaFormer 틀에서 비교하는 후속 연구를 이어갔다. PoolFormer는 [경량 ViT]({% post_url 2025-07-22-lightweight-vision-transformer %}) 설계에서도 "attention을 일부만 쓰는" 방향의 근거가 됐다.
 
 ## 7. 정리
 

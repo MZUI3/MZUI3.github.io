@@ -12,20 +12,20 @@ math: true
 > - **학회**: CVPR 2022 · [코드](https://github.com/aaboys/mobileformer)
 {: .prompt-tip }
 
-> [경량 Vision Transformer 동향]({% post_url 2025-07-22-lightweight-vision-transformer %})에서 "CNN과 Transformer를 섞는 것"이 경량화의 주요 방향이라고 정리했다. **Mobile-Former**는 둘을 **앞뒤로 쌓지 않고 나란히(병렬로)** 두고, 그 사이를 가벼운 cross-attention 다리로 양방향 연결한다.
+> [경량 Vision Transformer 동향]({% post_url 2025-07-22-lightweight-vision-transformer %})에서 "CNN과 Transformer를 섞는 것"이 경량화의 주요 방향이라고 정리했다. **Mobile-Former**는 둘을 **앞뒤로 쌓지 않고 나란히(병렬로)** 두고 그 사이를 가벼운 cross-attention 다리로 양방향 연결한다.
 
 ## 1. 배경: 작은 연산량에서는 아직 MobileNet이 강하다
 
-ViT, DeiT 같은 Vision Transformer는 큰 모델에서 CNN을 넘어섰다. 하지만 300M FLOPs 이하처럼 연산량이 작은 영역에서 순위를 매기면 여전히 MobileNet 계열(MobileNetV2/V3, GhostNet, MicroNet)이 우세하다. 특히 MobileNetV2의 **Inverted Residual Block**을 쓰는 모델들이 강하다.
+ViT, DeiT 같은 Vision Transformer는 큰 모델에서 CNN을 넘어섰다. 하지만 300M FLOPs 이하처럼 연산량이 작은 영역에서는 여전히 MobileNet 계열(MobileNetV2/V3, GhostNet, MicroNet)이 우세하다. 특히 MobileNetV2의 **Inverted Residual Block**을 쓰는 모델들이 강하다.
 
-두 구조의 장점은 서로 보완적이다.
+두 구조의 장점은 서로를 보완한다.
 
 | | CNN (MobileNet) | Transformer |
 |---|---|---|
 | 강점 | **Local** 정보 처리, 압도적인 연산 효율 | **Global** 상호작용 |
 | 약점 | 멀리 떨어진 위치 사이의 관계 | 연산량 ($$O(N^2)$$), 데이터 요구량 |
 
-그래서 둘을 합치는 연구가 많았지만, 대부분은 직렬 결합이었다.
+그래서 둘을 합치는 연구가 많았지만 대부분은 직렬 결합이었다.
 
 - Transformer 앞에 convolution을 전처리처럼 두기 (*Early Convolutions Help Transformers See Better*)
 - 중간중간 섞어 쓰기 (MobileViT 등)
@@ -37,10 +37,10 @@ Mobile-Former는 두 갈래를 동시에 돌린다(아래 Figure 1).
 ![Mobile-Former 전체 구조](/assets/img/posts/mobile-former/fig1.webp)
 _Figure 1. 왼쪽 Mobile(MobileNet)은 이미지를, 오른쪽 Former(Transformer)는 무작위 초기화된 학습 토큰을 처리하고, 노랑(Mobile→Former)·빨강(Mobile←Former) 다리로 정보를 주고받는다. 오른쪽 위 표는 MobileNetV3, LeViT와의 FLOPs·정확도 비교이다. (출처: Chen et al., 2022)_
 
-- **Mobile**: 이미지 feature map $$X \in \mathbb{R}^{HW \times C}$$를 처리. MobileNetV2 기반 inverted residual block으로 local feature 추출
-- **Former**: 소수의 **global token** $$Z \in \mathbb{R}^{M \times d}$$를 처리. Multi-Head Attention과 FFN으로 global 연산
+- **Mobile**: 이미지 feature map $$X \in \mathbb{R}^{HW \times C}$$를 처리한다. MobileNetV2 기반 inverted residual block으로 local feature를 추출한다
+- **Former**: 소수의 **global token** $$Z \in \mathbb{R}^{M \times d}$$를 처리한다. Multi-Head Attention과 FFN으로 global 연산을 한다
 
-Former는 이미지 패치 전체가 아니라 **학습 가능한 토큰 6개**($$M = 6$$, $$d = 192$$)만 다룬다. 토큰은 처음에 무작위로 초기화되어 학습된다. 토큰 수가 적으니 self-attention 비용이 거의 들지 않는다.
+Former는 이미지 패치 전체가 아니라 **학습 가능한 토큰 6개**($$M = 6$$, $$d = 192$$)만 다룬다. 토큰은 무작위로 초기화한 뒤 학습한다. 토큰 수가 적으니 self-attention 비용이 거의 들지 않는다.
 
 두 갈래 사이는 Mobile → Former, Former → Mobile 두 방향의 가벼운 cross-attention으로 연결된다. 이 네 부분을 묶은 것이 **Mobile-Former Block**이다.
 
@@ -52,8 +52,8 @@ $$
 
 ### Inverted Residual Block 복습
 
-- **ResNet bottleneck**: Wide → Narrow → Wide. 가운데 좁은 부분이 병목(bottleneck)
-- **MobileNetV2 inverted residual**: Narrow → **Wide** → Narrow. 가운데를 넓혀 depthwise conv를 하고, 입출력이 좁아 메모리 효율적
+- **ResNet bottleneck**: Wide → Narrow → Wide. 가운데 좁은 부분이 병목(bottleneck)이다
+- **MobileNetV2 inverted residual**: Narrow → **Wide** → Narrow. 가운데를 넓혀 depthwise conv를 하고, 입출력이 좁아 메모리 효율이 좋다
 
 자세한 내용은 [MobileNet 글]({% post_url 2025-07-05-mobilenet %})에 있다.
 
@@ -73,17 +73,17 @@ $$
 - $$\tilde{z}_i, \tilde{x}_i$$: $$i$$번째 head로 나눈 토큰과 feature
 - $$W^O$$: 여러 head의 출력을 합칠 때 쓰는 가중치
 
-**경량화 포인트**: 일반 attention이라면 $$X$$에도 $$W^K, W^V$$를 곱해야 하지만, 이미지 쪽은 위치 수 $$HW$$가 커서 비싸다. 그래서 Key와 Value에 projection을 하지 않고 $$X$$를 그대로 쓴다. 연산은 토큰 쪽(크기 $$M$$)에만 몰려서, 비용이 $$O(M \cdot HW \cdot C)$$로 **이미지 크기에 선형**이다.
+**경량화 포인트**: 일반 attention이라면 $$X$$에도 $$W^K, W^V$$를 곱해야 하지만, 이미지 쪽은 위치 수 $$HW$$가 커서 비싸다. 그래서 Key와 Value에 projection을 하지 않고 $$X$$를 그대로 쓴다. 연산은 토큰 쪽(크기 $$M$$)에만 몰려서 비용이 $$O(M \cdot HW \cdot C)$$로 **이미지 크기에 선형**이다.
 
-또 이 연산은 inverted residual 블록의 좁은 쪽(bottleneck) 채널에서 이루어져 비용이 더 줄어든다.
+또 이 연산을 inverted residual 블록의 좁은 쪽(bottleneck) 채널에서 하므로 비용이 더 줄어든다.
 
 ### (2) Former: 토큰끼리 전역 정보 교환
 
-토큰 6개에 대해 일반 Transformer처럼 **Multi-Head Self-Attention → FFN**을 수행한다. 토큰이 이미지 전체에서 모은 정보를 서로 교환하는 단계이다. FFN 확장 비율은 4가 아니라 2이고, post-LayerNorm을 쓴다. 토큰 수가 매우 적어 이 부분의 연산량은 $$O(M^2 d + M d^2)$$로 전체에서 아주 작다.
+토큰 6개에 일반 Transformer처럼 **Multi-Head Self-Attention → FFN**을 적용한다. 토큰이 이미지 전체에서 모은 정보를 서로 교환하는 단계이다. FFN 확장 비율은 4가 아니라 2이고, post-LayerNorm을 쓴다. 토큰 수가 매우 적어 이 부분의 연산량은 $$O(M^2 d + M d^2)$$로 전체에서 아주 작다.
 
 ### (3) Mobile: Dynamic ReLU를 쓴 inverted residual
 
-입력 $$X$$에 inverted residual 블록(1×1 확장 → depthwise 3×3 → 1×1 축소)을 적용한다. 다른 점은 활성 함수로 **Dynamic ReLU**를 쓴다는 것이다.
+입력 $$X$$에 inverted residual 블록(1×1 확장 → depthwise 3×3 → 1×1 축소)을 적용한다. 활성 함수로 **Dynamic ReLU**를 쓴다는 점이 다르다.
 
 일반 ReLU는 모양이 고정되어 있고, PReLU·Leaky ReLU는 음수 쪽 기울기 하나만 바뀐다. Dynamic ReLU는 입력에 따라 음수·양수 양쪽의 기울기와 절편을 모두 바꾼다.
 
@@ -91,7 +91,7 @@ $$
 y_c = \max_{k}\big(a_c^k(\cdot)\,x_c + b_c^k(\cdot)\big)
 $$
 
-원래 Dynamic ReLU는 feature map을 average pooling한 뒤 MLP 2층으로 계수를 만들지만, Mobile-Former에서는 pooling 없이 이 계수를 **Former가 출력한 global token**(첫 번째 토큰 $$z'_1$$)에 MLP 2층을 적용해 만든다. depthwise conv는 모든 블록에서 3×3이다. 이미지 전체 맥락을 본 토큰이 "이 입력에서는 활성 함수를 어떤 모양으로 할지"를 정해 주는 셈이다. [SENet]({% post_url 2025-07-10-cnn-architectures %})이 채널 가중치를 입력에 따라 바꾸는 것과 비슷한 발상이다.
+원래 Dynamic ReLU는 feature map을 average pooling한 뒤 MLP 2층으로 계수를 만든다. Mobile-Former는 pooling 없이 **Former가 출력한 global token**(첫 번째 토큰 $$z'_1$$)에 MLP 2층을 적용해 이 계수를 만든다. depthwise conv는 모든 블록에서 3×3이다. 이미지 전체 맥락을 본 토큰이 "이 입력에서는 활성 함수를 어떤 모양으로 할지"를 정해 준다. [SENet]({% post_url 2025-07-10-cnn-architectures %})이 채널 가중치를 입력에 따라 바꾸는 것과 비슷한 발상이다.
 
 ### (4) Former → Mobile: 전역 정보를 이미지로 돌려주기
 
@@ -148,9 +148,9 @@ z = Mobile2Former(192, 24)(x, z)
 print(Former2Mobile(192, 24)(x, z).shape)    # torch.Size([2, 3136, 24])
 ```
 
-Attention 행렬 크기가 $$(HW \times M)$$이라, $$M = 6$$이면 일반 self-attention의 $$(HW \times HW)$$보다 훨씬 작다. 위 예시의 56×56 feature map이라면 $$3136 \times 6 = 18{,}816$$개 대 $$3136 \times 3136 \approx 980$$만 개로, 약 520배 차이이다. 두 다리 모듈의 파라미터도 각각 9,432개, 9,264개에 불과하다(위 코드 기준, `sum(p.numel() for p in m.parameters())`로 확인).
+Attention 행렬 크기가 $$(HW \times M)$$이라, $$M = 6$$이면 일반 self-attention의 $$(HW \times HW)$$보다 훨씬 작다. 위 예시의 56×56 feature map이라면 $$3136 \times 6 = 18{,}816$$개 대 $$3136 \times 3136 \approx 980$$만 개로, 약 520배 차이가 난다. 두 다리 모듈의 파라미터도 각각 9,432개, 9,264개에 불과하다(위 코드 기준, `sum(p.numel() for p in m.parameters())`로 확인).
 
-> 위 코드는 구조를 보여 주기 위한 단순화 버전이다. 논문 구현에는 LayerNorm, 다리 모듈 안의 채널 차원 맞추기 등 세부 처리가 더 있다. 또 위 코드의 토큰 수 $$M$$은 입력 `z`의 크기로 정해지며, 실제 모델에서는 `nn.Parameter`로 선언해 학습한다.
+> 위 코드는 구조를 보여 주려고 단순화한 버전이다. 논문 구현에는 LayerNorm, 다리 모듈 안의 채널 차원 맞추기 등 세부 처리가 더 있다. 또 위 코드의 토큰 수 $$M$$은 입력 `z`의 크기로 정해지며, 실제 모델에서는 `nn.Parameter`로 선언해 학습한다.
 {: .prompt-info }
 
 ## 4. 전체 구조
@@ -158,9 +158,9 @@ Attention 행렬 크기가 $$(HW \times M)$$이라, $$M = 6$$이면 일반 self-
 ImageNet 분류용 **Mobile-Former-294M**(294M FLOPs) 기준이다.
 
 - Stem: 3×3 conv + 가벼운 bottleneck
-- **Mobile-Former Block 11개**, 모든 블록이 192차원 global token 6개를 공유하며 전달
-- 이미지 크기에 따라 여러 stage로 구성되고, stage마다 해상도를 절반으로 줄이며 채널을 늘림. 해상도를 줄이는 블록은 Mobile 쪽에 stride 2 depthwise conv를 둔 downsampling 버전
-- **Head**: 마지막 local feature(7×7×1152)를 average pooling한 뒤 첫 번째 global token과 concat(1344차원)하고, h-swish를 사이에 둔 FC 두 개(1920 → 1000)로 분류
+- **Mobile-Former Block 11개**. 모든 블록이 192차원 global token 6개를 공유하며 전달한다
+- 이미지 크기에 따라 여러 stage로 구성되고, stage마다 해상도를 절반으로 줄이며 채널을 늘린다. 해상도를 줄이는 블록은 Mobile 쪽에 stride 2 depthwise conv를 둔 downsampling 버전이다
+- **Head**: 마지막 local feature(7×7×1152)를 average pooling한 뒤 첫 번째 global token과 concat(1344차원)하고, h-swish를 사이에 둔 FC 두 개(1920 → 1000)로 분류한다
 
 | Stage | 해상도 | 구성 | 출력 채널 |
 |---|---|---|---|
@@ -210,7 +210,7 @@ _Figure 2. ImageNet top-1 정확도 대 연산량(MAdds). Swin과 DeiT는 저자
 | **Mobile-Former-508M** | 14.0M | 508M | **79.3** |
 
 - Mobile-Former-294M은 top-1 **77.9%**로, MobileNetV3 1.25×(356M, 76.6%)보다 1.3%p 높으면서 연산량은 약 17% 적다.
-- 26M부터 508M까지 일곱 구간 모두에서 같은 급의 효율적인 CNN보다 높다. MobileNetV3 대비 차이는 구간별로 1.1~1.9%p로, 특정 구간에 몰리지 않고 고르게 앞선다.
+- 26M부터 508M까지 일곱 구간 모두에서 같은 급의 효율적인 CNN보다 높다. MobileNetV3와 비교하면 구간별로 1.1~1.9%p씩, 특정 구간에 몰리지 않고 고르게 앞선다.
 - ViT 계열과 비교하면 Mobile-Former-294M(77.9%)이 1.0G FLOPs의 Swin-1G(77.3%)보다, Mobile-Former-508M(79.3%)이 2.0G의 Swin-2G(79.2%)보다 높다. distillation과 1000 epoch 학습을 쓰는 LeViT(305M, 76.6%)도 넘는다.
 
 ### Ablation (Mobile-Former-294M, 300 epoch)
@@ -222,7 +222,7 @@ _Figure 2. ImageNet top-1 정확도 대 연산량(MAdds). Swin과 DeiT는 저자
 | 토큰 차원 (Table 6) | 64: 76.8, 128: 77.3, **192: 77.8**, 256: 77.8, 320: 77.6 |
 | Former 구성 (Table 7) | MHA + FFN 77.8, FFN 제거 77.5, MHA 대신 position-mixing MLP 77.3 |
 
-토큰 1개만으로도 77.1%가 나오고, 6개를 넘기면 더 오르지 않는다. Former의 FFN은 빼도 0.3%p만 떨어지는데, Mobile의 1×1 conv와 Mobile→Former의 $$W^O$$가 채널 융합을 나눠 맡기 때문이라고 저자들은 본다.
+토큰 1개만으로도 77.1%가 나오고, 6개를 넘기면 더 오르지 않는다. Former의 FFN은 빼도 0.3%p만 떨어진다. 저자들은 Mobile의 1×1 conv와 Mobile→Former의 $$W^O$$가 채널 융합을 나눠 맡기 때문이라고 본다.
 
 ### Object Detection (COCO val2017)
 
@@ -235,12 +235,12 @@ _Figure 2. ImageNet top-1 정확도 대 연산량(MAdds). Swin과 DeiT는 저자
 | ResNet-50 | 36.5 | 84G |
 | **MF-508M** | **38.0** | 9.8G |
 
-- RetinaNet(1×)에서 MF-214M은 MobileNetV3보다 연산량이 적으면서 AP가 **8.6** 높고, MF-508M은 backbone 연산량이 약 7배(65G~84G)인 ResNet-50, PVT-Tiny, ConT-M보다 높다.
-- backbone과 DETR의 encoder/decoder를 모두 Mobile-Former 블록으로 바꾼 **E2E-MF-508M**은 300 epoch 학습으로 43.3 AP를 얻어, 500 epoch 학습한 DETR(42.0 AP)보다 1.3 높으면서 FLOPs는 41.4G 대 86G, 파라미터는 26.3M 대 41.3M이다. 공간별로 다른 Dynamic ReLU(+1.1 AP), 다중 해상도 head(+0.9), query 위치 임베딩 갱신(+1.9)이 합쳐 39.4 → 43.3이 된다.
+- RetinaNet(1×)에서 MF-214M은 MobileNetV3보다 연산량이 적으면서 AP가 **8.6** 높다. MF-508M은 backbone 연산량이 약 7배(65G~84G)인 ResNet-50, PVT-Tiny, ConT-M보다 높다.
+- backbone과 DETR의 encoder/decoder를 모두 Mobile-Former 블록으로 바꾼 **E2E-MF-508M**은 300 epoch 학습으로 43.3 AP를 얻었다. 500 epoch 학습한 DETR(42.0 AP)보다 1.3 높으면서 FLOPs는 41.4G 대 86G, 파라미터는 26.3M 대 41.3M으로 더 적다. 공간별로 다른 Dynamic ReLU(+1.1 AP), 다중 해상도 head(+0.9), query 위치 임베딩 갱신(+1.9)이 합쳐져 39.4에서 43.3으로 오른다.
 
 ### 한계
 
-- **작은 이미지에서는 느리다.** CPU 지연 시간 비교에서 이미지가 클 때는 MobileNetV3보다 빠르지만, 해상도가 작아지면 MobileNetV3에 밀린다. Former와 다리의 projection은 해상도와 무관한 고정 비용인데 PyTorch 구현이 convolution만큼 효율적이지 않기 때문이다.
+- **작은 이미지에서는 느리다.** CPU 지연 시간 비교에서 이미지가 클 때는 MobileNetV3보다 빠르지만, 해상도가 작아지면 MobileNetV3에 밀린다. Former와 다리의 projection은 해상도와 무관한 고정 비용인 데다 PyTorch 구현이 convolution만큼 효율적이지 않기 때문이다.
 - **파라미터 효율은 낮다.** Mobile-Former-294M의 분류 head가 전체 11.4M 중 4.6M(40%)을 차지한다. Former와 다리도 연산량은 작지만 파라미터는 작지 않다.
 
 ## 7. 정리
@@ -253,7 +253,7 @@ _Figure 2. ImageNet top-1 정확도 대 연산량(MAdds). Swin과 DeiT는 저자
 | Former → Mobile | 전역 정보를 이미지로 전달 | 이미지 쪽 Query projection 제거 |
 | Dynamic ReLU | 토큰이 활성 함수 모양을 결정 | 전역 맥락을 local 연산에 반영 |
 
-Mobile-Former는 CNN과 Transformer를 **직렬로 섞는 대신 병렬로 두고 얇은 다리로 잇는** 설계로, 작은 연산량 영역에서 MobileNet을 넘어선 사례이다.
+Mobile-Former는 CNN과 Transformer를 **직렬로 섞는 대신 병렬로 두고 얇은 다리로 잇는** 설계로, 작은 연산량 영역에서 MobileNet을 넘어섰다.
 
 ## References
 

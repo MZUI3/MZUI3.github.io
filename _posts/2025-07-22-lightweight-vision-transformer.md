@@ -21,7 +21,7 @@ Detection, Segmentation 모델은 보통 세 부분으로 나눠 설계한다([9
 | **Neck** | Backbone의 feature map을 정제(refinement)·재구성(reconfiguration) | FPN, PAN, BiFPN |
 | **Head** | 정제된 feature map으로 실제 예측(Detection, Classification) | YOLO head, Mask head |
 
-Neck 없이 shortcut으로 바로 연결하는 구조도 있지만, 대부분 **FPN**을 쓴다. FPN은 top-down 피라미드 구조로 하나의 입력에서 여러 scale의 feature map을 뽑아, 크기가 다른 물체를 각각 알맞은 해상도에서 찾게 한다.
+Neck 없이 shortcut으로 바로 연결하는 구조도 있지만 대부분 **FPN**을 쓴다. FPN은 top-down 피라미드 구조로 하나의 입력에서 여러 scale의 feature map을 뽑아, 크기가 다른 물체를 각각 알맞은 해상도에서 찾게 한다.
 
 Transformer가 주목받는 이유는 충분한 데이터로 사전학습했을 때 Backbone을 CNN에서 ViT 계열로 바꾸면 성능이 크게 오르기 때문이다.
 
@@ -37,7 +37,7 @@ Transformer가 주목받는 이유는 충분한 데이터로 사전학습했을 
 
 Convolution과 Dense의 가중치는 학습이 끝나면 어떤 이미지가 들어와도 같은 값이다. Attention만 입력에 따라 가중치가 달라진다.
 
-Attention의 가중치는 학습된 파라미터가 아니라 **입력끼리의 유사도로 그때그때 계산**된다. "이 이미지에서는 이 패치와 저 패치가 관련 있다"를 입력을 보고 판단하는 것이다.
+Attention의 가중치는 학습된 파라미터가 아니라 **입력끼리의 유사도로 그때그때 계산**된다. 입력을 보고 "이 이미지에서는 이 패치와 저 패치가 관련 있다"고 판단한다.
 
 ### SENet과의 공통점
 
@@ -47,7 +47,7 @@ Attention의 가중치는 학습된 파라미터가 아니라 **입력끼리의 
 
 1. 이미지를 16×16 **패치**로 잘라 각 패치를 토큰으로 만든다.
 2. 각 토큰에서 Query, Key, Value를 만든다.
-3. 각 패치마다 다른 모든 패치와의 유사도를 계산하고 Softmax로 attention map을 만든다.
+3. 패치마다 다른 모든 패치와 유사도를 계산하고 Softmax로 attention map을 만든다.
 4. Attention map과 Value를 곱해 **self-attention feature map**을 얻는다.
 
 $$
@@ -70,26 +70,26 @@ $$
 
 ### (2) Dense Prediction에 무거운 Decoder가 필요하다
 
-ViT는 하나의 해상도(1/16)의 토큰만 출력한다. Detection, Segmentation 같은 **dense prediction** 작업에 쓰려면 여러 해상도의 feature를 만들어 줄 무거운 decoder가 따로 필요하다.
+ViT는 한 가지 해상도(1/16)의 토큰만 출력한다. Detection, Segmentation 같은 **dense prediction** 작업에 쓰려면 여러 해상도의 feature를 만들어 줄 무거운 decoder가 따로 필요하다.
 
-이 문제와 $$O(N^2)$$ 문제를 함께 다룬 대표 연구가 **Swin Transformer**(Liu et al., ICCV 2021)이다. Attention을 작은 window 안에서만 계산해 연산량을 토큰 수에 비례하도록 줄이고, 층마다 window를 조금씩 밀어(shifted window) 이웃 window끼리 정보를 주고받게 했다. 또 CNN처럼 stage마다 해상도를 줄여 1/4, 1/8, 1/16, 1/32의 **계층적 feature map**을 내므로 FPN 같은 기존 Neck을 그대로 붙일 수 있다. "지역성"이라는 CNN의 가정을 다시 들여온 셈이다.
+이 문제와 $$O(N^2)$$ 문제를 함께 다룬 대표 연구가 **Swin Transformer**(Liu et al., ICCV 2021)이다. Attention을 작은 window 안에서만 계산해 연산량을 토큰 수에 비례하도록 줄이고, 층마다 window를 조금씩 밀어(shifted window) 이웃 window끼리 정보를 주고받게 했다. 또 CNN처럼 stage마다 해상도를 줄여 1/4, 1/8, 1/16, 1/32의 **계층적 feature map**을 내므로 FPN 같은 기존 Neck을 그대로 붙일 수 있다. "지역성"이라는 CNN의 가정을 다시 들여왔다.
 
 ### (3) 최적화가 어렵다
 
 - 학습률, optimizer 설정에 민감하고 수렴이 느리다.
 - 성능을 내려면 **강한 data augmentation과 L2 regularization**이 필요하다.
-- 연구에 따르면 첫 patch embedding을 몇 개의 conv 층으로 바꾸기만 해도 학습이 훨씬 안정된다(*Early Convolutions Help Transformers See Better*, 2021).
+- 연구에 따르면 첫 patch embedding을 conv 층 몇 개로 바꾸기만 해도 학습이 훨씬 안정된다(*Early Convolutions Help Transformers See Better*, 2021).
 
 ### 근본 원인: Inductive Bias의 부족
 
-**Inductive bias**란 모델이 한 번도 본 적 없는 상황을 예측하기 위해 쓰는 추가적인 가정이다. CNN에는 강한 가정이 두 개 있다.
+**Inductive bias**란 모델이 한 번도 본 적 없는 상황을 예측하려고 쓰는 추가 가정이다. CNN에는 강한 가정이 두 개 있다.
 
 - **Locality**: 가까운 픽셀끼리 의미 있는 패턴을 만든다.
 - **Translation invariance/equivariance**: 같은 패턴은 위치와 상관없이 같은 필터로 찾을 수 있다.
 
-Transformer는 모든 토큰이 모든 토큰과 연결되는(fully connected) 구조라 이런 가정이 없다. 그래서 이 성질을 데이터로부터 스스로 배워야 하고, 그 때문에 학습에 **많은 데이터와 시간**이 필요하다. ViT 논문에서도 ImageNet-1k(약 130만 장)만으로 학습하면 비슷한 크기의 ResNet보다 성능이 낮았고, ImageNet-21k(약 1,400만 장)에서는 비슷해졌으며, JFT-300M(3억 장)으로 사전학습하자 CNN을 확실히 넘었다.
+Transformer는 모든 토큰이 모든 토큰과 연결되는(fully connected) 구조라 이런 가정이 없다. 그래서 이 성질을 데이터에서 스스로 배워야 하고 그 때문에 학습에 **많은 데이터와 시간**이 필요하다. ViT 논문에서도 ImageNet-1k(약 130만 장)만으로 학습하면 비슷한 크기의 ResNet보다 성능이 낮았다. ImageNet-21k(약 1,400만 장)에서는 비슷해졌고, JFT-300M(3억 장)으로 사전학습하자 CNN을 확실히 넘었다.
 
-다만 이것이 "ViT는 큰 데이터 없이는 안 된다"는 뜻은 아니다. 곧이어 나온 **DeiT**(Touvron et al., ICML 2021)는 강한 data augmentation, regularization, CNN teacher로부터의 distillation을 써서 ImageNet-1k만으로도 ResNet과 비슷하거나 나은 성능을 냈다. 데이터가 부족하면 학습 기법으로 inductive bias를 보충할 수 있다는 것이다.
+다만 이것이 "ViT는 큰 데이터 없이는 안 된다"는 뜻은 아니다. 곧이어 나온 **DeiT**(Touvron et al., ICML 2021)는 강한 data augmentation, regularization, CNN teacher를 둔 distillation을 써서 ImageNet-1k만으로도 ResNet과 비슷하거나 나은 성능을 냈다. 데이터가 부족하면 학습 기법으로 inductive bias를 보충할 수 있다.
 
 ## 4. 경량화 연구들
 
@@ -101,7 +101,7 @@ Transformer는 모든 토큰이 모든 토큰과 연결되는(fully connected) �
 2. 이미지 패치의 약 40%를 가린 채 Transformer에 넣는다.
 3. 가려진 위치의 visual token을 예측하도록 학습한다.
 
-Label 없는 이미지로 사전학습할 수 있어, 적은 labeled 데이터로도 좋은 성능을 낸다. 이후 MAE(Masked Autoencoder) 같은 연구로 이어졌다.
+Label 없는 이미지로 사전학습할 수 있어 적은 labeled 데이터로도 좋은 성능을 낸다. 이후 MAE(Masked Autoencoder) 같은 연구로 이어졌다.
 
 ### MobileViT (2022)
 
@@ -118,11 +118,11 @@ Transformer를 "convolution처럼 쓰는" 구조라, ViT보다 훨씬 적은 데
 
 ### EfficientFormer: Vision Transformers at MobileNet Speed (2022)
 
-"파라미터·FLOPs가 적다"가 아니라 **실제 모바일 기기에서의 지연 시간(latency)**을 기준으로 설계한다. iPhone에서 각 연산의 실제 속도를 측정해 병목을 찾았다.
+"파라미터·FLOPs가 적다"가 아니라 **실제 모바일 기기에서 잰 지연 시간(latency)**을 기준으로 설계한다. iPhone에서 각 연산의 실제 속도를 측정해 병목을 찾았다.
 
 - **Patch embedding을 큰 커널·stride 대신 3×3 conv(stride 2) 여러 개**로 대체 (모바일 컴파일러가 잘 최적화하는 연산)
-- **Reshape 연산 최소화**: 4D(CNN용, B×C×H×W)와 3D(Transformer용, B×N×C) 텐서를 자주 바꾸면 느리다. 그래서 앞 stage는 4D 블록만, 마지막 stage만 3D 블록을 쓰는 **dimension-consistent** 구조
-- 결과적으로 MobileNet과 비슷한 속도로 더 높은 정확도
+- **Reshape 연산 최소화**: 4D(CNN용, B×C×H×W)와 3D(Transformer용, B×N×C) 텐서를 자주 바꾸면 느리다. 그래서 앞 stage에는 4D 블록만 두고 마지막 stage에만 3D 블록을 두는 **dimension-consistent** 구조를 쓴다.
+- 그 결과 MobileNet과 비슷한 속도로 더 높은 정확도를 낸다.
 
 ### 비슷한 시기의 CNN 쪽 연구: MobileOne (2022)
 
