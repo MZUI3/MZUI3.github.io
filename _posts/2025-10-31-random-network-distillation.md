@@ -12,17 +12,17 @@ math: true
 > - **학회**: ICLR 2019 · [arXiv:1810.12894](https://arxiv.org/abs/1810.12894)
 {: .prompt-tip }
 
-> [ICM]({% post_url 2025-10-24-icm-curiosity %})은 다음 상태를 예측하는 오차를 호기심으로 썼지만, 결과 자체가 무작위인 상황에서는 오차가 영원히 줄지 않는 문제가 있었다. **RND(Random Network Distillation)**는 예측 대상을 **무작위로 초기화한 고정 네트워크의 출력**으로 바꿔 이 문제를 피한다. 그리고 Montezuma's Revenge에서 사람의 시연이나 게임 내부 상태 없이 처음으로 **사람 평균 점수를 넘었다.**
+> [ICM]({% post_url 2025-10-24-icm-curiosity %})은 다음 상태를 예측하는 오차를 호기심으로 썼지만, 결과 자체가 무작위인 상황에서는 오차가 영원히 줄지 않는 문제가 있었다. **RND(Random Network Distillation)**는 예측 대상을 **무작위로 초기화한 고정 네트워크의 출력**으로 바꿔 이 문제를 피한다. 그리고 Montezuma's Revenge에서 사람의 시연이나 게임 내부 상태 없이 처음으로 사람 평균 점수를 넘었다.
 
 ## 1. 기존 방법의 문제
 
 ### 확률적인 transition에 끌린다
 
-예측 오차를 최대화하는 에이전트는, 예측해야 할 정답이 **입력의 확률적 함수**인 transition에 쉽게 끌린다. 대표적인 것이 Noisy TV이다. 다음 관측을 예측할 때 TV 화면은 무엇을 해도 맞힐 수 없으니, 에이전트는 TV 앞을 떠나지 않는다.
+예측 오차를 최대화하는 에이전트는 예측해야 할 정답이 **입력의 확률적 함수**인 transition에 쉽게 끌린다. 대표적인 것이 Noisy TV이다. 다음 관측을 예측할 때 TV 화면은 무엇을 해도 맞힐 수 없으니, 에이전트는 TV 앞을 떠나지 않는다.
 
 ### 확장성
 
-Information gain이나 count, pseudo-count 기반 방법은 **수많은 병렬 환경**으로 확장하기 어렵다(밀도 모델이나 동역학 모델을 함께 학습해야 하므로 비효율적).
+Information gain이나 count, pseudo-count 기반 방법은 **수많은 병렬 환경**으로 확장하기 어렵다. 밀도 모델이나 동역학 모델을 함께 학습해야 해서 비효율적이다.
 
 ### RND의 목표
 
@@ -33,7 +33,7 @@ Information gain이나 count, pseudo-count 기반 방법은 **수많은 병렬 �
 
 ## 2. 아이디어: 정답이 결정적인 예측 문제
 
-신경망은 학습한 데이터와 비슷한 입력에서는 예측 오차가 작고, 처음 보는 입력에서는 오차가 크다. 이 성질 자체를 새로움의 척도로 쓴다. 다만 예측할 정답이 **입력의 결정적 함수**여야 확률성 문제가 생기지 않는다.
+신경망은 학습한 데이터와 비슷한 입력에서는 예측 오차가 작고 처음 보는 입력에서는 크다. 이 성질 자체를 새로움의 척도로 쓴다. 다만 예측할 정답이 **입력의 결정적 함수**여야 확률성 문제가 생기지 않는다.
 
 두 개의 네트워크를 둔다.
 
@@ -44,7 +44,7 @@ $$
 \mathcal{L}(\theta) = \big\lVert\hat{f}(o; \theta) - f(o)\big\rVert_2^2,\qquad r^i_t = \big\lVert\hat{f}(o_{t+1}; \theta) - f(o_{t+1})\big\rVert_2^2
 $$
 
-자주 본 관측은 predictor가 잘 따라 해서 보상이 작고, 처음 보는 관측은 따라 하지 못해 보상이 크다. Target이 결정적 함수이므로 **Noisy TV 같은 확률성이 원천적으로 없다.**
+자주 본 관측은 predictor가 잘 따라 해서 보상이 작고, 처음 보는 관측은 따라 하지 못해 보상이 크다. Target이 결정적 함수이므로 Noisy TV 같은 확률성이 원천적으로 없다.
 
 ```python
 import torch
@@ -77,7 +77,7 @@ print(rnd(seen)[0].mean().item())                 # 약 5e-07 → 익숙한 관�
 print(rnd(new)[0].mean().item())                  # 약 0.54  → 처음 보는 관측은 보상이 큼
 ```
 
-예측 대상이 고정된 함수라서, predictor가 본 관측에서는 오차가 거의 0까지 내려가고 처음 보는 관측에서는 크게 남는다. 무작위 노이즈 관측이라도 같은 관측에 대한 정답은 항상 같으므로, Noisy TV처럼 "아무리 학습해도 줄지 않는 오차"가 생기지 않는다. (논문은 target과 predictor 모두 DQN(Mnih et al., 2015)과 같은 conv encoder 뒤에 dense 층을 붙였다고만 적고, 정확한 구조는 공개 코드로 미룬다.)
+예측 대상이 고정된 함수라서 predictor가 본 관측에서는 오차가 거의 0까지 내려가고 처음 보는 관측에서는 크게 남는다. 무작위 노이즈 관측이라도 같은 관측의 정답은 항상 같으므로, Noisy TV처럼 "아무리 학습해도 줄지 않는 오차"가 생기지 않는다. (논문은 target과 predictor 모두 DQN(Mnih et al., 2015)과 같은 conv encoder 뒤에 dense 층을 붙였다고만 적고 정확한 구조는 공개 코드로 미룬다.)
 
 실제 게임에서 이 보상이 어떻게 움직이는지는 아래 Figure 1에 잘 드러난다. Montezuma's Revenge 첫 에피소드에서 목숨을 잃거나, 적을 아슬아슬하게 피하거나, 물건을 줍는 순간마다 intrinsic reward가 튀고, 처음 횃불을 만지는 마지막 순간(19~21)에 가장 크게 튄다.
 
@@ -86,10 +86,10 @@ _Figure 1. 첫 에피소드 동안의 RND 탐험 보너스. 에이전트는 17�
 
 ### Predictor가 target을 완벽히 외우면?
 
-Predictor가 학습하다가 target을 **모든 입력에서 완벽히 모방**해 버리면 보상이 의미 없어진다. MNIST로 확인한 결과, 숫자 0과 특정 숫자 하나를 섞어 학습했을 때(전체 학습 데이터 수는 고정하고 비율만 바꿈) 학습 데이터에 그 숫자가 적을수록, 처음 보는 그 숫자 이미지에 대한 오차가 컸다. 지나친 일반화(overgeneralize)는 일어나지 않았다.
+Predictor가 학습하다가 target을 **모든 입력에서 완벽히 모방**해 버리면 보상의 의미가 없어진다. MNIST로 확인할 때는 숫자 0과 특정 숫자 하나를 섞어 학습했다(전체 학습 데이터 수는 고정하고 비율만 바꿈). 그 결과 학습 데이터에 그 숫자가 적을수록 처음 보는 그 숫자 이미지에서 오차가 컸다. 지나친 일반화(overgeneralize)는 일어나지 않았다.
 
 ![MNIST 새로움 검출 실험](/assets/img/posts/random-network-distillation/fig2.webp)
-_Figure 2. 가로축은 학습 데이터에 들어간 목표 숫자의 개수(로그 축), 세로축은 처음 보는 목표 숫자 이미지에서의 MSE. 많이 본 숫자일수록 오차가 줄어든다. (출처: Burda et al., 2019)_
+_Figure 2. 가로축은 학습 데이터에 들어간 목표 숫자의 개수(로그 축), 세로축은 처음 보는 목표 숫자 이미지의 MSE. 많이 본 숫자일수록 오차가 줄어든다. (출처: Burda et al., 2019)_
 
 ## 3. 예측 오차의 원인 분석
 
@@ -100,7 +100,7 @@ _Figure 2. 가로축은 학습 데이터에 들어간 목표 숫자의 개수(�
 3. **모델 명세 오류(model misspecification)**: 모델이 정답 함수를 표현하기에 너무 제한적
 4. **학습 동역학(learning dynamics)**: 최적화가 정답 근사를 찾지 못함
 
-1번이 우리가 원하는 신호이고, 2·3번은 Noisy TV 같은 문제를 일으킨다. RND는 target을 결정적 함수로 두어 **2번을 없애고**, predictor를 target을 충분히 표현할 수 있는 구조(같은 구조이거나 그보다 큰 구조)로 만들어 3번을 피한다(target을 표현할 수 있다면 이론적으로 완벽히 따라 할 수 있음).
+1번이 우리가 원하는 신호이고 2·3번은 Noisy TV 같은 문제를 일으킨다. RND는 target을 결정적 함수로 두어 **2번을 없애고**, predictor는 target을 충분히 표현할 수 있는 구조(같은 구조이거나 그보다 큰 구조)로 만들어 3번을 피한다. 이론적으로는 target을 표현할 수 있다면 완벽히 따라 할 수 있다.
 
 ### 불확실성 추정과의 관계
 
@@ -116,7 +116,7 @@ Bayesian 관점에서 보면, 사전분포(prior)에서 뽑은 무작위 함수�
 
 ### 두 개의 Value Head
 
-그래서 **intrinsic은 non-episodic, extrinsic은 episodic**으로 각각 return을 계산하고, PPO의 가치 함수에 **두 개의 head** $$V_E, V_I$$를 둔다. 두 return은 서로 다른 discount도 쓴다($$\gamma_E = 0.999$$, $$\gamma_I = 0.99$$). Advantage는 두 head의 advantage를 선형 결합한다.
+그래서 **intrinsic은 non-episodic, extrinsic은 episodic**으로 각각 return을 계산하고, PPO의 가치 함수에 **두 개의 head** $$V_E, V_I$$를 둔다. 두 return에는 discount도 서로 다르게 쓴다($$\gamma_E = 0.999$$, $$\gamma_I = 0.99$$). Advantage는 두 head의 advantage를 선형 결합해 구한다.
 
 $$
 A = A_E + c\,A_I
@@ -154,14 +154,14 @@ adv = 2.0 * adv_ext + 1.0 * adv_int                         # 두 value head의 
 | 보상 | extrinsic은 [-1, 1] clipping, intrinsic은 clipping 없음 |
 | 입력 | 정책: 4프레임 stack, $$x/255$$ / target·predictor: 1프레임, $$\text{clip}((x-\mu)/\sigma, [-5, 5])$$ |
 
-병렬 환경을 256개, 1,024개로 늘린 실험에서는 predictor에 넣는 경험을 각각 0.125, 0.03125 확률로만 남겨, 환경 수가 늘어도 intrinsic reward가 줄어드는 속도가 같게 맞췄다.
+병렬 환경을 256개, 1,024개로 늘린 실험에서는 predictor에 넣는 경험을 각각 0.125, 0.03125 확률로만 남겨 환경 수가 늘어도 intrinsic reward가 같은 속도로 줄어들게 맞췄다.
 
 ## 6. 실험
 
 비교 baseline은 두 가지이다.
 
 - 탐험 보너스 없는 **PPO**
-- **Forward dynamics 오차**를 보너스로 쓰는 PPO (ICM 계열). 공정한 비교를 위해 predictor가 "현재 관측과 행동으로 다음 관측의 무작위 특징"을 예측하도록 loss만 바꾸고, 두 value head·non-episodic intrinsic return·정규화 등 나머지는 RND와 똑같이 맞췄다.
+- **Forward dynamics 오차**를 보너스로 쓰는 PPO (ICM 계열). 공정하게 비교하려고 predictor가 "현재 관측과 행동으로 다음 관측의 무작위 특징"을 예측하도록 loss만 바꾸고, 두 value head·non-episodic intrinsic return·정규화 등 나머지는 RND와 똑같이 맞췄다.
 
 ### Ablation (Montezuma's Revenge)
 
@@ -208,9 +208,9 @@ _Figure 7. RNN 정책으로 학습한 RND(주황), forward dynamics 보너스(�
 - **세 게임(Gravitar, Montezuma's Revenge, Venture)에서 당시 SOTA**를 넘었고, 이 세 게임 모두 사람 평균 점수도 넘었다. Montezuma's Revenge에서는 PPO의 약 3.3배이다.
 - Private Eye는 PPO(105)보다 훨씬 높지만 기존 SOTA에는 못 미치고, Solaris는 PPO와 비슷하다.
 - **Pitfall!**처럼 보상이 극도로 드물고 함정이 많은 게임에서는 RND와 PPO 모두 양수 보상을 한 번도 찾지 못했다.
-- Dynamics 보너스는 Montezuma's Revenge에서 400점에 그쳤다. 수렴한 에이전트를 보니 두 방 사이 경계를 오가고 있었는데, sticky action 때문에 경계에서 한 걸음 더 갔을 때 방을 넘어갈지 말지가 무작위라 예측 오차가 줄지 않는다. 실제 게임에서 나타난 **Noisy TV 문제**이다.
+- Dynamics 보너스는 Montezuma's Revenge에서 400점에 그쳤다. 수렴한 에이전트를 보니 두 방 사이 경계를 오가고 있었다. 경계에서는 sticky action 때문에 한 걸음 더 갔을 때 방을 넘어갈지 말지가 무작위라 예측 오차가 줄지 않는다. 실제 게임에서 나타난 **Noisy TV 문제**이다.
 
-RND 에이전트는 얻을 수 있는 extrinsic reward를 다 얻고 나면 움직이는 해골을 앞뒤로 뛰어넘거나 사라지는 다리를 오르내리는 등 위험한 물체 근처에서 노는 행동을 보였다. 위험한 상태는 도달하기 어려워 경험에 드물게 남고, 그래서 계속 새롭게 느껴지기 때문으로 본다.
+RND 에이전트는 얻을 수 있는 extrinsic reward를 다 얻고 나면 위험한 물체 근처에서 노는 행동을 보였다. 움직이는 해골을 앞뒤로 뛰어넘거나 사라지는 다리를 오르내리는 식이다. 위험한 상태는 도달하기 어려워 경험에 드물게 남고, 그래서 계속 새롭게 느껴지기 때문으로 본다.
 
 ## 7. 정리
 

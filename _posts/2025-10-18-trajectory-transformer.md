@@ -26,7 +26,7 @@ $$
 P(s_{t+1}, r_t \mid s_t, a_t)
 $$
 
-이렇게 한 step씩 쪼개서 모델링하고, 이를 이어 붙여 먼 미래를 예측한다.
+이렇게 한 step씩 쪼개서 모델링한 뒤 이어 붙여 먼 미래를 예측한다.
 
 ### Markov Property
 
@@ -36,17 +36,17 @@ $$
 P(s_{t+1} \mid s_t, a_t, s_{t-1}, a_{t-1}, \dots) = P(s_{t+1} \mid s_t, a_t)
 $$
 
-이 덕분에 문제가 단순해지지만, 대가가 있다.
+덕분에 문제는 단순해지지만 대가가 있다.
 
 ### Long-Horizon 문제
 
-체스나 바둑처럼 당장의 한 수가 아니라 먼 미래의 결과를 고려해야 하는 문제이다. 기존 방법은 이를 작은 하위 문제(sub-problem)로 쪼개 가지치기하듯 푼다. 그런데 single-step 모델을 여러 번 이어 붙이면 **한 step의 작은 오차가 누적(compounding error)**되어, 몇십 step만 지나도 예측이 크게 틀어진다.
+체스나 바둑처럼 당장의 한 수가 아니라 먼 미래의 결과를 고려해야 하는 문제이다. 기존 방법은 이를 작은 하위 문제(sub-problem)로 쪼개 가지치기하듯 푼다. 그런데 single-step 모델을 여러 번 이어 붙이면 **한 step의 작은 오차가 누적(compounding error)**되어 몇십 step만 지나도 예측이 크게 틀어진다.
 
 ## 2. 아이디어: 궤적을 하나의 문장으로
 
-강화학습의 목표는 "높은 보상을 얻는 행동 시퀀스를 생성하는 것"이다. 이는 언어 모델이 "그럴듯한 문장을 생성하는 것"과 구조가 같다.
+강화학습의 목표는 "높은 보상을 얻는 행동 시퀀스를 생성하는 것"이다. 이 목표는 언어 모델이 "그럴듯한 문장을 생성하는 것"과 구조가 같다.
 
-그렇다면 궤적을 구조가 없는 하나의 긴 시퀀스로 보고, LLM에서 검증된 **Transformer**로 그 분포를 모델링하면 된다.
+그렇다면 궤적을 구조가 없는 하나의 긴 시퀀스로 보고 LLM에서 검증된 **Transformer**로 그 분포를 모델링하면 된다.
 
 | 언어 모델 | Trajectory Transformer |
 |---|---|
@@ -56,7 +56,7 @@ $$
 
 ### 기존의 "Transformer를 쓴 RL"과 다른 점
 
-AlphaStar나 일부 멀티에이전트 알고리즘 등에서도 Transformer를 쓰지만, 이들은 기존 RL 학습 알고리즘(Q-learning, policy gradient)을 그대로 두고 신경망 구조만 Transformer로 바꾼 것이다. Trajectory Transformer는 반대로 **RL 학습 알고리즘을 빼고**, 궤적의 분포를 모델링하는 시퀀스 모델 하나만 남긴다.
+AlphaStar나 일부 멀티에이전트 알고리즘 등도 Transformer를 쓰지만, 기존 RL 학습 알고리즘(Q-learning, policy gradient)은 그대로 두고 신경망 구조만 Transformer로 바꾼 것이다. Trajectory Transformer는 반대로 **RL 학습 알고리즘을 빼고**, 궤적의 분포를 모델링하는 시퀀스 모델 하나만 남긴다.
 
 ## 3. 궤적을 토큰으로: 이산화
 
@@ -66,14 +66,14 @@ $$
 \tau = \big(\dots,\ s_t^1, s_t^2, \dots, s_t^N,\ a_t^1, a_t^2, \dots, a_t^M,\ r_t,\ \dots\big)
 $$
 
-한 시점이 $$N + M + 1$$개의 토큰이 되고, 궤적 길이가 $$T$$면 시퀀스 길이는 $$T(N + M + 1)$$이다. (Offline RL 실험에서는 계획에 쓰기 위해 reward-to-go도 토큰으로 함께 넣는다.)
+한 시점이 $$N + M + 1$$개의 토큰이 되고, 궤적 길이가 $$T$$면 시퀀스 길이는 $$T(N + M + 1)$$이다. (Offline RL 실험에서는 계획에 쓰려고 reward-to-go도 토큰으로 함께 넣는다.)
 
 ![Trajectory Transformer 구조](/assets/img/posts/trajectory-transformer/fig1.webp)
 _Figure 1. 상태 차원(파랑), 행동 차원(빨강), 보상(주황)을 한 줄의 토큰으로 펼쳐 놓고, 언어 모델처럼 다음 토큰을 예측한다. 계획도 언어 모델에서 문장을 생성하는 절차를 그대로 따른다. (출처: Janner et al., 2021)_
 
 ### 차원별로 따로 이산화
 
-상태 벡터 전체를 한 번에 이산화하면 가능한 토큰 수가 차원 수에 대해 지수적으로 늘어난다. 그래서 **차원마다 독립적으로** $$V$$개(논문은 100개)의 구간으로 나눈다. 차원 사이의 관계는 Transformer가 앞 차원의 토큰을 보고 다음 차원의 토큰을 예측하면서 학습한다.
+상태 벡터 전체를 한 번에 이산화하면 가능한 토큰 수가 차원 수에 따라 지수적으로 늘어난다. 그래서 **차원마다 독립적으로** $$V$$개(논문은 100개)의 구간으로 나눈다. 차원 사이의 관계는 Transformer가 앞 차원의 토큰을 보고 다음 차원의 토큰을 예측하면서 학습한다.
 
 구간을 나누는 방법은 두 가지이다.
 
@@ -105,7 +105,7 @@ quantile 빈 토큰  0개, 토큰당 최대 100개, 최소 100개
 
 (NumPy 2.5에서 실행)
 
-지수 분포처럼 꼬리가 긴 차원을 uniform으로 나누면, 드문 큰 값 때문에 범위가 넓어져 **100개 중 15개 토큰에는 데이터가 하나도 없고**, 값이 몰린 앞쪽 구간은 토큰 하나에 792개가 들어가 해상도가 떨어진다. Quantile은 모든 토큰이 정확히 같은 양의 데이터를 갖는다.
+지수 분포처럼 꼬리가 긴 차원을 uniform으로 나누면 드문 큰 값 때문에 범위가 넓어진다. 그 결과 **100개 중 15개 토큰에는 데이터가 하나도 없고**, 값이 몰린 앞쪽 구간은 토큰 하나에 792개가 들어가 해상도가 떨어진다. Quantile로 나누면 모든 토큰에 정확히 같은 양의 데이터가 들어간다.
 
 ### 학습
 
@@ -121,7 +121,7 @@ $$
 
 학습된 모델로 행동을 고르는 방법은 LLM의 디코딩과 같다. 논문은 한 step씩 가치를 계산하는 대신, 시퀀스 모델 위에서 **Beam Search**로 여러 step 앞을 한꺼번에 탐색한다.
 
-Beam search는 매 단계 가능한 확장 후보를 만들고, 점수가 가장 높은 $$B$$개(beam width)만 남기며 진행한다.
+Beam search는 매 단계 가능한 확장 후보를 만들고 점수가 가장 높은 $$B$$개(beam width)만 남긴다.
 
 1. 빔 $$Y_0$$를 빈 시퀀스로 초기화
 2. $$t = 1, \dots, T$$ 동안
@@ -150,9 +150,9 @@ def beam_search(model, prefix, horizon, beam_width, score_fn):
 | **Goal-reaching** | log-likelihood, 단 **목표 상태를 시퀀스 맨 앞에** 넣음 | 목표에 도달하는 궤적 |
 | **Offline RL** | 예측한 **누적 보상 + reward-to-go** | 보상을 최대화하는 궤적 |
 
-Offline RL에서는 log-likelihood 대신 예측한 누적 보상에 마지막 시점의 reward-to-go $$R_t = \sum_{t'=t}^{T}\gamma^{t'-t} r_{t'}$$를 더한 값으로 점수를 매긴다. 보상만 보면 눈앞의 보상만 좇는 근시안적인 계획이 나오기 쉬워서, 그 뒤의 가치를 reward-to-go로 대신 채우는 것이다. 이 reward-to-go는 데이터를 모은 behavior policy의 Monte Carlo 가치 추정일 뿐이라 정확한 Q값은 아니지만, beam search의 휴리스틱으로 쓰기에는 충분하다는 것이 논문의 주장이다. 보상이 거의 없는 AntMaze 같은 과제에서는 이 추정이 너무 정보가 없어서, IQL로 학습한 Q-function으로 바꿔 끼운 **TT (+Q)**를 따로 실험한다(6장).
+Offline RL에서는 log-likelihood 대신 예측한 누적 보상에 마지막 시점의 reward-to-go $$R_t = \sum_{t'=t}^{T}\gamma^{t'-t} r_{t'}$$를 더한 값으로 점수를 매긴다. 보상만 보면 눈앞의 보상만 좇는 근시안적인 계획이 나오기 쉬워서 그 뒤의 가치를 reward-to-go로 대신 채운다. 이 reward-to-go는 데이터를 모은 behavior policy의 Monte Carlo 가치 추정일 뿐이라 정확한 Q값은 아니지만, 논문은 beam search의 휴리스틱으로 쓰기에는 충분하다고 주장한다. 보상이 거의 없는 AntMaze 같은 과제에서는 이 추정에 담긴 정보가 너무 적어서 IQL로 학습한 Q-function으로 바꿔 끼운 **TT (+Q)**를 따로 실험한다(6장).
 
-구현상으로는 보상과 reward-to-go가 $$N + M + 1$$ 토큰마다 한 번만 나오므로, 중간 토큰들은 likelihood 기준으로 샘플링해 transition $$(s_t, a_t, r_t, R_t)$$ 단위 후보를 만들고, 그 transition들을 누적 보상 + reward-to-go로 걸러 낸다. 행동은 상태와 함께 모델이 생성하므로, 데이터에 없는 엉뚱한 행동을 모델에 넣어 보는 일(model exploitation)이 줄어든다는 장점도 있다.
+구현에서는 보상과 reward-to-go가 $$N + M + 1$$ 토큰마다 한 번만 나오므로 중간 토큰들은 likelihood 기준으로 샘플링해 transition $$(s_t, a_t, r_t, R_t)$$ 단위 후보를 만든다. 이렇게 만든 후보는 누적 보상 + reward-to-go로 걸러 낸다. 행동은 상태와 함께 모델이 생성하므로, 데이터에 없는 엉뚱한 행동을 모델에 넣어 보는 일(model exploitation)이 줄어든다는 장점도 있다.
 
 ## 5. 구현 디테일
 
@@ -170,7 +170,7 @@ Offline RL에서는 log-likelihood 대신 예측한 누적 보상에 마지막 �
 | 샘플링 | 행동은 상위 20개 토큰에서 샘플링($$k_{act} = 20$$), 관측은 greedy($$k_{obs} = 1$$) |
 | 기반 코드 | NumPy, PyTorch, minGPT |
 
-논문은 환경에 따라 beam width와 horizon을 줄여도 성능이 거의 그대로라서, 계획 속도를 높일 수 있다고 덧붙인다.
+논문은 환경에 따라 beam width와 horizon을 줄여도 성능이 거의 그대로라서 계획 속도를 높일 수 있다고 덧붙인다.
 
 ## 6. 실험
 
@@ -184,12 +184,12 @@ Humanoid 환경에서 100 step 길이의 궤적을 생성해 실제 움직임(re
 ![Humanoid 궤적 예측 비교](/assets/img/posts/trajectory-transformer/fig2.webp)
 _Figure 2. 같은 정책의 데이터로 학습한 두 모델이 생성한 100 step 궤적. 위부터 실제 궤적(Reference), Trajectory Transformer, PETS의 feedforward Gaussian 모델. feedforward 모델은 오차가 쌓여 중간부터 물리적으로 불가능한 자세가 된다. (출처: Janner et al., 2021)_
 
-누적 오차를 정량적으로 보기 위해 고정된 시작점에서 각 모델로 궤적 1000개를 샘플링해 시점별 상태 분포를 추정하고, 별도로 남겨 둔 reference 궤적 상태의 log-likelihood를 계산했다. 이산화된 모델은 각 구간을 균등분포로 보고 likelihood를 계산한다. 아래 Figure 3 왼쪽처럼 feedforward 모델은 시점이 지날수록 likelihood가 빠르게 떨어지지만, Transformer는 50 step까지 거의 평평하게 유지된다.
+누적 오차를 정량적으로 보려고 고정된 시작점에서 각 모델로 궤적 1000개를 샘플링해 시점별 상태 분포를 추정한 다음, 별도로 남겨 둔 reference 궤적 상태의 log-likelihood를 계산했다. 이산화된 모델은 각 구간을 균등분포로 보고 likelihood를 계산한다. 아래 Figure 3 왼쪽처럼 feedforward 모델은 시점이 지날수록 likelihood가 빠르게 떨어지지만, Transformer는 50 step까지 거의 평평하게 유지된다.
 
 ![누적 오차 비교](/assets/img/posts/trajectory-transformer/fig3.webp)
 _Figure 3. 예측 시점별 reference 상태의 log-likelihood. 왼쪽은 Humanoid, 오른쪽은 상태 차원을 50% 확률로 가린 부분 관측 Humanoid. 점선(Discrete oracle)은 이산화 해상도에서 얻을 수 있는 최대 likelihood이다. (출처: Janner et al., 2021)_
 
-직전 1 step만 보도록 제한한 **Markovian Transformer**도 비슷하게 좋았다. 긴 문맥보다 Transformer 구조와 차원별 autoregressive 이산화에서 오는 표현력이 장기 정확도에 큰 역할을 했다는 뜻이다. 다만 상태의 각 차원을 50% 확률로 가린 **부분 관측** 환경에서는 원래의 긴 문맥 버전이 더 좋아, 긴 조건부(long-horizon conditioning)의 역할도 확인됐다.
+직전 1 step만 보도록 제한한 **Markovian Transformer**도 비슷하게 좋았다. 긴 문맥보다 Transformer 구조와 차원별 autoregressive 이산화에서 오는 표현력이 장기 정확도에 큰 역할을 했다는 뜻이다. 다만 상태의 각 차원을 50% 확률로 가린 **부분 관측** 환경에서는 원래의 긴 문맥 버전이 더 좋아, 긴 문맥을 조건으로 주는 것(long-horizon conditioning)의 역할도 확인됐다.
 
 ### Attention 패턴
 
@@ -230,7 +230,7 @@ D4RL locomotion(v2) 정규화 return이다(Table 1). TT 값은 Transformer 5개 
 | Med-Replay | Walker2d | 36.9 | 9.7 | 0.9 | 77.2 | 66.6 | 79.4 | **82.6** |
 | **평균** | | 47.7 | 47.8 | 36.9 | 77.6 | 74.7 | 72.6 | **78.9** |
 
-평균으로 보면 TT (quantile) 78.9가 CQL 77.6, DT 74.7과 **비슷하거나 약간 높은** 수준이다. 모든 데이터셋에서 이기는 것은 아니고, 예를 들어 HalfCheetah med-expert는 MBOP(105.9)가, Walker2d med-expert는 CQL(108.8)이 더 높다. HalfCheetah med-expert에서는 expert 데이터의 속도 범위가 매우 넓어 uniform 이산화가 세밀하지 못해 40.8에 그쳤고, quantile 이산화는 그 두 배가 넘는 95.0을 냈다.
+평균으로 보면 TT (quantile) 78.9가 CQL 77.6, DT 74.7과 **비슷하거나 약간 높은** 수준이다. 모든 데이터셋에서 이기는 것은 아니다. 예를 들어 HalfCheetah med-expert는 MBOP(105.9)가, Walker2d med-expert는 CQL(108.8)이 더 높다. HalfCheetah med-expert에서는 expert 데이터의 속도 범위가 매우 넓은 탓에 uniform 이산화가 세밀하지 못해 40.8에 그쳤다. Quantile 이산화는 그 두 배가 넘는 95.0을 냈다.
 
 ### Q-function과 결합 (AntMaze)
 
@@ -246,7 +246,7 @@ D4RL locomotion(v2) 정규화 return이다(Table 1). TT 값은 Transformer 5개 
 | **평균** | 10.9 | 44.9 | 63.2 | 11.8 | **84.0** |
 
 - Q-function을 빌려 온 IQL 자체(63.2)보다도 높다. 같은 Q-function이라도 정책을 뽑는 데 쓰는 것보다 **탐색의 휴리스틱으로 쓰는 편이 Q의 오차에 덜 민감하다**는 해석이다.
-- DT는 Medium·Large 미로에서 모두 0이다. AntMaze 데이터에는 목표까지 가는 완전한 시연이 거의 없어서, 여러 조각 궤적을 이어 붙여야(stitching) 하는데 return-conditioning만으로는 이것이 어렵기 때문이다.
+- DT는 Medium·Large 미로에서 모두 0이다. AntMaze 데이터에는 목표까지 가는 완전한 시연이 거의 없어서 여러 조각 궤적을 이어 붙여야(stitching) 하는데, return-conditioning만으로는 이것이 어렵기 때문이다.
 
 ### Imitation과 Goal-Reaching
 
@@ -258,7 +258,7 @@ Expert 데이터로 학습하고 likelihood를 최대화하는 beam search를 re
 
 **의의**
 
-- 정책, 모델, 가치 함수를 **하나의 시퀀스 모델로 통합**하고 beam search만으로 기존 offline RL 최고 수준과 비슷한 성능(D4RL 평균 78.9 vs CQL 77.6). IQL의 Q-function과 결합하면 AntMaze 평균 84.0으로 비교 대상 중 최고
+- 정책, 모델, 가치 함수를 **하나의 시퀀스 모델로 통합**하고 beam search만으로 기존 offline RL 최고 수준과 비슷한 성능을 냄(D4RL 평균 78.9 vs CQL 77.6). IQL의 Q-function과 결합하면 AntMaze 평균 84.0으로 비교 대상 중 최고
 - 연속 데이터를 이산화해 쓰는 것이 기존 연속 dynamics 모델보다 효과적
 - 적절한 모델을 고르면 **RL을 지도학습으로 재구성**할 수 있음을 보여 줌
 
@@ -266,11 +266,11 @@ Expert 데이터로 학습하고 likelihood를 최대화하는 beam search를 re
 
 - Single-step 모델보다 **느리고 자원 소모가 큼**. 차원마다 토큰을 생성하고 beam search까지 하므로, context가 길어지면 행동 하나를 고르는 데 수 초가 걸린다. 실시간 제어나 온라인 RL 실험에는 부담
 - 이산화 해상도에 성능이 좌우됨. 연속값을 구간으로 나누는 순간 예측 정밀도에 상한이 생긴다
-- 보상이 희소한 과제에서는 reward-to-go만으로 부족해 결국 dynamic programming(Q-function)의 도움이 필요
+- 보상이 희소한 과제에서는 reward-to-go만으로 부족해 dynamic programming(Q-function)의 도움이 필요
 
 ### Decision Transformer와의 비교
 
-같은 시기에 나온 [**Decision Transformer**]({% post_url 2026-01-24-decision-transformer %})(Chen et al., 2021)도 RL을 시퀀스 모델링으로 풀지만, 방향이 다르다.
+같은 시기에 나온 [**Decision Transformer**]({% post_url 2026-01-24-decision-transformer %})(Chen et al., 2021)도 RL을 시퀀스 모델링으로 풀지만 방향이 다르다.
 
 | | Trajectory Transformer | Decision Transformer |
 |---|---|---|

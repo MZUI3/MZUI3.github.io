@@ -12,13 +12,13 @@ math: true
 > - **학회**: NeurIPS 2021 · [코드](https://github.com/YeWR/EfficientZero)
 {: .prompt-tip }
 
-> Model-Based RL 카테고리의 첫 글이다. 강화학습의 고질적인 문제인 **샘플 효율성**을, 환경 모델을 학습하는 MuZero를 개선해서 크게 끌어올린 **EfficientZero**(Ye et al., NeurIPS 2021)를 정리한다.
+> Model-Based RL 카테고리의 첫 글이다. 환경 모델을 학습하는 MuZero를 개선해 강화학습의 고질적인 문제인 **샘플 효율성**을 크게 끌어올린 **EfficientZero**(Ye et al., NeurIPS 2021)를 정리한다.
 
 ## 1. 문제: 강화학습은 데이터를 너무 많이 먹는다
 
-DQN, Double DQN 같은 대표적인 알고리즘은 Atari 게임 하나를 학습하는 데 **2억(200M) frame**을 쓴다. 사람이 실제로 플레이하는 시간으로 바꾸면 약 925시간이다. 사람은 몇 시간이면 게임 요령을 익히는데, 에이전트는 그 수백 배의 경험이 필요한 것이다.
+DQN, Double DQN 같은 대표적인 알고리즘은 Atari 게임 하나를 학습하는 데 **2억(200M) frame**을 쓴다. 사람이 실제로 플레이하는 시간으로 바꾸면 약 925시간이다. 사람은 몇 시간이면 게임 요령을 익히는데, 에이전트에게는 그 수백 배의 경험이 필요하다.
 
-시뮬레이터에서는 괜찮지만, 로봇처럼 실제 환경에서 데이터를 모아야 하는 경우에는 이렇게 많은 시행착오를 감당할 수 없다. 그래서 적은 데이터로 학습하는 **샘플 효율성(sample efficiency)**이 중요한 연구 주제이다.
+시뮬레이터에서는 괜찮지만 로봇처럼 실제 환경에서 데이터를 모아야 할 때는 이렇게 많은 시행착오를 감당할 수 없다. 그래서 적은 데이터로 학습하는 **샘플 효율성(sample efficiency)**이 중요한 연구 주제이다.
 
 ### Atari 100k 벤치마크
 
@@ -35,7 +35,7 @@ $$
 \text{HNS} = \frac{\text{Agent score} - \text{Random score}}{\text{Human score} - \text{Random score}}
 $$
 
-1.0(100%)이면 사람 수준이다. EfficientZero 이전에는 Rainbow, SimPLe, MuZero 등 대부분의 알고리즘이 이 벤치마크에서 매우 저조했고, 당시 최고였던 **SPR**조차 평균이 사람의 약 70%였다.
+1.0(100%)이면 사람 수준이다. EfficientZero 이전에는 Rainbow, SimPLe, MuZero 등 대부분의 알고리즘이 이 벤치마크에서 성적이 매우 저조했고, 당시 최고였던 **SPR**조차 평균이 사람의 약 70%였다.
 
 ## 2. 배경: Model-Free vs Model-Based
 
@@ -46,13 +46,13 @@ $$
 | 장점 | 단순, 모델 오차 없음 | 모델 안에서 **상상(planning)**할 수 있어 데이터 효율적 |
 | 단점 | 데이터가 많이 필요 | 모델이 틀리면 오차가 누적됨 |
 
-Model-Based RL은 환경을 직접 알지 못해도, 환경의 동작을 모델로 학습해서 상태·행동·보상을 예측하고, 이 모델 안에서 미리 수를 읽어 볼 수 있다. 여기서 **MCTS(Monte Carlo Tree Search)**는 현재 상태를 뿌리로 하는 탐색 트리를 만들면서, 유망한 수는 더 깊이 읽고 덜 유망한 수는 덜 읽어 제한된 계산으로 좋은 행동을 찾는 탐색 방법이다.
+Model-Based RL은 환경을 직접 알지 못해도 환경의 동작을 모델로 학습해 상태·행동·보상을 예측하고, 이 모델 안에서 미리 수를 읽어 볼 수 있다. 여기서 **MCTS(Monte Carlo Tree Search)**는 현재 상태를 뿌리로 하는 탐색 트리를 만들어 수를 읽는 방법이다. 유망한 수는 더 깊이 읽고 덜 유망한 수는 덜 읽어 제한된 계산으로 좋은 행동을 찾는다.
 
 ## 3. MuZero 복습
 
 AlphaZero는 바둑처럼 **규칙(시뮬레이터)을 알고 있는** 환경에서 MCTS로 수를 읽었다. **MuZero**(Schrittwieser et al., 2020)는 규칙을 몰라도 되도록, 탐색에 필요한 모델 자체를 학습한다. 이 모델은 실제 화면을 복원하는 모델이 아니라 계획(planning)에 필요한 것만 예측하는 잠재 모델이다.
 
-MuZero는 세 개의 함수로 구성된다.
+MuZero는 함수 세 개로 이루어진다.
 
 ### (1) Representation Function $$h_\theta$$
 
@@ -72,7 +72,7 @@ $$
 r^{k+1},\ s^{k+1} = g_\theta(s^k, a^{k+1})
 $$
 
-환경 시뮬레이터 대신 이 네트워크로 "이 행동을 하면 어떻게 될까"를 상상한다. 각 행동의 보상을 예측해야 하므로, 탐색 중 고려하는 모든 행동에 대해 적용된다.
+환경 시뮬레이터 대신 이 네트워크로 "이 행동을 하면 어떻게 될까"를 상상한다. 각 행동의 보상을 예측해야 하므로 탐색 중 고려하는 모든 행동에 이 네트워크를 적용한다.
 
 ### (3) Prediction Network $$f_\theta$$
 
@@ -106,13 +106,13 @@ MuZero는 Atari에서 최고 수준이었지만, **데이터가 적은 Atari 100
 ![self-supervised consistency loss](/assets/img/posts/efficientzero/fig2.webp)
 _Figure 2. 왼쪽 가지는 $$o_t$$를 표현한 뒤 dynamics로 한 step 굴린 $$\hat s_{t+1}$$, 오른쪽 가지는 실제 다음 관측 $$o_{t+1}$$의 표현 $$s_{t+1}$$이다. 두 가지가 같은 projector를 거치고, 왼쪽에만 predictor를 둔 뒤 오른쪽은 stop-gradient로 막는다. (출처: Ye et al., 2021)_
 
-실제로는 0~4픽셀 무작위 이동 같은 augmentation을 관측에 걸고, dynamics를 5 step까지 펼쳐 $$\hat s_{t+k}$$와 $$s_{t+k}$$ ($$k = 1, \dots, 5$$)를 모두 맞춘다. SPR도 비슷한 시간 일관성 손실을 쓰지만 BYOL 기반이고 model-free에서만 표현을 쓰는 반면, EfficientZero는 SimSiam 기반이고 학습된 모델을 MCTS 탐색에 그대로 쓴다.
+실제로는 0~4픽셀 무작위 이동 같은 augmentation을 관측에 걸고, dynamics를 5 step까지 펼쳐 $$\hat s_{t+k}$$와 $$s_{t+k}$$ ($$k = 1, \dots, 5$$)를 모두 맞춘다. SPR도 비슷한 시간 일관성 손실을 쓰지만, BYOL 기반이고 표현을 model-free에서만 쓴다. 반면 EfficientZero는 SimSiam 기반이고 학습된 모델을 MCTS 탐색에 그대로 쓴다.
 
 $$
 \mathcal{L}_{sim} = -\cos\Big(P\big(g(s_t, a_t)\big),\ \text{sg}\big(h(o_{t+1})\big)\Big)
 $$
 
-SimSiam(자기지도 학습)의 구조를 그대로 가져와, 한쪽에 projection·prediction head를 두고 다른 쪽은 **stop-gradient**(sg)로 막아 표현이 한 점으로 무너지는(collapse) 것을 방지한다.
+SimSiam(자기지도 학습)의 구조를 그대로 가져왔다. 한쪽에 projection·prediction head를 두고 다른 쪽은 **stop-gradient**(sg)로 막아 표현이 한 점으로 무너지는(collapse) 것을 방지한다.
 
 ```python
 import torch
@@ -130,7 +130,7 @@ def consistency_loss(dynamics_state, next_obs_state, proj, pred):
 
 ### 개선 2. End-to-End Value Prefix
 
-**문제**: 모델이 "정확히 몇 번째 step에서 보상을 받는지" 맞히기는 어렵다. 예를 들어 Pong에서 공이 상대편을 지나갈 때 점수를 얻는데, 그 정확한 시점은 몇 frame 오차가 나기 쉽다. 이렇게 step마다 보상을 따로 예측하면 오차가 누적되어 가치 추정이 크게 틀린다(state aliasing).
+**문제**: 모델이 "정확히 몇 번째 step에서 보상을 받는지" 맞히기는 어렵다. 예를 들어 Pong에서는 공이 상대편을 지나갈 때 점수를 얻는데, 그 시점을 정확히 예측하려 하면 몇 frame 오차가 나기 쉽다. 이렇게 step마다 보상을 따로 예측하면 오차가 누적되어 가치 추정이 크게 틀린다(state aliasing).
 
 **해결**: step별 보상 대신, 펼친 구간의 **보상 누적합(value prefix)**을 **LSTM**으로 예측한다.
 
@@ -138,7 +138,7 @@ $$
 \text{value prefix}_k = \sum_{i=0}^{k-1}\gamma^i r_{t+i}
 $$
 
-"언제" 받는지는 조금 틀려도 "지금까지 얼마나 받았는지"는 정확히 맞힐 수 있으므로, 누적 오차(compounding error)가 크게 줄어든다. value prefix는 새 상태가 들어올 때마다 계산할 수 있어서 LSTM을 매 step 감독할 수 있고, 이 촘촘한 감독 덕분에 데이터가 적어도 잘 학습된다. 논문은 반쯤 학습된 Pong 모델로 모은 10만 step 고정 데이터셋에서 비교했는데, step별 보상 예측이 학습 손실은 더 낮았지만 5 step을 펼친 검증 오차는 value prefix가 훨씬 작았다. 보상 예측이 과적합된 것이다.
+"언제" 받는지는 조금 틀려도 "지금까지 얼마나 받았는지"는 정확히 맞힐 수 있으므로, 누적 오차(compounding error)가 크게 줄어든다. value prefix는 새 상태가 들어올 때마다 계산할 수 있어서 LSTM을 매 step 감독할 수 있다. 이 촘촘한 감독 덕분에 데이터가 적어도 잘 학습된다. 논문은 반쯤 학습된 Pong 모델로 모은 10만 step 고정 데이터셋에서 두 방식을 비교했다. 학습 손실은 step별 보상 예측이 더 낮았지만 5 step을 펼친 검증 오차는 value prefix가 훨씬 작았다. 보상 예측이 과적합된 것이다.
 
 ### 개선 3. Model-Based Off-Policy Correction
 
@@ -155,9 +155,9 @@ $$
 - 데이터가 **오래될수록 $$n$$을 줄여**(dynamic horizon), 예전 정책의 실제 보상은 적게 쓰고
 - 나머지는 **현재 모델로 MCTS를 다시 돌려(reanalyze)** 얻은 가치로 bootstrap한다.
 
-학습된 모델을 이용해 오래된 데이터의 목푯값을 현재 정책에 맞게 **보정**하는 것이다. 식으로는 $$z_t = \sum_{i=0}^{l-1}\gamma^i u_{t+i} + \gamma^l \nu^{MCTS}_{t+l}$$이고, $$l \le k$$이며 궤적이 오래될수록 $$l$$이 작아진다. reanalyze 쪽 계산량은 두 배가 되지만 병렬 구현이라 학습 속도에는 영향이 없다고 한다.
+학습된 모델을 이용해 오래된 데이터의 목푯값을 현재 정책에 맞게 **보정**한다. 식으로 쓰면 $$z_t = \sum_{i=0}^{l-1}\gamma^i u_{t+i} + \gamma^l \nu^{MCTS}_{t+l}$$이다. 여기서 $$l \le k$$이고, 궤적이 오래될수록 $$l$$이 작아진다. reanalyze 쪽 계산량은 두 배가 되지만 병렬 구현이라 학습 속도에는 영향이 없다고 한다.
 
-UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교하면(Table 4, 20k step 시점 궤적), 보정이 모든 경우 오차를 줄인다.
+UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교하면(Table 4, 20k step 시점 궤적), 보정이 모든 경우에 오차를 줄인다.
 
 | 상태 | 보정 없음 | 보정 있음 |
 |---|---|---|
@@ -165,11 +165,11 @@ UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교�
 | 펼친 다음 5개 상태 평균 | 0.636 | **0.576** |
 | 전체 평균 | 0.657 | **0.569** |
 
-궤적을 모은 시점별로 보면(Table 5) 보정 없는 오차는 20k → 100k에서 0.657 → 0.441, 보정 있는 오차는 0.569 → 0.397로, 오래된 데이터일수록 오차가 크고 보정은 모든 시점에서 오차를 줄인다.
+궤적을 모은 시점별로 보면(Table 5) 보정 없는 오차는 20k → 100k에서 0.657 → 0.441, 보정 있는 오차는 0.569 → 0.397이다. 오래된 데이터일수록 오차가 크고, 보정은 모든 시점에서 오차를 줄인다.
 
 ## 5. 구현 디테일
 
-논문 본문에 있는 설정만 모았다. 네트워크 구조와 하이퍼파라미터의 자세한 값은 부록으로 미루는데, 이 PDF에는 부록이 없다.
+논문 본문에 있는 설정만 모았다. 논문은 네트워크 구조와 하이퍼파라미터의 자세한 값을 부록으로 미루는데, 이 PDF에는 부록이 없다.
 
 | 항목 | 값 |
 |---|---|
@@ -194,7 +194,7 @@ UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교�
 
 - 2시간 분량의 플레이만으로 Atari에서 처음으로 **평균·중앙값 모두 사람 수준을 넘었다.** 26개 중 14개 게임에서 사람보다 높다.
 - DQN은 2억 frame으로 평균 220%, 중앙값 96%를 얻는다. EfficientZero는 그 약 500분의 1 데이터로 평균은 근접하고 중앙값은 더 높다.
-- 같은 하이퍼파라미터의 MuZero(평균 56.2%)와 비교하면 세 가지 수정만으로 평균이 3배 넘게 오른 셈이다.
+- 같은 하이퍼파라미터의 MuZero(평균 56.2%)와 비교하면 세 가지 수정만으로 평균이 3배 넘게 올랐다.
 
 **Ablation (Table 3).** 세 요소를 하나씩 뺐을 때의 HNS이다.
 
@@ -205,14 +205,14 @@ UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교�
 | value prefix 없음 | 1.482 | 0.552 |
 | off-policy correction 없음 | 1.475 | 0.836 |
 
-셋 다 빼면 성능이 떨어지고, consistency를 뺄 때 가장 크게 떨어진다. 데이터가 많은 상황에서는 consistency가 학습을 크게 앞당기고, value prefix는 초반에만 도움이 되며, off-policy correction은 필요 없다고 논문은 덧붙인다.
+셋 중 무엇을 빼도 성능이 떨어지고, consistency를 뺄 때 가장 크게 떨어진다. 논문은 데이터가 많은 상황에서는 consistency가 학습을 크게 앞당기고, value prefix는 초반에만 도움이 되며, off-policy correction은 필요 없다고 덧붙인다.
 
 ![consistency 유무에 따른 잠재 상태 복원](/assets/img/posts/efficientzero/fig4.webp)
 _Figure 4. 학습된 모델을 고정하고 잠재 상태를 이미지로 되돌리는 디코더를 따로 학습해, 현재 상태와 dynamics로 1~5 step 펼친 상태를 복원한 결과이다. consistency가 없으면 펼친 상태가 화면으로 복원되지 않는다. (출처: Ye et al., 2021)_
 
 위 Figure 4가 consistency의 효과를 보여 준다. 현재 상태 $$s_t$$는 두 모델 모두 잘 복원되지만, consistency 없이 학습한 dynamics가 만든 다음 상태는 representation이 만드는 상태와 분포가 달라 디코더가 해석하지 못한다.
 
-**DMControl 100k (Table 2, 10 seeds).** 연속 행동을 이산화해야 하는 불리함에도 이전 SOTA인 CURL을 앞서고, 실제 상태를 입력으로 받는 State SAC와 비슷하다.
+**DMControl 100k (Table 2, 10 seeds).** 연속 행동을 이산화해야 해서 불리한데도 이전 SOTA인 CURL을 앞서고, 실제 상태를 입력으로 받는 State SAC와 비슷하다.
 
 | 과제 | CURL | MuZero | State SAC | **EfficientZero** |
 |---|---|---|---|---|
@@ -223,7 +223,7 @@ _Figure 4. 학습된 모델을 고정하고 잠재 상태를 이미지로 되돌
 <details markdown="1">
 <summary>더 알아보기: 이 숫자를 읽을 때 주의할 점</summary>
 
-- **샘플 효율 ≠ 계산 효율**: Atari 100k는 *환경과 상호작용한 횟수*만 제한한다. EfficientZero는 매 step MCTS를 돌리고, 오래된 데이터에 대해서도 MCTS를 다시 돌리므로(reanalyze) GPU 계산량은 model-free 방법보다 훨씬 많다. 시뮬레이터가 싼 환경이라면 오히려 비효율일 수 있고, 데이터 수집이 비싼 로봇 같은 환경에서 의미가 크다.
+- **샘플 효율 ≠ 계산 효율**: Atari 100k는 *환경과 상호작용한 횟수*만 제한한다. EfficientZero는 매 step MCTS를 돌리고, 오래된 데이터에도 MCTS를 다시 돌리므로(reanalyze) GPU 계산량은 model-free 방법보다 훨씬 많다. 시뮬레이터가 싼 환경이라면 오히려 비효율일 수 있고, 로봇처럼 데이터 수집이 비싼 환경에서 이점이 크다.
 - **평균 HNS의 함정**: 사람 점수를 크게 뛰어넘는 몇몇 게임이 평균을 끌어올릴 수 있어서 중앙값을 함께 봐야 한다. Agarwal et al.(NeurIPS 2021)은 실행(seed) 수가 적은 벤치마크에서 평균·중앙값 모두 불안정하다며 **IQM(사분위 평균)**과 신뢰구간을 쓰자고 제안했고, 이후 논문들은 이 지표도 함께 보고한다.
 </details>
 
