@@ -323,5 +323,5 @@ for epoch in range(epochs):
 - [PyTorch – torch.optim](https://pytorch.org/docs/stable/optim.html)
 - Liu et al., "On the Variance of the Adaptive Learning Rate and Beyond (RAdam)," ICLR 2020.
 - Loshchilov & Hutter, "Decoupled Weight Decay Regularization (AdamW)," ICLR 2019.
-- Smith, "Super-Convergence: Very Fast Training of Neural Networks Using Large Learning Rates (1cycle)," 2018.
+- Smith & Topin, "Super-Convergence: Very Fast Training of Neural Networks Using Large Learning Rates (1cycle)," 2018.
 - Aurélien Géron, 『핸즈온 머신러닝』 11장

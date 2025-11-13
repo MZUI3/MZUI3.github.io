@@ -148,7 +148,7 @@ L1과 L2를 섞은 것이다. $$\alpha = 0$$이면 Ridge, $$\alpha = 1$$이면 L
 ```python
 from sklearn.linear_model import Ridge, Lasso, ElasticNet
 
-Ridge(alpha=1.0).fit(X, y)                    # sklearn의 alpha가 λ
+Ridge(alpha=1.0).fit(X, y)                    # sklearn의 alpha가 λ 역할 (손실 항의 배율이 달라 위 식의 λ와 값은 다름)
 Lasso(alpha=0.1).fit(X, y)
 ElasticNet(alpha=0.1, l1_ratio=0.5).fit(X, y)
 
