@@ -180,7 +180,7 @@ _Figure 1. MVTec AD 15개 카테고리의 PatchCore segmentation 결과. 주황�
 <small>MVTec AD, % (논문 Table 1~3)</small>
 
 - 기본 설정(224×224, WideResNet-50)에서 **이미지 단위 AUROC 99.1%**로 당시 최고 성능을 기록했다. PaDiM의 오류율 2.1%를 0.9%로 낮췄으니 오류를 57% 줄인 것이다. F1 최적 임계값에서 1,725장 중 틀린 이미지는 42장이고, 15개 카테고리 중 3분의 1은 완벽하게 풀었다.
-- 초록과 제목에서 강조하는 **99.6%**는 PatchCore-1%에 해상도 320과 백본 3개(DenseNet-201, ResNeXt-101, WideResNet-101) 앙상블을 쓴 결과이다. Coreset 덕분에 이런 무거운 설정도 추론 시간을 감당할 수 있다.
+- 초록에서 강조하는 **99.6%**는 PatchCore-1%에 해상도 320과 백본 3개(DenseNet-201, ResNeXt-101, WideResNet-101) 앙상블을 쓴 결과이다. Coreset 덕분에 이런 무거운 설정도 추론 시간을 감당할 수 있다.
 - 픽셀 단위 segmentation도 픽셀 AUROC 98.1(PaDiM 97.5), PRO 93.5(PaDiM 92.1)로 기존 방법보다 좋았다.
 - Coreset 비율을 1%까지 줄여도 성능이 거의 떨어지지 않아 메모리와 속도 효율이 좋았다. 줄이지 않은 메모리 뱅크와 100배 작은 coreset의 성능이 비슷했고, 50%~10% 구간에서는 오히려 조금 오르기도 했다.
 
