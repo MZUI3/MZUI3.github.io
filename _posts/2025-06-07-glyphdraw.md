@@ -101,7 +101,7 @@ print(f"per-pixel loss weight: background {weight[0,0]:.1f}, text region {weight
 T, t_early, r = 50, 35, 0.5
 print()
 print(f"mask prediction: {T - t_early} early steps with an empty mask -> pixel-wise MLP predicts the mask")
-print(f"regeneration:    {int(r*T)} steps with GlyphDraw (glyph + mask priors) + {T - int(r*T)} steps with plain Stable Diffusion")
+print(f"regeneration:    {T - int(r*T)} steps with GlyphDraw (glyph + mask priors) + {int(r*T)} steps with plain Stable Diffusion")
 ```
 
 ```text
@@ -145,7 +145,7 @@ regeneration:    25 steps with GlyphDraw (glyph + mask priors) + 25 steps with p
 
 ## 5. 해석
 
-**1. "모르는 것은 보여 줘라"는 전략이다.** 언어 모델의 암묵적 철자 지식은 100B 파라미터 이상에서야 영어에 작동하고 한자에는 작동하지 않는다. 글리프 이미지를 직접 조건으로 넣으면 모델은 획을 외울 필요 없이 보고 베끼면서 배경에 녹이는 법만 배우면 된다. 이후 TextDiffuser, AnyText 등이 같은 전략(글리프 + 위치 조건)을 표준으로 삼았다.
+**1. "모르는 것은 보여 줘라"는 전략이다.** 언어 모델의 암묵적 철자 지식은 100B 파라미터 이상에서야 영어에서 안정적으로 작동하고 한자에는 잘 일반화되지 않는다. 글리프 이미지를 직접 조건으로 넣으면 모델은 획을 외울 필요 없이 보고 베끼면서 배경에 녹이는 법만 배우면 된다. 이후 TextDiffuser, AnyText 등이 같은 전략(글리프 + 위치 조건)을 표준으로 삼았다.
 
 **2. 조건을 두 경로로 넣은 이유.** 잠재 채널의 글리프는 "어디에 어떤 모양"이라는 공간 정보를, 융합 모듈의 글리프 임베딩은 cross-attention을 거친 전역 의미 정보를 준다. ablation에서 잠재 쪽 글리프를 빼면 중국어 4%p, 영어 10%p가 떨어지는 것은 두 경로의 역할이 겹치지 않는다는 뜻이다.
 

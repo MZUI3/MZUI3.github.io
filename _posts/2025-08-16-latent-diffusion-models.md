@@ -93,7 +93,7 @@ latent 공간이 너무 제멋대로 퍼지지 않도록 약한 KL 정규화(KL-
 
 | Autoencoder | $$f$$ | PSNR ↑ | R-FID ↓ |
 |---|---|---|---|
-| **LDM (VQ, $$\lvert Z \rvert$$=8192, c=3)** | 4 | **27.43** | **0.58** |
+| **LDM (VQ, $$\lvert Z \rvert$$=8192, c=3)** | 4 | 27.43 | 0.58 |
 | LDM (KL, c=3) | 4 | 27.53 | 0.27 |
 | LDM (VQ, $$\lvert Z \rvert$$=16384, c=4) | 8 | 23.07 | 1.14 |
 | LDM (KL, c=4) | 8 | 24.19 | 0.90 |
@@ -201,7 +201,7 @@ print(attn(x, ctx).shape)                               # torch.Size([2, 4096, 3
 
 ## 8. 구현 디테일
 
-논문 Appendix E의 설정 중 재현에 필요한 것을 모았다. 모든 LDM은 **A100 한 장**으로 학습했다.
+논문 Appendix E의 설정 중 재현에 필요한 것을 모았다. inpainting 모델을 뺀 모든 LDM은 **A100 한 장**으로 학습했다.
 
 | 항목 | 값 |
 |---|---|
@@ -299,7 +299,7 @@ _Figure 11. 큰 inpainting LDM(fine-tuning 포함)으로 빨간 선 안의 사�
 | Autoencoder | Perceptual loss + Patch GAN으로 blur 없이 압축, 2D 구조 유지 |
 | Conditioning | U-Net 안의 Cross-Attention, 조건 인코더 교체로 다양한 조건 처리 |
 | Trade-off | Downsampling factor $$f$$: 작으면 느리고, 크면 품질 정체. LDM-4·8이 최선 |
-| 결과 | ImageNet FID 3.60(ADM-G 4.59), CelebA-HQ FID 5.11, Places inpainting FID 1.50, A100 1장으로 학습 |
+| 결과 | ImageNet FID 3.60(ADM-G 4.59), CelebA-HQ FID 5.11, Places inpainting FID 1.50, inpainting 모델 외에는 A100 1장으로 학습 |
 
 LDM 덕분에 diffusion 연산량은 크게 줄었지만 sampling step이 수십 번 필요하다는 문제는 남았다. 다음 글에서는 이를 **1~4 step**까지 줄인 **Latent Consistency Model(LCM)**을 다룬다.
 

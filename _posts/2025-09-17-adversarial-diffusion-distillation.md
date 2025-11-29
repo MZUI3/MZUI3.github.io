@@ -201,9 +201,9 @@ _Figure 8. 4 step ADD-XL(위)과 50 step SDXL-Base(아래)의 비교이다. ADD-
 
 ## 6. 해석
 
-**1. GAN과 diffusion을 결합했지만, 구성 요소는 대부분 diffusion 쪽에서 왔다.** 학생도 사전학습 diffusion, 교사도 diffusion, 판별기 feature도 사전학습 ViT이다. 무작위 초기화가 붕괴한다는 ablation이 보여 주듯 adversarial loss 혼자서는 이 규모를 감당하지 못한다. GAN이 가져온 것은 **한 step 출력을 실제 이미지 manifold에 올리는 압력**이다. 이 압력이 LCM 계열의 흐림을 없앤 결정적 차이이다.
+**1. GAN과 diffusion을 결합했지만, 구성 요소는 대부분 diffusion 쪽에서 왔다.** 학생도 사전학습 diffusion, 교사도 diffusion, 판별기 feature도 사전학습 ViT이다. 무작위 초기화가 붕괴한다는 ablation이 보여 주듯 이 방법은 사전학습된 diffusion 가중치에 크게 기댄다. GAN이 가져온 것은 **한 step 출력을 실제 이미지 manifold에 올리는 압력**이다. 이 압력이 LCM 계열의 흐림을 없앤 결정적 차이이다.
 
-**2. 증류 손실의 역할은 "품질"이 아니라 "구성"이다.** 증류만으로는 FID 315로 실패하지만, adversarial loss 위에 얹으면 CLIP score가 오른다. 판별기는 "진짜처럼 보이는가"만 보고, 교사는 "프롬프트의 구성을 따르는가"를 본다. 위 코드에서 확인한 것처럼 그 신호는 DreamFusion의 SDS와 같다. 3D 생성에서 2D 교사의 지식을 빌려 오던 도구를 2D 증류로 되가져왔다고 볼 수 있다.
+**2. 증류 손실의 역할은 "품질"이 아니라 "구성"이다.** 증류만으로는 FID 315.6으로 실패하지만, adversarial loss 위에 얹으면 CLIP score가 오른다. 판별기는 "진짜처럼 보이는가"만 보고, 교사는 "프롬프트의 구성을 따르는가"를 본다. 위 코드에서 확인한 것처럼 그 신호는 DreamFusion의 SDS와 같다. 3D 생성에서 2D 교사의 지식을 빌려 오던 도구를 2D 증류로 되가져왔다고 볼 수 있다.
 
 **3. 판별기 설계가 다르다.** 처음부터 학습하는 대신 고정된 DINOv2 feature 위에 가벼운 head만 둔다. 생성 모델 평가에 DINO feature가 좋다는 관찰(Stein et al., 2023)을 판별기에 적용한 것이다. 큰 ViT-L보다 작은 ViT-S가 나았다는 점은 판별기가 너무 강하면 안 된다는 GAN의 오랜 교훈과 맞닿아 있다. 이미지 조건이 텍스트 조건보다 효과적이었다는 결과도 이 설정만의 발견이다.
 

@@ -246,7 +246,7 @@ ODE solver는 학습(증류)할 때만 쓰고 추론에는 쓰지 않는다. 비
 
 - 차이는 **1~2 step에서 가장 크다.** 1 step FID가 DDIM 183.29, Guided-Distill 108.21인데 LCM은 35.36이다.
 - 512 해상도에서 LCM 4 step의 FID 11.10은 DPM-Solver++ 8 step(12.20)보다도 낮다.
-- 다만 8 step이 되면 training-free solver가 CLIP score에서 LCM을 따라잡는다(DPM-Solver++ 29.55 대 LCM 28.84). LCM의 강점은 4 step 이하 구간에 한정된다.
+- 다만 8 step이 되면 training-free solver가 CLIP score에서 LCM을 따라잡는다(DPM-Solver++ 29.55 대 LCM 28.84). LCM의 강점은 4 step 이하 구간에서 두드러진다.
 
 ![2-step, 4-step 생성 결과 비교](/assets/img/posts/latent-consistency-model/fig2.webp)
 _Figure 2. LAION-Aesthetic-6.5+ 프롬프트로 2 step(왼쪽), 4 step(오른쪽) 생성한 결과. 각 묶음은 LCM, Guided-Distill, DPM-Solver++ 순서이다. (출처: Luo et al., 2023)_
