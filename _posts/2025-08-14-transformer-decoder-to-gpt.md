@@ -7,11 +7,11 @@ description: Transformer에서 Decoder만 남긴 GPT의 구조와 causal mask, �
 math: true
 ---
 
-> LLM 시리즈의 첫 글이다. [Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})에서 다룬 Encoder–Decoder 구조에서 Decoder만 떼어내 만든 GPT가, 어떻게 "다음 단어 맞히기" 하나로 지금의 LLM까지 이어졌는지 정리한다.
+> LLM 시리즈의 첫 글이다. [Transformer 글]({% post_url 2025-07-21-attention-is-all-you-need %})에서 다룬 Encoder–Decoder 구조에서 Decoder만 떼어내 만든 GPT가 어떻게 "다음 단어 맞히기" 하나로 지금의 LLM까지 이어졌는지 정리한다.
 
 ## 1. 언어 모델이란
 
-언어 모델(Language Model)은 문장의 확률을 계산하는 모델이다. 문장 $$u_1, u_2, \dots, u_n$$의 확률을 chain rule로 쪼개면
+언어 모델(Language Model)은 문장의 확률을 계산하는 모델이다. 문장 $$u_1, u_2, \dots, u_n$$의 확률을 chain rule로 쪼개면 다음과 같다.
 
 $$
 P(u_1, \dots, u_n) = \prod_{i=1}^{n} P(u_i \mid u_1, \dots, u_{i-1})
@@ -36,13 +36,13 @@ $$
 | Decoder의 **Masked Self-Attention** | 앞쪽 토큰만 보고 다음 토큰 생성 | **○** |
 | Feed-Forward, Residual, LayerNorm | 블록 공통 | ○ |
 
-언어 모델은 "앞만 보고 다음을 맞히는" 일이므로 Decoder의 Masked Self-Attention이 정확히 그 역할을 한다. 그래서 GPT는 Cross-Attention을 뺀 Decoder 블록만 여러 층 쌓은 구조, 즉 **Decoder-only Transformer**이다.
+언어 모델이 하는 일은 "앞만 보고 다음을 맞히는" 것이므로 Decoder의 Masked Self-Attention이 정확히 그 역할을 한다. 그래서 GPT는 Cross-Attention을 뺀 Decoder 블록만 여러 층 쌓는다. 이런 구조를 **Decoder-only Transformer**라고 부른다.
 
 > 반대로 Encoder만 쌓은 것이 BERT이다. BERT는 양방향으로 문맥을 보는 대신 생성에는 약하고, GPT는 한 방향만 보는 대신 자연스럽게 텍스트를 생성할 수 있다.
 
 ## 3. Causal Mask: 미래를 보지 않기
 
-Self-Attention은 원래 모든 토큰이 모든 토큰을 본다. 그대로 학습하면 모델은 다음 토큰을 "예측"하지 않고 그냥 베껴 쓴다. 그래서 attention score 행렬에서 **자기보다 뒤에 있는 위치를 $$-\infty$$로 가린다.**
+Self-Attention에서는 원래 모든 토큰이 모든 토큰을 본다. 그대로 학습하면 모델은 다음 토큰을 "예측"하지 않고 그냥 베껴 쓴다. 그래서 attention score 행렬에서 **자기보다 뒤에 있는 위치를 $$-\infty$$로 가린다.**
 
 $$
 \text{Attention}(Q,K,V) = \text{softmax}\left(\frac{QK^\top}{\sqrt{d_k}} + M\right)V,\qquad
@@ -142,9 +142,9 @@ print(logits.shape, round(loss.item(), 3))         # torch.Size([2, 15, 100]) �
 print(sum(p.numel() for p in GPT(50257, 1024).parameters()))   # 124439808 ≈ GPT-2 small(124M)
 ```
 
-학습 전 loss가 약 4.6인 것은 정상이다. 아무것도 모르는 모델이 100개 토큰에 고르게 확률을 주면 cross entropy는 $$\ln 100 \approx 4.6$$이기 때문이다. 반대로 초기화 코드를 빼고 돌려 보면 loss가 40 이상에서 시작하는데, 이렇게 **"초기 loss가 $$\ln(\text{vocab})$$ 근처인가"**를 보는 것은 언어 모델 구현을 점검하는 간단하고 효과적인 방법이다. 기본 설정(768차원, 12층, 어휘 50,257개, 길이 1024)의 파라미터 수가 GPT-2 small과 같은 약 124M으로 나오는 것도 확인할 수 있다.
+학습 전 loss가 약 4.6인 것은 정상이다. 아무것도 모르는 모델이 100개 토큰에 고르게 확률을 주면 cross entropy는 $$\ln 100 \approx 4.6$$이기 때문이다. 반대로 초기화 코드를 빼고 돌려 보면 loss가 40 이상에서 시작한다. 이렇게 **"초기 loss가 $$\ln(\text{vocab})$$ 근처인가"**를 보는 것은 언어 모델 구현을 점검하는 간단하고 효과적인 방법이다. 기본 설정(768차원, 12층, 어휘 50,257개, 길이 1024)의 파라미터 수도 GPT-2 small과 같은 약 124M으로 나온다.
 
-원래 Transformer와 달라진 점을 정리하면 다음과 같다.
+원래 Transformer와 달라진 점은 다음과 같다.
 
 - **Cross-Attention 제거**
 - **학습되는 Positional Embedding**: sinusoidal 대신 위치마다 임베딩을 학습 (GPT-1~3)
@@ -153,7 +153,7 @@ print(sum(p.numel() for p in GPT(50257, 1024).parameters()))   # 124439808 ≈ G
 
 ## 5. 텍스트 생성: 한 토큰씩
 
-학습은 병렬이지만 생성은 한 토큰씩 한다. 지금까지의 토큰을 넣고 → 다음 토큰의 확률 분포를 얻고 → 하나를 뽑아 뒤에 붙이고 → 반복한다.
+학습은 병렬이지만 생성은 한 토큰씩 한다. 지금까지의 토큰을 넣어 다음 토큰의 확률 분포를 얻고, 하나를 뽑아 뒤에 붙이는 과정을 반복한다.
 
 ```python
 @torch.no_grad()
@@ -210,15 +210,15 @@ bird →
 
 모델은 "→ 뒤에 한국어 번역을 쓰는 패턴"을 프롬프트 안에서 파악하고 `새`를 이어 쓴다. 학습 없이 문맥만으로 과제를 배우는 셈이다.
 
-비슷한 시기에 발표된 **Scaling Law** 연구(Kaplan et al., 2020)는 언어 모델의 loss가 파라미터 수, 데이터 양, 연산량에 대해 거듭제곱 법칙을 따라 예측 가능하게 줄어든다는 것을 보였다. 이로써 "모델을 키우면 좋아진다"는 경험칙이 예측 가능한 법칙이 됐다.
+비슷한 시기에 발표된 **Scaling Law** 연구(Kaplan et al., 2020)는 파라미터 수, 데이터 양, 연산량이 늘수록 언어 모델의 loss가 거듭제곱 법칙을 따라 예측 가능하게 줄어든다는 것을 보였다. 이로써 "모델을 키우면 좋아진다"는 경험칙이 예측 가능한 법칙이 됐다.
 
-이후 **Chinchilla** 연구(Hoffmann et al., 2022)는 같은 연산량이라면 모델 크기와 학습 토큰 수를 비슷한 비율로 함께 늘려야 최적이며(대략 파라미터 1개당 토큰 20개), GPT-3 같은 당시 모델들은 크기에 비해 데이터가 부족했다고 수정했다. 70B 파라미터의 Chinchilla가 더 큰 모델들을 이긴 것이 그 근거였다.
+이후 **Chinchilla** 연구(Hoffmann et al., 2022)는 같은 연산량이라면 모델 크기와 학습 토큰 수를 비슷한 비율로 함께 늘려야 최적이라고(대략 파라미터 1개당 토큰 20개) 수정했다. GPT-3 같은 당시 모델들은 크기에 비해 데이터가 부족했다는 것이다. 70B 파라미터의 Chinchilla가 더 큰 모델들을 이긴 것이 그 근거였다.
 
 ## 7. 다음 토큰 예측만으로는 부족한 것
 
-GPT-3는 똑똑했지만 "인터넷 문서를 이어 쓰는 모델"이었다. 질문을 하면 답을 하는 대신 비슷한 질문을 더 늘어놓기도 했고, 사실이 아닌 내용을 그럴듯하게 쓰거나 유해한 내용을 생성하기도 했다.
+GPT-3는 똑똑했지만 "인터넷 문서를 이어 쓰는 모델"이었다. 질문을 하면 답하는 대신 비슷한 질문을 더 늘어놓기도 했다. 사실이 아닌 내용을 그럴듯하게 쓰거나 유해한 내용을 생성하기도 했다.
 
-학습 목표("다음 토큰을 잘 맞히기")와 우리가 원하는 것("사용자의 의도대로 유용하고 안전하게 답하기") 사이에 차이가 있었던 것이다. 이 차이를 줄이는 과정을 **Alignment**라고 하고, 대표적인 방법이 다음 두 단계이다.
+학습 목표("다음 토큰을 잘 맞히기")와 우리가 원하는 것("사용자의 의도대로 유용하고 안전하게 답하기") 사이에 차이가 있었던 것이다. 이 차이를 줄이는 과정을 **Alignment**라고 한다. 대표적인 방법은 다음 두 단계이다.
 
 1. **Instruction Tuning (SFT)**: "지시–응답" 쌍으로 지도학습
 2. **RLHF**: 사람이 응답들의 선호 순위를 매기고 → 이를 학습한 **보상 모델**을 만든 뒤 → **PPO**로 언어 모델을 최적화
