@@ -210,7 +210,7 @@ _Figure 2. ImageNet top-1 정확도 대 연산량(MAdds). Swin과 DeiT는 저자
 | **Mobile-Former-508M** | 14.0M | 508M | **79.3** |
 
 - Mobile-Former-294M은 top-1 **77.9%**로, MobileNetV3 1.25×(356M, 76.6%)보다 1.3%p 높으면서 연산량은 약 17% 적다.
-- 26M부터 508M까지 일곱 구간 모두에서 같은 급의 효율적인 CNN보다 높다. MobileNetV3와 비교하면 구간별로 1.1~1.9%p씩, 특정 구간에 몰리지 않고 고르게 앞선다.
+- 26M부터 508M까지 일곱 구간 모두에서 같은 급의 효율적인 CNN보다 높다. MobileNetV3가 비교 대상인 구간에서는 1.1~1.9%p씩, 특정 구간에 몰리지 않고 고르게 앞선다.
 - ViT 계열과 비교하면 Mobile-Former-294M(77.9%)이 1.0G FLOPs의 Swin-1G(77.3%)보다, Mobile-Former-508M(79.3%)이 2.0G의 Swin-2G(79.2%)보다 높다. distillation과 1000 epoch 학습을 쓰는 LeViT(305M, 76.6%)도 넘는다.
 
 ### Ablation (Mobile-Former-294M, 300 epoch)
