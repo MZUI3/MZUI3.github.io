@@ -3,7 +3,7 @@ title: "[Face Swapping] Fast Face-swap(Fast Face-swap Using Convolutional Neural
 date: 2025-10-04 22:34:00 +0900
 categories: [Generative AI, Face Swapping]
 tags: [face-swapping, style-transfer, multi-image-style-loss, patch-loss, lighting-loss, cagenet, korshunova, iccv]
-description: "Fast Face-swap Using Convolutional Neural Networks(Korshunova et al., ICCV 2017) 논문 리뷰. 얼굴 교체를 「입력의 포즈·표정은 콘텐츠, 목표 인물의 신원은 스타일」로 정의하고, 같은 위치의 패치를 여러 스타일 이미지에서 찾는 다중 이미지 스타일 손실과 조명 네트워크 손실로 순전파 변환망을 학습해 준실시간 교체(CageNet, SwiftNet)를 만든 과정을 그림·학습 설정·속도와 함께 정리한다. 작은 실험으로 다중 이미지 손실과 조명 손실의 필요성을 확인한다."
+description: "Fast Face-swap Using Convolutional Neural Networks(Korshunova et al., ICCV 2017) 논문 리뷰. 얼굴 교체를 「입력의 포즈·표정은 콘텐츠, 목표 인물의 신원은 스타일」로 정의하고, 같은 위치의 패치를 여러 스타일 이미지에서 찾는 다중 이미지 스타일 손실과 조명 네트워크 손실로 순전파 변환망을 학습해 준실시간 교체(CageNet, SwiftNet)를 만든 과정을 그림·학습 설정·속도와 함께 정리한다. 작은 실험으로 다중 이미지 손실의 필요성을 확인한다."
 math: true
 ---
 
@@ -75,13 +75,13 @@ for nb in (1, 4, 16, 60):
 fy = F.normalize(feats_sorted[:1], dim=1).flatten(2)[0]; fxn = F.normalize(fc, dim=1).flatten(2)[0]
 print(f"  single image, best match over ALL locations (Li & Wand): {(1 - (fxn.T @ fy).max(1).values).mean().item():.4f}")
 print("-> many style images at the same location approximate the identity manifold; one image needs a spatial search that can copy layout")
-# lighting: a VGG-like feature is nearly blind to a smooth illumination gradient, a dedicated lighting feature is not
+# lighting: does a VGG-like feature react less to a smooth illumination gradient than a dedicated lighting feature?
 lit = content * (1 + 0.6 * xx)                           # side light
 vgg_rel = (conv(lit) - fc).norm().item() / fc.norm().item()
 light_feat = lambda img: torch.stack([img.mean(), (img * xx).mean(), (img * yy).mean()])      # a 3-number 'lighting network'
 light_rel = (light_feat(lit) - light_feat(content)).norm().item() / light_feat(content).norm().item()
 print(f"\nside light added: relative change of the VGG-like features {vgg_rel:.3f}, of the lighting features {light_rel:.3f}")
-print("-> an object-recognition feature space is nearly blind to a smooth illumination change, so a dedicated lighting loss is needed")
+print("-> with random weights the VGG-like features react more than the lighting features, so this toy does not reproduce the paper's claim")
 ```
 
 ```text
@@ -94,7 +94,7 @@ multi-image style loss: mean cosine distance of the content features to the best
 -> many style images at the same location approximate the identity manifold; one image needs a spatial search that can copy layout
 
 side light added: relative change of the VGG-like features 0.181, of the lighting features 0.036
--> an object-recognition feature space is nearly blind to a smooth illumination change, so a dedicated lighting loss is needed
+-> with random weights the VGG-like features react more than the lighting features, so this toy does not reproduce the paper's claim
 ```
 
 - $$N_{best}$$가 1에서 60으로 늘면 같은 위치 최근접 거리가 0.133에서 0.004로 줄어든다. 한 장으로는 포즈가 맞는 패치가 없지만 여러 장이면 위치마다 맞는 것이 있다는 뜻이다. 논문이 포즈 순으로 정렬해 상위 16장을 쓰는 이유가 여기에 있다. 한 장에서 모든 위치를 뒤지는 방식도 0.006으로 낮지만, **다른 위치의 패치**를 가져오기 때문에 얼굴 배치를 망칠 수 있다.

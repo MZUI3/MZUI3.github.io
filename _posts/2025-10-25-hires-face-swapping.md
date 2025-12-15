@@ -62,7 +62,7 @@ single = np.array([detect(0.0) for _ in range(frames)])
 ens = np.array([np.mean([detect(d) for d in 0.05 * 1024 * rng.uniform(-1, 1, 9)]) for _ in range(frames)])
 print("landmark jitter (std of a landmark's x over 60 frames of a still face, pixels at 1024x1024)")
 print(f"  single detection      {single.std():.3f}")
-print(f"  mean of 9 perturbed   {ens.std():.3f}   (variance reduction ~ 1/sqrt(n))")
+print(f"  mean of 9 perturbed   {ens.std():.3f}   (std ~ 1/sqrt(n) of one randomly perturbed detection)")
 # (2) multi-band blending that keeps the target's low-frequency lighting: Laplacian pyramid, copy the 2 coarsest target levels
 def pyramid(s, levels=5):
     g = [s]
@@ -96,7 +96,7 @@ for P in (2, 4, 8): print(f"P = {P} identities: pairwise two-way models needed {
 ```text
 landmark jitter (std of a landmark's x over 60 frames of a still face, pixels at 1024x1024)
   single detection      0.538
-  mean of 9 perturbed   2.990   (variance reduction ~ 1/sqrt(n))
+  mean of 9 perturbed   2.990   (std ~ 1/sqrt(n) of one randomly perturbed detection)
 
 multi-band compositing inside the face region
   low-frequency lighting error vs target: plain multi-band 0.157, with target low bands 0.011
@@ -107,7 +107,7 @@ P = 4 identities: pairwise two-way models needed 6, comb model needed 1 (encoder
 P = 8 identities: pairwise two-way models needed 28, comb model needed 1 (encoder + 8 decoders)
 ```
 
-- 이 toy의 앙상블은 떨림을 **늘렸다**(0.54 → 2.99). 검출기의 편향을 박스 오프셋에 비례하게 만들었기 때문에 오프셋을 ±5%(51픽셀)까지 흔들면 편향의 분산이 검출 잡음보다 커진다. 논문의 방법은 "박스 위치에 따른 편향이 평균 0 주위에 무작위"일 때만 분산을 줄이고, 편향이 체계적이면 오히려 해롭다. 논문에서 효과가 있었다는 것은 저자들의 정렬기가 그 조건을 만족했다는 뜻이고, 이 toy는 그 가정이 깨지는 경우를 보여 준다. 이 결과는 그대로 둔다.
+- 이 toy의 앙상블은 떨림을 **늘렸다**(0.54 → 2.99). 검출기의 편향을 박스 오프셋에 비례하게 만들었기 때문에 오프셋을 ±5%(51픽셀)까지 흔들면 편향의 분산이 검출 잡음보다 커진다. 그런데 비교 대상인 단일 검출은 오프셋을 0으로 고정해 이 편향이 아예 없다. 여러 박스의 평균은 무작위 박스 하나로 검출할 때보다는 떨림을 줄이지만, 박스가 전혀 흔들리지 않는 검출보다는 떨림이 크다. 이 결과는 그대로 둔다.
 - 합성은 의도대로 된다. 목표의 거친 두 레벨을 복사하면 얼굴 안쪽의 저주파 조명 오차가 0.157에서 0.011로 줄고, 소스 질감의 고역 상관도 0.62에서 0.83으로 오른다(저주파가 빠져 상관이 깨끗해진다). 대비 계수 0.82는 생성 얼굴이 목표보다 대비가 높아 줄여야 한다는 뜻이다.
 - 8명이면 쌍별 모델 28개 대신 comb 1개면 된다. VFX에서는 학습 시간뿐 아니라 "임의의 연기와 임의의 외형을 조합"할 수 있다는 점도 가치가 있다.
 
@@ -154,7 +154,7 @@ _Figure 10. 교란 초기화 수에 따른 랜드마크 평균 제곱 오차(102
 
 **2. "여러 신원이 표정을 돕는다"는 관찰이 중요하다.** 공유 인코더가 더 많은 사람의 표정을 보면 표정 공간이 풍부해진다는 것은 주체 비의존 방법이 대규모 데이터로 얻는 이점의 일부이다. DFL의 LIAE가 두 신원의 잠재를 정렬하는 것과도 통한다.
 
-**3. 고해상도의 적은 떨림이다.** 저해상도에서 무시되던 서브픽셀 불일치가 1024²에서 아티팩트가 된다는 지적은 이후 [FSGANv2]({% post_url 2025-11-09-fsganv2 %})의 1€ 필터식 평활화, [FSLSD]({% post_url 2025-11-15-fslsd %})의 코드 궤적 제약처럼 시간 일관성 전용 설계로 이어진다. 위 toy가 보여 주듯 앙상블 평균은 편향이 무작위일 때만 답이다.
+**3. 고해상도의 적은 떨림이다.** 저해상도에서 무시되던 서브픽셀 불일치가 1024²에서 아티팩트가 된다는 지적은 이후 [FSGANv2]({% post_url 2025-11-09-fsganv2 %})의 1€ 필터식 평활화, [FSLSD]({% post_url 2025-11-15-fslsd %})의 코드 궤적 제약처럼 시간 일관성 전용 설계로 이어진다. 위 toy가 보여 주듯 앙상블 평균의 이득은 단일 검출의 박스가 얼마나 흔들리느냐에 달려 있다.
 
 **4. 합성을 설계 대상으로 삼았다.** "조명은 목표, 세부는 소스"라는 주파수 분해는 [AOT]({% post_url 2025-10-13-aot %})의 최적 수송과 [HifiFace]({% post_url 2025-10-31-hififace %})의 SFF가 네트워크 안에서 하려는 일을 고전 피라미드로 명시적으로 처리한 것이다.
 

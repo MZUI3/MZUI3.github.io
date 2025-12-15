@@ -61,7 +61,7 @@ print(f"{'comparison':<42} {'aligned L2':>10} {'contextual':>11}")
 for name, f in (("same features, no shift", base), ("same features, shifted 1 px (shape change)", shift(base, 1, 0)),
                 ("same features, shifted 2 px", shift(base, 2, 1)), ("different texture, aligned", other)):
     print(f"{name:<42} {l2(base, f):10.3f} {contextual(base, f):11.3f}")
-print("-> L2 punishes a shape deformation as much as a texture change; the contextual loss ignores WHERE a feature is and only asks whether it exists")
+print("-> L2 also punishes a shape deformation (up to about 1/3 of a texture change here); the contextual loss ignores WHERE a feature is and only asks whether it exists")
 # why FaceInpainter masks the neck too: face-shape change leaves a gap between the new face and the old neck/background boundary
 n = 64; yy, xx = np.mgrid[0:n, 0:n]
 old_face = ((xx - 32) ** 2 / 300 + (yy - 32) ** 2 / 500) < 1; new_face = ((xx - 32) ** 2 / 200 + (yy - 32) ** 2 / 500) < 1   # thinner source face
@@ -75,7 +75,7 @@ same features, no shift                         0.000      -0.000
 same features, shifted 1 px (shape change)      0.260      -0.000
 same features, shifted 2 px                     0.645      -0.000
 different texture, aligned                      1.888       0.516
--> L2 punishes a shape deformation as much as a texture change; the contextual loss ignores WHERE a feature is and only asks whether it exists
+-> L2 also punishes a shape deformation (up to about 1/3 of a texture change here); the contextual loss ignores WHERE a feature is and only asks whether it exists
 
 thinner source face in the target's hole: 230 background pixels must be hallucinated (the 'inpainting' in identity-guided face inpainting)
 ```
@@ -171,7 +171,7 @@ SMD2(회색 차이 계수의 합)는 선명도를 나타낸다. 1단계만으로
 
 **4. 이질 도메인은 새 문제이지만 평가는 얇다.** 비교 대상이 FaceSwap뿐이고 데이터도 두 개이다. 그래도 "사진으로 학습한 신원 코드를 그림에 넣는다"는 설정은 이후 스타일화된 얼굴 편집의 선행 사례이다.
 
-**5. 평가를 읽을 때 주의할 점.** 2단계는 선명도(SMD2)를 올리지만 포즈·표정 오차를 키운다. 논문 표에 함께 실린 종합 점수(Overall, ID 검색 − 포즈 − 표정 + SMD2)는 저자들이 정의한 임의 합산이다. SimSwap의 표정 수치는 비어 있다. 이질 도메인 비교의 ID 검색에서는 얼굴 인식기가 그림에서 얼마나 믿을 만한지가 불분명하다. 위 toy의 컨텍스추얼 손실은 부드러운 합성 특징 맵으로 쟀기 때문에 실제 VGG 특징보다 이동 불변성이 과장됐을 수 있다.
+**5. 평가를 읽을 때 주의할 점.** 2단계는 선명도(SMD2)를 올리지만 포즈·표정 오차를 키운다. 논문 표에 함께 실린 종합 점수(Overall, ID 검색 − 포즈 − 표정 + SMD2)는 저자들이 정의한 임의 합산이다. SimSwap의 표정 수치는 비어 있다. 이질 도메인 비교의 ID 검색에서는 얼굴 인식기가 그림에서 얼마나 믿을 만한지가 불분명하다. 위 toy의 컨텍스추얼 손실은 np.roll로 같은 특징의 자리만 바꿔 쟀기 때문에 실제 VGG 특징보다 이동 불변성이 과장됐을 수 있다.
 
 ## 6. 정리
 

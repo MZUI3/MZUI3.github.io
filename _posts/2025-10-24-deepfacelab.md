@@ -38,7 +38,7 @@ _Figure 3. 학습 단계의 두 구조. 위 DF는 Encoder와 Inter를 공유하�
 ![구조별 ablation](/assets/img/posts/deepfacelab/fig6.webp)
 _Figure 6. 같은 src·dst 쌍을 LIAE, DF, LIAEHD, DFHD로 학습한 결과. 후처리 영향을 빼려고 변환 결과 대신 학습 미리보기를 보여 준다. (출처: Petrov et al., 2020)_
 
-**손실과 기법**: 손실은 DSSIM + MSE를 섞어 쓴다(DSSIM은 얼굴을 빨리 일반화하고 MSE는 선명도를 맡는다). 여기에 눈 영역에 가중치를 둔 마스크 SSIM, GAN 옵션(세부·주름·점이 살아난다), **TrueFace**(LIAE에서 $$F^{AB}_{src} \approx F^{AB}_{dst}$$, DF에서 $$F_{src} \approx F_{dst}$$가 되도록 강제해 변환 결과가 dst를 더 닮게 한다), 합성곱 인식 초기화, 학습률 드롭아웃을 쓴다. 다중 GPU와 반정밀도로 돌릴 수 있고 2GB VRAM에서도 동작한다.
+**손실과 기법**: 손실은 DSSIM + MSE를 섞어 쓴다(DSSIM은 얼굴을 빨리 일반화하고 MSE는 선명도를 맡는다). 여기에 눈 영역에 가중치를 둔 마스크 SSIM, GAN 옵션(세부·주름·점이 살아난다), **TrueFace**(LIAE에서 $$F^{AB}_{src} \approx F^{AB}_{dst}$$, DF에서 $$F_{src} \approx F_{dst}$$가 되도록 강제해 변환 결과가 src를 더 닮게 한다), 합성곱 인식 초기화, 학습률 드롭아웃을 쓴다. 다중 GPU와 반정밀도로 돌릴 수 있고 2GB VRAM에서도 동작한다.
 
 ![GAN 유무 비교](/assets/img/posts/deepfacelab/fig7.webp)
 _Figure 7. 왼쪽은 원본 얼굴, 가운데는 GAN 없이 학습한 모델의 재구성, 오른쪽은 GAN을 더한 모델의 재구성이다. 확대한 눈가·입술·주름을 보면 GAN을 쓴 쪽이 세부가 더 선명하고 덜 뭉개진다. (출처: Petrov et al., 2020)_
@@ -131,7 +131,7 @@ _Figure 5(a). FaceForensics++ 얼굴에서 DeepFakes, FaceSwap, Face2Face와 DFL
 
 DFL은 포즈와 신원(dlib 검증 거리)에서 가장 좋고 랜드마크는 Nirkin 등이 더 좋다. 본문은 "DFL이 포즈와 표정을 더 잘 유지한다"고 쓰지만, 표정 지표인 랜드마크 거리는 Nirkin 등(0.35)이 DFL(0.73)보다 낫다. 포즈 오차의 표준편차도 1.07로 평균(1.12)과 비슷해 영상마다 편차가 크다.
 
-Ablation(Table 2)은 같은 설정에서 구조만 바꿨다. DFHD와 LIAEHD는 특징 추출 층과 residual block을 더한 버전이다.
+Ablation(Table 2)은 거의 같은 설정에서 구조와 GAN·TrueFace 사용 여부를 바꿨다. DFHD와 LIAEHD는 특징 추출 층과 residual block을 더한 버전이다.
 
 | 구조 | SSIM ↑ | 검증 거리 ↓ | 랜드마크 ↓ | 포즈 ↓ |
 |---|---|---|---|---|

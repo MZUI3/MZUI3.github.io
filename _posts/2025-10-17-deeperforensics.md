@@ -183,7 +183,7 @@ print(f"\n{'distortion':<10} {'level':>5}   clean-trained   perturbation-trained
 for d in (None, "blur", "noise", "compress"):
     for lv in ((0,) if d is None else (1, 3, 5)):
         print(f"{str(d):<10} {lv:>5}      {acc(clean, d, lv):5.1f}            {acc(robust, d, lv):5.1f}")
-print("-> blur/compression erase the spatial high-frequency cue; the detector trained on perturbed data shifts weight to the temporal cue")
+print("-> blur erases the spatial high-frequency cue, strong noise raises both cues in real videos; the detector trained on perturbed data shifts weight to the temporal cue")
 ```
 
 ```text
@@ -200,10 +200,10 @@ noise          5       50.3             90.0
 compress       1      100.0             99.8
 compress       3      100.0            100.0
 compress       5       99.7             98.3
--> blur/compression erase the spatial high-frequency cue; the detector trained on perturbed data shifts weight to the temporal cue
+-> blur erases the spatial high-frequency cue, strong noise raises both cues in real videos; the detector trained on perturbed data shifts weight to the temporal cue
 ```
 
-- 깨끗한 데이터로 학습한 탐지기는 고주파 단서에 가중치 1.5를 두었다가 강한 잡음(수준 5)에서 50%로 무너진다. 잡음이 진짜 영상에도 고주파를 더해 단서가 사라지기 때문이다. 블러 수준 3~5에서도 93%로 떨어진다.
+- 깨끗한 데이터로 학습한 탐지기는 고주파 단서에 가중치 1.5를 두었다가 강한 잡음(수준 5)에서 50%로 무너진다. 잡음이 진짜 영상의 고주파와 깜빡임 값을 함께 끌어올려 진짜까지 가짜로 판정하기 때문이다. 블러 수준 3~5에서도 93%로 떨어진다.
 - 왜곡을 섞어 학습하면 고주파 가중치가 0.2로 줄고 시간 단서(깜빡임)에 의존해 잡음 5에서도 90%를 유지한다. 벤치마크의 두 메시지인 왜곡 학습의 필요성과 시간 단서의 가치가 이렇게 작은 모델에서도 그대로 나온다. 물론 실제 탐지기의 단서는 훨씬 복잡하고, 깜빡임도 [FSGANv2]({% post_url 2025-11-09-fsganv2 %})나 [FSLSD]({% post_url 2025-11-15-fslsd %})처럼 시간 일관성을 다루는 교체기에서는 약해진다.
 
 ## 6. 해석
