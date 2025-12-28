@@ -12,7 +12,7 @@ math: true
 > - **학회**: ICLR 2022 · [arXiv:2110.06169](https://arxiv.org/abs/2110.06169) · [코드](https://github.com/ikostrikov/implicit_q_learning)
 {: .prompt-tip }
 
-> Offline RL 카테고리의 첫 글이다. **IQL(Implicit Q-Learning)**은 offline RL의 핵심 문제인 **분포 밖 행동의 과대평가**를, 아예 데이터셋에 없는 행동의 가치를 한 번도 계산하지 않는 방식으로 피한다.
+> Offline RL 카테고리의 첫 글이다. **IQL(Implicit Q-Learning)**은 데이터셋에 없는 행동의 가치를 아예 한 번도 계산하지 않는 방식으로 offline RL의 핵심 문제인 **분포 밖 행동의 과대평가**를 피한다.
 
 ## 1. Offline RL이란
 
@@ -34,7 +34,7 @@ Offline RL은 두 목표 사이의 균형을 맞춰야 한다.
 
 Q-learning의 target에는 $$\max_{a'}Q(s', a')$$가 있다. 이 max가 고르는 $$a'$$는 데이터셋에 없는 행동일 수 있고, 그런 행동의 Q 값은 학습된 적이 없어 엉뚱하게 크게 추정된다(extrapolation). Online이라면 그 행동을 실제로 해 보고 바로잡겠지만, offline에서는 바로잡을 방법이 없어 오차가 누적된다.
 
-기존 방법들은 behavior policy와의 거리를 규제하거나(BCQ, BRAC), 데이터에 없는 행동에 낮은 가치를 주는(CQL) 등으로 대응했지만, 여전히 학습 중에 분포 밖 행동의 Q 값을 계산해야 해서 extrapolation을 완전히 피하지 못했다.
+기존 방법들은 behavior policy와의 거리를 규제하거나(BCQ, BRAC) 데이터에 없는 행동에 낮은 가치를 주는(CQL) 식으로 대응했다. 하지만 여전히 학습 중에 분포 밖 행동의 Q 값을 계산해야 해서 extrapolation을 완전히 피하지 못했다.
 
 ## 2. 두 극단: Single-step vs Multi-step DP
 
@@ -45,7 +45,7 @@ IQL은 **분포 밖 행동을 묻지 않으면서도 multi-step 개선**의 효�
 
 ## 3. 핵심 아이디어: Upper Expectile
 
-$$\max_{a'}Q(s', a')$$를 직접 계산하지 않고, **데이터셋에 있는 행동들의 Q 값 분포의 상위 기댓값(upper expectile)**으로 근사한다. SARSA 형태의 TD 학습을 조금 수정해서, 평균이 아니라 상위 쪽을 추정하게 만든다.
+$$\max_{a'}Q(s', a')$$를 직접 계산하지 않고, **데이터셋에 있는 행동들의 Q 값 분포에서 상위 기댓값(upper expectile)**으로 근사한다. SARSA 형태의 TD 학습을 조금 수정해서 평균이 아니라 상위 쪽을 추정하게 만든다.
 
 ### Expectile Regression
 
@@ -84,7 +84,7 @@ for tau in [0.5, 0.7, 0.9, 0.99]:
 # 0.5 4.0 / 0.7 5.263 / 0.9 7.692 / 0.99 9.709
 ```
 
-$$\tau = 0.5$$에서는 평균(4.0)이고, $$\tau$$를 키울수록 데이터 속 최댓값(10)에 다가간다. 중요한 점은 $$V$$가 **10을 넘지 않는다**는 것이다. 데이터에 없는 행동이 아무리 커 보여도 $$V$$는 데이터에 있는 행동의 Q 값들 범위 안에서만 움직이므로, extrapolation으로 부풀려진 값이 target에 끼어들 수 없다. 반대로 $$\tau$$를 1에 너무 가깝게 두면 운 좋게 크게 추정된 소수의 Q 값에 끌려가므로, 과제마다 적절한 값(0.7, 0.9 등)을 고른다.
+$$\tau = 0.5$$에서는 평균(4.0)이고, $$\tau$$를 키울수록 데이터 속 최댓값(10)에 다가간다. 여기서 $$V$$가 **10을 넘지 않는다**는 점이 중요하다. 데이터에 없는 행동의 가치가 아무리 커 보여도 $$V$$는 데이터에 있는 행동의 Q 값들 범위 안에서만 움직이므로, extrapolation으로 부푼 값이 target에 끼어들 수 없다. 반대로 $$\tau$$를 1에 너무 가깝게 두면 운 좋게 크게 추정된 소수의 Q 값에 끌려가므로, 과제마다 적절한 값(0.7, 0.9 등)을 고른다.
 
 ## 4. 방법
 
@@ -92,7 +92,7 @@ $$\tau = 0.5$$에서는 평균(4.0)이고, $$\tau$$를 키울수록 데이터 �
 
 ### ① Value Function: Expectile Regression
 
-상태 가치 $$V(s)$$가, 데이터셋 행동들의 Q 값 분포에서 upper expectile이 되도록 학습한다.
+상태 가치 $$V(s)$$가 데이터셋 행동들의 Q 값 분포에서 upper expectile이 되도록 학습한다.
 
 $$
 \mathcal{L}_V(\psi) = \mathbb{E}_{(s, a) \sim \mathcal{D}}\Big[L_2^\tau\big(Q_{\hat{\theta}}(s, a) - V_\psi(s)\big)\Big]
@@ -108,13 +108,13 @@ $$
 \mathcal{L}_Q(\theta) = \mathbb{E}_{(s, a, s') \sim \mathcal{D}}\Big[\big(r(s, a) + \gamma V_\psi(s') - Q_\theta(s, a)\big)^2\Big]
 $$
 
-$$V$$가 이미 "데이터 안에서의 max"를 근사하고 있으므로, 이 반복은 데이터에 있는 행동만으로 multi-step 개선을 하는 것과 같다. 그리고 계산 어디에서도 **데이터에 없는 행동의 Q 값을 묻지 않는다.** 이것이 "implicit"의 의미이다.
+$$V$$가 이미 "데이터 안에서의 max"를 근사하고 있으므로 이 반복은 데이터에 있는 행동만으로 multi-step 개선을 하는 것과 같다. 계산 어디에서도 **데이터에 없는 행동의 Q 값을 묻지 않는다.** 이것이 "implicit"의 의미이다.
 
-$$V$$를 따로 두는 이유는, $$Q(s', a')$$에 expectile을 바로 적용하면 다음 상태 전이의 확률성(운 좋은 전이)까지 상위 쪽으로 평가하게 되기 때문이다. $$V$$는 행동에 대해서만 expectile을 취한다. Q는 **double Q-learning**처럼 두 개를 두고 작은 값을 쓴다.
+$$V$$를 따로 두는 이유는 $$Q(s', a')$$에 expectile을 바로 적용하면 다음 상태 전이의 확률성(운 좋은 전이)까지 상위 쪽으로 평가하게 되기 때문이다. $$V$$는 행동에 대해서만 expectile을 취한다. Q는 **double Q-learning**처럼 두 개를 두고 작은 값을 쓴다.
 
 ### ② Policy Extraction: Advantage Weighted Regression
 
-가치 함수가 학습되면, 정책은 데이터셋 행동을 advantage로 가중해서 모방한다(AWR).
+가치 함수가 학습되면 정책은 데이터셋 행동을 advantage로 가중해서 모방한다(AWR).
 
 $$
 \mathcal{L}_\pi(\phi) = -\mathbb{E}_{(s, a) \sim \mathcal{D}}\Big[\exp\big(\beta\,(Q_{\hat{\theta}}(s, a) - V_\psi(s))\big)\log\pi_\phi(a \mid s)\Big]
@@ -145,12 +145,12 @@ def iql_update(batch, q1, q2, q_target1, q_target2, v, policy, tau=0.7, beta=3.0
 
 ### 간단한 미로
 
-U자 미로에서 출발점 하나, 목표 하나를 둔다. 목표에 들어가면 보상 10, 나머지는 0이고, 25% 확률로 의도와 상관없이 무작위 칸으로 이동한다. 데이터셋은 **최적 궤적 1개와 무작위 행동 궤적 99개**이다($$\gamma = 0.9$$).
+U자 미로에 출발점과 목표를 하나씩 둔다. 목표에 들어가면 보상이 10, 나머지는 0이다. 25% 확률로 의도와 상관없이 무작위 칸으로 이동한다. 데이터셋은 **최적 궤적 1개와 무작위 행동 궤적 99개**이다($$\gamma = 0.9$$).
 
 ![U자 미로 실험](/assets/img/posts/implicit-q-learning/fig2.webp)
 _Figure 2. (a) 미로 MDP, (b) 실제 최적 가치 $$V^\star$$, (c) one-step policy evaluation, (d) IQL($$\tau = 0.95$$). 색은 가치, 화살표는 정책이다. (출처: Kostrikov et al., 2022)_
 
-Figure 2 (c)처럼 single-step 방법(Onestep RL)은 behavior policy, 즉 거의 무작위 정책의 가치를 배우므로 목표에서 조금만 멀어져도 가치가 0 근처로 떨어지고, 먼 칸의 정책은 noise에 가깝다. IQL은 데이터 안에서 반복적으로 DP를 하므로 (d)처럼 가치가 출발점까지 전파되어 (b)의 최적 가치와 거의 같아진다.
+Single-step 방법(Onestep RL)은 behavior policy, 즉 거의 무작위인 정책의 가치를 배운다. 그래서 Figure 2 (c)처럼 목표에서 조금만 멀어져도 가치가 0 근처로 떨어지고, 먼 칸의 정책은 noise에 가깝다. IQL은 데이터 안에서 반복적으로 DP를 하므로 (d)처럼 가치가 출발점까지 전파되어 (b)의 최적 가치와 거의 같아진다.
 
 ### D4RL
 
@@ -172,12 +172,12 @@ D4RL normalized score이다(Table 1, locomotion은 10 seed × 10 에피소드 �
 - **MuJoCo locomotion**: 데이터에 최적에 가까운 궤적이 많이 섞여 있어 single-step 방법도 잘하는 영역이다. IQL은 합계 692.4로 가장 좋은 CQL(698.5)과 비슷한 수준이다.
 - **AntMaze**: 개미 로봇이 미로를 통과하는 과제로, 데이터에 완전한 성공 궤적이 거의 또는 전혀 없다. 여러 궤적의 조각을 이어 붙여야(stitching) 하므로 **multi-step DP가 필수**이다. Onestep RL과 DT는 medium·large에서 거의 0점인데, IQL은 합계 378.0으로 CQL(303.6)도 앞선다.
 - **Kitchen, Adroit**: 논문은 이 두 도메인에서는 대부분의 RL 방법이 모방 학습과 비슷해 변별력이 낮다고 보고 부록(Table 3)에만 싣는다. IQL 합계가 BC보다 조금 높은 정도이다.
-- 학습 시간은 같은 JAX 재구현 기준으로, CQL의 약 4분의 1이다. GTX1080 한 장에서 1M 업데이트가 20분이 안 걸린다.
+- 학습 시간은 같은 JAX 재구현 기준으로 CQL의 약 4분의 1이다. GTX1080 한 장에서 1M 업데이트가 20분이 안 걸린다.
 
 ![τ에 따른 AntMaze 성능](/assets/img/posts/implicit-q-learning/fig3.webp)
 _Figure 3. AntMaze 네 과제에서 $$\tau = 0.5, 0.7, 0.9$$의 학습 곡선. stitching이 필요한 과제에서는 큰 expectile이 필수이다. (출처: Kostrikov et al., 2022)_
 
-Figure 3이 앞의 이론을 그대로 보여 준다. $$\tau = 0.5$$(SARSA와 같음)는 네 과제 모두 0점 근처이고, $$\tau = 0.7$$도 거의 오르지 못하며, $$\tau = 0.9$$에서야 medium은 약 70, large는 약 40까지 올라간다. 그래서 expectile $$\tau$$는 locomotion에서 0.7, AntMaze에서 0.9처럼 과제에 따라 조정한다.
+Figure 3이 앞의 이론을 그대로 보여 준다. $$\tau = 0.5$$(SARSA와 같음)는 네 과제 모두 0점 근처이고 $$\tau = 0.7$$도 거의 오르지 못한다. $$\tau = 0.9$$에서야 medium은 약 70, large는 약 40까지 올라간다. 그래서 expectile $$\tau$$는 locomotion에서 0.7, AntMaze에서 0.9처럼 과제에 따라 조정한다.
 
 ### Online Fine-tuning
 
@@ -206,7 +206,7 @@ Offline으로 1M step 학습한 뒤, 환경 step마다 gradient 1번씩 온라�
 | Fine-tuning (손 조작) | $$\tau = 0.8$$, $$\beta = 3.0$$, offline 25,000 step, 탐험용 Gaussian noise 표준편차 0.03 |
 | 구현 | JAX + Flax, GTX1080 1장에서 1M 업데이트 20분 미만 |
 
-V와 Q 업데이트는 한 step 안에서 번갈아 하고(Algorithm 1), 정책은 가치 학습에 전혀 영향을 주지 않으므로 가치 학습 뒤에 따로 추출해도 되고 동시에 학습해도 된다. 온라인 fine-tuning에서는 동시 학습을 쓴다.
+V와 Q 업데이트는 한 step 안에서 번갈아 한다(Algorithm 1). 정책은 가치 학습에 전혀 영향을 주지 않으므로 가치 학습 뒤에 따로 추출해도 되고 동시에 학습해도 된다. 온라인 fine-tuning에서는 동시 학습을 쓴다.
 
 ## 7. 정리
 
@@ -216,7 +216,7 @@ V와 Q 업데이트는 한 step 안에서 번갈아 하고(Algorithm 1), 정책�
 | Q 학습 | 데이터셋 행동만 | $$r + \gamma V(s')$$, max 없음 |
 | 정책 추출 | 데이터셋 행동만 | Advantage 가중 회귀 (AWR) |
 
-IQL은 SARSA식 TD에 손실 함수 하나만 바꾼 단순한 구조이고 빠르기까지 해서(1M step 약 20분), 이후 offline RL의 강력한 baseline이 됐다. 다만 Figure 3처럼 $$\tau$$는 과제 성격(stitching 필요 여부)에 맞춰 골라야 한다. 다음 글에서는 탐험 보너스를 **뒤집어서** offline RL에 쓰는 [Anti-Exploration]({% post_url 2025-11-30-anti-exploration %})을 다룬다.
+IQL은 SARSA식 TD에서 손실 함수 하나만 바꾼 단순한 구조인 데다 빠르기까지 해서(1M step 약 20분) 이후 offline RL의 강한 baseline이 됐다. 다만 Figure 3처럼 $$\tau$$는 과제 성격(stitching 필요 여부)에 맞춰 골라야 한다. 다음 글에서는 탐험 보너스를 **뒤집어서** offline RL에 쓰는 [Anti-Exploration]({% post_url 2025-11-30-anti-exploration %})을 다룬다.
 
 ## References
 
