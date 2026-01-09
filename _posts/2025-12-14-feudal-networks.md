@@ -16,7 +16,7 @@ math: true
 
 ## 1. 배경: Feudal Reinforcement Learning
 
-보상이 드물고, 기억이 필요한(non-Markovian) 환경은 복잡도가 매우 높다. 이를 다루기 위해 **봉건제(feudal)**처럼 계층을 두는 **FRL**(Dayan & Hinton, 1993)이 제안됐다.
+보상이 드물고 기억이 필요한(non-Markovian) 환경은 복잡도가 매우 높다. 이런 환경을 다루려고 **봉건제(feudal)**처럼 계층을 두는 **FRL**(Dayan & Hinton, 1993)이 제안됐다.
 
 - 목표를 위에서 아래로 내려보냄
 - **목표 설정과 목표 달성을 분리**: 상위는 목표를 정할 뿐, 어떻게 도달할지는 정하지 않음
@@ -37,7 +37,7 @@ math: true
 
 ## 3. 구조
 
-Worker와 Manager 두 모듈로 구성되고, **지각 모듈(perceptual module)**을 공유한다. 아래 Figure 1에서 위쪽 상자가 Manager, 아래쪽 상자가 Worker이다.
+FuN은 Worker와 Manager 두 모듈로 구성되고, 두 모듈은 **지각 모듈(perceptual module)**을 공유한다. 아래 Figure 1에서 위쪽 상자가 Manager, 아래쪽 상자가 Worker이다.
 
 ![FuN 전체 구조](/assets/img/posts/feudal-networks/fig1.webp)
 _Figure 1. FuN 구조. Manager가 만든 목표 $$g_t$$는 "No gradient" 점선을 지나 Worker로 들어가고, Manager는 transition policy gradient, Worker는 일반 policy gradient로 따로 학습한다. 목표 임베딩 차원은 $$k=16$$, 상태 차원은 $$d=256$$이다. (출처: Vezhnevets et al., 2017)_
@@ -52,7 +52,7 @@ $$
 
 ### Manager
 
-Manager 자신의 상태 공간에서 상태 $$s_t$$를 정의하고, 순환 신경망으로 **목표 벡터** $$g_t$$를 출력해 정규화한다.
+Manager는 자신의 상태 공간에서 상태 $$s_t$$를 정의하고, 순환 신경망으로 **목표 벡터** $$g_t$$를 출력해 정규화한다.
 
 $$
 s_t = f^{Mspace}(z_t),\qquad h^M_t, \hat{g}_t = f^{Mrnn}(s_t, h^M_{t-1}),\qquad g_t = \frac{\hat{g}_t}{\lVert\hat{g}_t\rVert}
@@ -75,15 +75,15 @@ $$
 h^W_t, U_t = f^{Wrnn}(z_t, h^W_{t-1}),\qquad \pi_t = \text{SoftMax}(U_t\,w_t)
 $$
 
-목표 $$g$$가 정책에 곱셈으로 들어가므로, 같은 Worker가 목표에 따라 다른 행동을 하게 된다. $$\phi$$는 bias가 없어서 목표와 무관한 상수 벡터를 만들 수 없으므로, Manager의 목표는 항상 정책에 영향을 준다.
+목표 $$g$$가 정책에 곱셈으로 들어가므로, 같은 Worker가 목표에 따라 다른 행동을 하게 된다. $$\phi$$에는 bias가 없어서 목표와 무관한 상수 벡터를 만들 수 없다. 그래서 Manager의 목표는 항상 정책에 영향을 준다.
 
-환경은 행동을 받아 다음 관측 $$x_{t+1}$$과 보상 $$r_t$$를 주고, 종료 상태까지 반복한다.
+환경은 행동을 받아 다음 관측 $$x_{t+1}$$과 보상 $$r_t$$를 주고, 이 과정이 종료 상태까지 반복된다.
 
 ## 4. 학습
 
 ### Manager: Transition Policy Gradient
 
-Manager의 목표를 Worker의 행동을 통해 역전파로 학습시키면, 목표가 의미를 잃고 Worker의 내부 변수처럼 되어 버린다. 그래서 Manager는 따로 학습한다. 목표 $$g_t$$의 방향이 $$c$$ step 뒤 실제로 일어난 상태 변화와 같아지도록, 그 변화가 좋은 결과(advantage)를 냈다면 그 방향을 강화한다.
+Manager의 목표를 Worker의 행동을 거쳐 역전파로 학습시키면, 목표가 의미를 잃고 Worker의 내부 변수처럼 되어 버린다. 그래서 Manager는 따로 학습한다. $$c$$ step 뒤 실제로 일어난 상태 변화가 좋은 결과(advantage)를 냈다면, 목표 $$g_t$$의 방향이 그 변화와 같아지도록 강화한다.
 
 $$
 \nabla g_t = A^M_t\,\nabla_\theta\,d_{\cos}\big(s_{t+c} - s_t,\ g_t(\theta)\big),\qquad A^M_t = R_t - V^M_t(x_t, \theta)
@@ -97,7 +97,7 @@ Worker가 결국 어떤 상태 변화를 만들어 낼지를 하나의 "전이 �
 
 ### Worker: Intrinsic Reward
 
-Worker는 최근 목표 방향대로 상태를 움직였는지로 intrinsic reward를 받는다.
+Worker는 최근 목표 방향대로 상태를 움직였는지에 따라 intrinsic reward를 받는다.
 
 $$
 r^I_t = \frac{1}{c}\sum_{i=1}^{c}d_{\cos}\big(s_t - s_{t-i},\ g_{t-i}\big)
@@ -111,7 +111,7 @@ $$
 
 ### Dilated LSTM
 
-Manager는 긴 시간 단위로 움직여야 한다. **Dilated LSTM**은 내부 상태를 $$r$$개(예: 10)의 그룹으로 나눠, 매 step 그중 하나만 업데이트한다. 각 그룹은 $$r$$ step마다 한 번씩 갱신되므로 긴 시간 의존성을 기억하기 쉽고, 출력은 최근 $$c$$ step의 출력을 합쳐(pooling) 만들기 때문에 매 step 목표를 낼 수 있다. 논문은 $$r = c = 10$$으로 두므로, 최근 10 step 출력의 합은 곧 10개 그룹 각각의 최신 출력의 합이다.
+Manager는 긴 시간 단위로 움직여야 한다. **Dilated LSTM**은 내부 상태를 $$r$$개(예: 10)의 그룹으로 나눠 매 step 그중 하나만 업데이트한다. 각 그룹은 $$r$$ step마다 한 번씩 갱신되므로 긴 시간 의존성을 기억하기 쉽다. 출력은 최근 $$c$$ step의 출력을 합쳐(pooling) 만들기 때문에 매 step 목표를 낼 수 있다. 논문은 $$r = c = 10$$으로 두므로, 최근 10 step 출력의 합은 곧 10개 그룹 각각의 최신 출력의 합이다.
 
 ```python
 import torch
@@ -207,7 +207,7 @@ print(worker_intrinsic(s_hist, goal_hist).shape)   # torch.Size([2]) 배치마�
 | 할인율 | Atari: Worker 0.95 고정, Manager 0.99 또는 0.95. Montezuma: Worker 0.99, Manager 0.999 (LSTM 0.99) |
 | 결과 보고 | 최종 점수 기준 상위 5개 agent의 에피소드 평균 점수 |
 
-Worker와 Manager의 할인율을 따로 둘 수 있다는 점이 눈에 띈다. Worker는 가까운 보상에 집중하고, Manager는 더 먼 미래를 보게 할 수 있다.
+Worker와 Manager의 할인율을 따로 둘 수 있다는 점이 눈에 띈다. Worker는 가까운 보상에 집중하게 하고, Manager는 더 먼 미래를 보게 할 수 있다.
 
 ## 6. 실험
 
@@ -218,7 +218,7 @@ Atari와 DeepMind Lab(3D 미로 Labyrinth)에서 LSTM baseline(A3C)과 비교했
 ![Montezuma's Revenge 결과와 학습된 하위 목표](/assets/img/posts/feudal-networks/fig2.webp)
 _Figure 2. (a) Montezuma's Revenge 학습 곡선. (b) 첫 번째 방에서 FuN이 학습한 하위 목표. 막대가 높을수록 그 프레임이 여러 과거 상태의 목표 방향을 가장 잘 만족한 지점이라는 뜻이고, 높은 막대가 사다리·열쇠 같은 의미 있는 지점에 대응한다. (출처: Vezhnevets et al., 2017)_
 
-- LSTM은 첫 번째 방을 푸는 점수(400점, 열쇠를 집고 문을 여는 것)에 도달하는 데 **300 epoch 넘게** 걸렸고, 약 900 epoch까지 그 점수에 머물렀다. LSTM은 학습률 탐색 범위를 넓히는 등 하이퍼파라미터를 더 공들여 찾은 뒤에야 겨우 진전이 보였다.
+- LSTM은 첫 번째 방을 푸는 점수(400점, 열쇠를 집고 문을 여는 것)에 도달하는 데 **300 epoch 넘게** 걸렸고, 약 900 epoch까지 그 점수에 머물렀다. LSTM은 학습률 탐색 범위를 넓히는 등 하이퍼파라미터를 더 공들여 찾은 뒤에야 겨우 진전을 보였다.
 - FuN은 **200 epoch 안에** 첫 방을 풀고 다른 방들로 나아가 최대 **약 2600점**까지 얻었다.
 - Figure 2(b)의 하위 목표 중 두 개는 [h-DQN]({% post_url 2025-12-13-h-dqn %})에서 사람이 직접 정한 목표(사다리, 열쇠)와 거의 같은 위치였다. FuN은 이것을 스스로 찾았다.
 
@@ -238,11 +238,11 @@ LSTM은 BPTT를 100으로 늘리면 오히려 성능이 크게 떨어졌지만, 
 ![Atari 학습 곡선](/assets/img/posts/feudal-networks/fig4.webp)
 _Figure 4. Atari 10개 게임의 학습 곡선. 범례의 숫자는 할인율이고, 노란 선은 BPTT를 100으로 늘린 LSTM이다. 윗줄(Ms. Pac-Man, Amidar, Gravitar, Enduro, Frostbite)에서 FuN이 앞서고, 아랫줄의 Seaquest·Alien·Breakout에서는 LSTM이 더 좋다. (출처: Vezhnevets et al., 2017)_
 
-Option-Critic과 같은 게임에서 200 epoch 뒤를 비교하면, Seaquest는 비슷하고 Ms. Pac-Man은 2배, Zaxxon은 3배 이상, Asterix는 20배 이상 높았다. 다만 Option-Critic 점수(Asterix 약 8000, Zaxxon 약 6000)는 원 논문 그래프에서 읽은 근삿값이고, 그 논문의 baseline이 DQN이라 A3C 기반인 FuN과 학습 조건이 다르다는 점은 감안해야 한다.
+같은 게임에서 200 epoch 뒤의 FuN 점수를 Option-Critic과 비교하면, Seaquest는 비슷하고 Ms. Pac-Man은 2배, Zaxxon은 3배 이상, Asterix는 20배 이상 높았다. 다만 Option-Critic 점수(Asterix 약 8000, Zaxxon 약 6000)는 원 논문 그래프에서 읽은 근삿값이다. 그 논문의 baseline이 DQN이라 A3C 기반인 FuN과 학습 조건이 다르다는 점도 감안해야 한다.
 
 ### Labyrinth 기억 과제
 
-Water maze, T-maze, T-maze+, Non-match 네 과제 모두에서 FuN이 LSTM보다 빨리 배우고 최종 보상도 높았다. Water maze에서 FuN은 첫 시도에서 목표를 찾은 뒤 그 반지름의 원을 따라 탐색해 매번 목표를 찾았고, LSTM은 기억을 쓰지 않는 듯 거의 같은 반지름으로 원을 돌기만 했다.
+Water maze, T-maze, T-maze+, Non-match 네 과제 모두에서 FuN이 LSTM보다 빨리 배우고 최종 보상도 높았다. Water maze에서 FuN은 첫 시도에서 목표를 찾은 뒤 그 반지름의 원을 따라 탐색해 매번 목표를 찾았다. LSTM은 기억을 쓰지 않는 듯 거의 같은 반지름으로 원을 돌기만 했다.
 
 ![Labyrinth 기억 과제와 water maze 궤적](/assets/img/posts/feudal-networks/fig5.webp)
 _Figure 5. (a) non-match와 T-maze 과제의 구성. (b) water maze에서 FuN의 궤적. 앞의 두 그림은 한 에피소드의 궤적으로, 첫 시도(초록)는 여러 곳을 헤매며 목표를 찾고 이후 시도는 목표까지의 반지름에 맞춘 원을 따라 돈다. 맨 오른쪽은 무작위 목표 $$g$$를 200 step 고정했을 때의 하위 정책으로, 색마다 다른 $$g$$이다. (출처: Vezhnevets et al., 2017)_
@@ -267,11 +267,11 @@ _Figure 8. Manager 학습 방식과 목표 형태에 대한 ablation. Non-feudal
 ![dilation과 예측 범위 ablation](/assets/img/posts/feudal-networks/fig10.webp)
 _Figure 10. Manager의 dilated LSTM과 예측 범위 $$c$$에 대한 ablation. 일반 LSTM을 쓴 No dilation(초록)은 네 게임 모두에서 무너지고, $$c = 1$$(주황)은 FuN보다 낮지만 Enduro에서는 거의 같다. (출처: Vezhnevets et al., 2017)_
 
-$$\alpha$$를 0~1에서 바꿔 본 실험에서는 Gravitar, Amidar에서 $$\alpha$$가 클수록 점수가 높았지만, 다른 게임에서는 최적값이 1보다 작았다. 또 action repeat 4로 학습한 FuN을 action repeat 없는 환경으로 옮길 때(할인율 조정, dilation과 $$c$$를 4배로) 네 게임 모두에서 긍정적 전이가 나타났고, LSTM은 Ms. Pac-Man에서만 그랬다.
+$$\alpha$$를 0~1에서 바꿔 본 실험에서는 Gravitar, Amidar에서 $$\alpha$$가 클수록 점수가 높았지만, 다른 게임에서는 최적값이 1보다 작았다. 또 action repeat 4로 학습한 FuN을 action repeat 없는 환경으로 옮겼을 때(할인율 조정, dilation과 $$c$$를 4배로) 네 게임 모두에서 긍정적 전이가 나타났고, LSTM은 Ms. Pac-Man에서만 그랬다.
 
 ### 하위 정책의 해석
 
-**Seaquest**에서 Manager가 낸 목표 하나를 골라 Worker에 고정 입력으로 주고, 에피소드 동안 잠수함 위치를 평균 내 heat-map으로 그렸다(아래 Figure 3).
+**Seaquest**에서 Manager가 낸 목표 하나를 골라 Worker에 고정 입력으로 주고, 에피소드 동안의 잠수함 위치를 평균 내 heat-map으로 그렸다(아래 Figure 3).
 
 ![Seaquest 하위 정책 시각화](/assets/img/posts/feudal-networks/fig3.webp)
 _Figure 3. Seaquest에서 잠수함 위치 heat-map. 왼쪽부터 게임 화면, LSTM baseline, FuN 전체 정책, 고정된 목표 4개에 대한 하위 정책. sub-policy 3은 산소를 보충하러 수면으로 올라가는 행동이다. (출처: Vezhnevets et al., 2017)_
@@ -279,7 +279,7 @@ _Figure 3. Seaquest에서 잠수함 위치 heat-map. 왼쪽부터 게임 화면,
 - LSTM baseline과 FuN 전체 정책은 화면의 넓은 영역을 쓴다.
 - FuN의 하위 정책들은 각자 화면의 특정 영역이나 움직임에 집중했다. 그중 sub-policy 3은 산소를 보충하러 수면으로 헤엄쳐 올라가는 행동에 쓰였다.
 
-사람이 목표를 정해 주지 않았는데도, 의미 있는 하위 행동이 스스로 생겨난 것이다.
+사람이 목표를 정해 주지 않았는데도 의미 있는 하위 행동이 스스로 생겨났다.
 
 ## 7. 정리
 
