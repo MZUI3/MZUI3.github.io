@@ -18,7 +18,7 @@ math: true
 
 ### 새로움이 사라지면 다시 오지 않는다
 
-[Pseudo-count]({% post_url 2025-10-22-count-based-exploration %})처럼 상태의 새로움을 수치화하는 방법은, 방문 횟수를 정확히 세는 대신 이미 방문한 상태와의 차이로 새로움을 계산한다. 하지만 어떤 상태의 새로움이 한 번 사라지고 나면, 그 상태가 이후 학습(downstream)에 중요하더라도 에이전트는 **다시 방문할 이유가 없다.**
+[Pseudo-count]({% post_url 2025-10-22-count-based-exploration %})처럼 상태의 새로움을 수치화하는 방법은 방문 횟수를 정확히 세는 대신 이미 방문한 상태와 얼마나 다른지로 새로움을 계산한다. 하지만 어떤 상태의 새로움이 한 번 사라지고 나면, 그 상태가 이후 학습(downstream)에 중요하더라도 에이전트는 **다시 방문할 이유가 없다.**
 
 ### 예측 오차 기반의 문제
 
@@ -28,7 +28,7 @@ math: true
 - Noisy TV 같은 노이즈의 영향을 받으며
 - 임의의 환경으로 일반화하기 어렵다.
 
-또 새로움 신호가 없어지면 방향성 없는 탐험으로 돌아가 지역 최적해에 머문다. 즉, **포기(give up)**해 버린다.
+또 새로움 신호가 없어지면 방향성 없는 탐험으로 돌아가 지역 최적해에 머문다. 탐험을 **포기(give up)**해 버리는 것이다.
 
 ## 2. NGU의 핵심 아이디어
 
@@ -36,14 +36,14 @@ math: true
    - Exploitative policy: extrinsic reward 최대화에 집중
    - Exploratory policy: 방향성 없는 탐험으로 축소되지 않고 **계속 탐험** (never give up)
 2. **Episodic novelty와 Life-long novelty를 결합**
-   - Episodic: 한 에피소드 안에서는 **같은 상태를 다시 방문하지 않도록** 빠르게 억제. 하지만 에피소드가 바뀌면 다시 리셋되므로, 익숙하지만 완전히 탐험하지는 않은 상태를 **주기적으로 다시 찾아가게** 함
-   - Life-long: 여러 에피소드에 걸쳐 많이 방문한 상태의 보상을 **천천히 줄임**
+   - Episodic: 한 에피소드 안에서는 **같은 상태를 다시 방문하지 않도록** 빠르게 억제한다. 하지만 에피소드가 바뀌면 다시 리셋되므로, 익숙하지만 완전히 탐험하지는 않은 상태를 **주기적으로 다시 찾아가게** 한다
+   - Life-long: 여러 에피소드에 걸쳐 많이 방문한 상태의 보상을 **천천히 줄인다**
 
 ### NGU Intrinsic Reward의 세 가지 성질
 
 - 같은 에피소드 안에서 같은 상태를 재방문하는 것을 **빠르게** 억제
 - 여러 에피소드에 걸쳐 많이 방문한 상태를 **천천히** 억제
-- 상태의 개념이 **에이전트의 행동이 영향을 주지 않는 요소를 무시**
+- 상태의 개념에서 **에이전트의 행동이 영향을 주지 않는 요소를 무시**
 
 ## 3. Intrinsic Reward의 구성
 
@@ -64,7 +64,7 @@ $$
 p(a_t \mid x_t, x_{t+1}) = h\big(f(x_t), f(x_{t+1})\big)
 $$
 
-그러면 Noisy TV나 화면 속 많은 사람의 움직임처럼 **에이전트 행동과 무관한 요소(meaningless state)**는 embedding에서 무시되고, 제어 가능한 상태만 남는다.
+그러면 Noisy TV나 화면 속 많은 사람의 움직임처럼 **에이전트 행동과 무관한 요소(meaningless state)**는 embedding에서 무시되고 제어 가능한 상태만 남는다.
 
 ### ② Episodic Novelty Module
 
@@ -81,9 +81,9 @@ $$
 - $$K$$: 가까울수록 1에 가까운 커널 (Dirac delta를 부드럽게 근사한 것). 분모의 합이 **pseudo-count** 역할
 - $$d_m^2$$: $$k$$-최근접 이웃까지의 제곱 거리의 running average (과제마다 embedding 거리 스케일이 달라서 정규화)
 - $$c$$: 최소 pseudo-count를 보장하는 상수 (0.001)
-- 메모리는 **에피소드마다 초기화**. 용량은 30,000이고 넘치면 오래된 것부터 지우는 ring buffer
+- 메모리는 **에피소드마다 초기화**한다. 용량은 30,000이고 넘치면 오래된 것부터 지운다(ring buffer)
 
-커널 $$K$$가 Dirac delta라면 정확한 방문 횟수가 되지만, 그러면 비슷한 상태 사이에 일반화가 전혀 없어 큰 상태 공간에서 쓸 수 없다.
+커널 $$K$$가 Dirac delta라면 정확한 방문 횟수가 되지만, 그러면 비슷한 상태 사이에 일반화가 전혀 되지 않아 큰 상태 공간에서 쓸 수 없다.
 
 현재 상태와 이전에 방문한 상태들의 유사도로 보상이 정해진다.
 
@@ -146,9 +146,9 @@ print(ngu_reward(0.5, rnd_err=0.2, mu=1.0, sigma=0.5))   # α<1 → 1로 잘림 
 
 - **여러 정책을 하나의 네트워크로**: intrinsic reward 계수 $$\beta_j$$와 discount $$\gamma_j$$가 다른 $$N$$개의 쌍 $$\{(\beta_j, \gamma_j)\}_{j=0}^{N-1}$$을 정하고, 네트워크가 $$j$$를 입력으로 받아 $$Q(x, a, j)$$를 출력한다([UVFA]({% post_url 2025-10-12-hindsight-experience-replay %}) 방식).
   - $$\beta_0 = 0$$: 순수하게 extrinsic만 보는 **활용 정책**
-  - $$\beta$$가 클수록 **탐험 정책**, $$\gamma$$가 작을수록 짧은 시야. 활용 정책 $$\beta_0$$에 가장 큰 $$\gamma_0 = 0.997$$, 가장 탐험적인 $$\beta_{N-1} = 0.3$$에 가장 작은 $$\gamma_{N-1} = 0.99$$를 짝짓는다. intrinsic reward는 촘촘하고 값의 범위가 작아서 짧은 시야로도 충분하고, 활용 정책은 할인 없는 return에 최대한 가깝게 최적화하려는 것이다.
-- **R2D2 기반**: LSTM을 쓰는 분산 강화학습 에이전트 R2D2(dueling 구조)를 backbone으로, 256개 actor가 각자 고정된 $$\beta_j$$ 하나로 별도 환경에서 데이터를 모은다. 네트워크 입력에는 관측과 함께 $$\beta_j$$의 one-hot, 직전 행동, 직전 intrinsic·extrinsic reward를 넣는다. 보상이 정책에 따라 변해 문제가 POMDP처럼 되는 것을 줄이려는 장치이다.
-- **활용 정책이 탐험 덕을 보는 경로는 데이터가 아니라 공유 가중치**이다. 기본 NGU는 각 $$\beta_j$$를 자기 actor가 모은 데이터로만 학습한다(Cross Mixture Ratio 0). 다른 $$\beta$$의 데이터를 반씩 섞는 설정(CMR 0.5)은 hard exploration 게임 평균을 오히려 약간 떨어뜨렸다. 탐험 정책들이 배운 표현과 기술이 같은 네트워크를 통해 활용 정책으로 전해지는 셈이다.
+  - $$\beta$$가 클수록 **탐험 정책**, $$\gamma$$가 작을수록 짧은 시야. 활용 정책 $$\beta_0$$에 가장 큰 $$\gamma_0 = 0.997$$, 가장 탐험적인 $$\beta_{N-1} = 0.3$$에 가장 작은 $$\gamma_{N-1} = 0.99$$를 짝짓는다. intrinsic reward는 촘촘하고 값의 범위가 작아서 짧은 시야로도 충분하다. 활용 정책의 시야를 길게 잡는 것은 할인 없는 return에 최대한 가깝게 최적화하기 위해서이다.
+- **R2D2 기반**: LSTM을 쓰는 분산 강화학습 에이전트 R2D2(dueling 구조)를 backbone으로 쓰고, 256개 actor가 각자 고정된 $$\beta_j$$ 하나로 별도 환경에서 데이터를 모은다. 네트워크 입력에는 관측과 함께 $$\beta_j$$의 one-hot, 직전 행동, 직전 intrinsic·extrinsic reward를 넣는다. 보상이 정책에 따라 변해 문제가 POMDP처럼 되는 것을 줄이려는 장치이다.
+- **활용 정책이 탐험 덕을 보는 경로는 데이터가 아니라 공유 가중치**이다. 기본 NGU는 각 $$\beta_j$$를 자기 actor가 모은 데이터로만 학습한다(Cross Mixture Ratio 0). 다른 $$\beta$$의 데이터를 반씩 섞는 설정(CMR 0.5)은 hard exploration 게임 평균을 오히려 약간 떨어뜨렸다. 탐험 정책들이 배운 표현과 기술이 같은 네트워크 안에서 활용 정책으로 전해진다고 볼 수 있다.
 
 ## 5. 구현 디테일
 
@@ -175,11 +175,11 @@ print(ngu_reward(0.5, rnd_err=0.2, mu=1.0, sigma=0.5))   # α<1 → 1로 잘림 
 ![Random Disco Maze와 탐험 비율](/assets/img/posts/never-give-up/fig2.webp)
 _Figure 2. 왼쪽·가운데: Random Disco Maze 화면(초록이 에이전트, 검정이 길). 오른쪽: 미로 위치 중 방문한 비율. 행동 예측으로 학습한 embedding(주황)만 거의 100%를 탐험한다. (출처: Badia et al., 2020)_
 
-학습한 embedding을 쓴 에이전트는 깊이 우선 탐색처럼 한 갈래를 끝까지 가 본 뒤 되돌아오는 전략을 익혔다. 무작위 projection embedding과 RND baseline은 벽에 부딪히지 않는 법만 배우고, 두 칸을 왔다 갔다 해도 벽 색 때문에 매번 "새 상태"가 되므로 더 탐험하지 않았다.
+학습한 embedding을 쓴 에이전트는 깊이 우선 탐색처럼 한 갈래를 끝까지 가 본 뒤 되돌아오는 전략을 익혔다. 무작위 projection embedding과 RND baseline은 벽에 부딪히지 않는 법만 배웠다. 두 칸을 왔다 갔다 해도 벽 색 때문에 매번 "새 상태"가 되므로 더 탐험하지 않았다.
 
 ### Hard exploration 게임 (Table 1)
 
-R2D2와 같은 데이터 양(350억 frame)과 설정으로 학습했고, seed 3개 평균이다. "기존 최고"는 R2D2, DQN+PixelCNN, DQN+CTS, RND, PPO+CoEx 중 게임별 최고값이다.
+R2D2와 같은 데이터 양(350억 frame)과 설정으로 학습했고, 점수는 seed 3개 평균이다. "기존 최고"는 R2D2, DQN+PixelCNN, DQN+CTS, RND, PPO+CoEx 중 게임별 최고값이다.
 
 | 게임 | 사람 | 기존 최고 | R2D2+RND | R2D2(Retrace) | NGU(N=1)-RND | NGU(N=1) | **NGU(N=32)** |
 |---|---|---|---|---|---|---|---|
@@ -191,7 +191,7 @@ R2D2와 같은 데이터 양(350억 frame)과 설정으로 학습했고, seed 3�
 | Venture | 1.2k | 2.0k | **2.7k** | 2.0k | 46.4 | 876.3 | 1.7k |
 
 - **Pitfall!**에서 시연 데이터나 사람이 만든 특징 없이 **처음으로 양수 점수**를 얻었다. NGU(N=32)가 평균 8.4k, RND를 뺀 NGU(N=1)가 15.2k로 가장 높았다. NGU(N=32)는 에피소드당 평균 46개 방을 탐험하고, 첫 extrinsic reward를 받기 전에 14개 방을 지났다.
-- Pitfall!에서는 RND를 빼는 편이 오히려 나았다. 논문은 방들이 서로 비슷하게 생겨 새 방 발견 보상이 크지 않고, 화면의 타이머가 가짜 새로움을 만들며, RND 에이전트가 위험한 물체 근처에서 노는 경향이 함정이 많은 Pitfall!에서 특히 해롭다는 가설을 든다. 반대로 Montezuma's Revenge에서는 RND가 NGU(N=32)를 크게 개선했다.
+- Pitfall!에서는 RND를 빼는 편이 오히려 나았다. 논문이 드는 가설은 이렇다. 방들이 서로 비슷하게 생겨 새 방 발견 보상이 크지 않고, 화면의 타이머가 가짜 새로움을 만들며, RND 에이전트가 위험한 물체 근처에서 노는 경향이 함정이 많은 Pitfall!에서 특히 해롭다는 것이다. 반대로 Montezuma's Revenge에서는 RND가 NGU(N=32)를 크게 개선했다.
 - 6게임 중 4게임에서 NGU(N=32)가 NGU(N=1)보다 크게 좋았다. 사람 정규화 점수의 평균·중앙값 모두 기존 방법보다 높다.
 
 ![hard exploration 6게임의 사람 정규화 점수](/assets/img/posts/never-give-up/fig4.webp)
@@ -212,7 +212,7 @@ dense reward 게임 5개와 hard exploration 게임 3개(Montezuma's Revenge, Pi
 | RND 배율 $$\alpha_t$$ 사용 | 평균적으로 크게 도움 (단, Pitfall!은 위 Table 1처럼 RND 없는 쪽이 더 좋음) |
 | extrinsic reward 제거 | dense 게임 5개에서도 평균적으로 사람 이상 |
 
-dense reward 게임에서는 extrinsic reward 제거를 빼면 어떤 설정도 거의 영향이 없었다. 보상이 촘촘하면 intrinsic reward의 상대적 비중이 자연히 작아지기 때문이다.
+dense reward 게임에서는 extrinsic reward를 제거한 경우를 빼면 어떤 설정도 거의 영향이 없었다. 보상이 촘촘하면 intrinsic reward의 상대적 비중이 자연히 작아지기 때문이다.
 
 ![ablation 결과](/assets/img/posts/never-give-up/fig3.webp)
 _Figure 3. 설정별 사람 정규화 점수 평균. hard exploration 게임(왼쪽)에서는 기본 NGU(N=32)가 가장 높고, CMR 0.5, $$N = 16$$, $$\beta$$ 0.2·0.5, RND 제거가 모두 점수를 낮춘다. dense reward 게임(오른쪽)에서는 extrinsic reward를 뺀 경우만 크게 떨어진다. (출처: Badia et al., 2020)_
@@ -222,7 +222,7 @@ _Figure 3. 설정별 사람 정규화 점수 평균. hard exploration 게임(왼
 ![β0와 β31 정책의 학습 곡선](/assets/img/posts/never-give-up/fig6.webp)
 _Figure 6. NGU(N=32)를 활용 정책 $$\beta_0$$(파랑)와 가장 탐험적인 $$\beta_{31}$$(주황)로 평가한 학습 곡선. Pitfall!·Beam Rider는 두 정책이 확연히 다르게 행동하고, Montezuma's Revenge는 오히려 탐험 정책이 점수가 높다. (출처: Badia et al., 2020)_
 
-Q*Bert처럼 많은 게임에서는 $$\beta$$와 상관없이 정책들이 활용 정책 쪽으로 수렴한다. Pitfall!에서는 활용 정책이 탐험 정책이 배운 것을 이용해, R2D2가 한 번도 못 얻은 양수 점수를 낸다. Montezuma's Revenge에서 탐험 정책이 더 높은 이유는 16k점을 넘으려면 2레벨로 가야 하고, 그 과정에 당장 손해인 행동과 되돌릴 수 없는 행동이 많아 활용 정책이 아주 긴 credit assignment를 해내야 하기 때문이다.
+Q*Bert처럼 많은 게임에서는 $$\beta$$와 상관없이 정책들이 활용 정책 쪽으로 수렴한다. Pitfall!에서 활용 정책은 탐험 정책이 배운 것을 이용해, R2D2가 한 번도 못 얻은 양수 점수를 낸다. Montezuma's Revenge에서는 탐험 정책의 점수가 더 높다. 16k점을 넘으려면 2레벨로 가야 하는데, 그 과정에 당장 손해인 행동과 되돌릴 수 없는 행동이 많아 활용 정책이 아주 긴 credit assignment를 해내야 하기 때문이다.
 
 ### Dense reward 게임 (Table 2)
 
