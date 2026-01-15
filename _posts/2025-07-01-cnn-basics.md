@@ -250,7 +250,7 @@ Convolution을 정의대로 for문 여러 겹으로 구현하면 매우 느리�
 - 겹치는 영역의 값이 중복 저장되어 메모리를 더 쓴다.
 - 대신 고도로 최적화된 행렬 곱(BLAS, cuBLAS)을 쓸 수 있어 **훨씬 빠르다**(구현에 따라 수십~수백 배).
 
-실제 cuDNN 같은 라이브러리는 여러 방식 중 입력 크기에 맞는 것을 골라 쓴다. im2col 행렬을 메모리에 다 만들지 않고 필요한 부분만 그때그때 꺼내 쓰는 **implicit GEMM**, 3×3 conv의 곱셈 수를 줄이는 **Winograd** 알고리즘, 큰 커널용 **FFT** 방식이 있다. PyTorch의 `torch.backends.cudnn.benchmark = True`는 처음 몇 번 실행해 보고 그중 가장 빠른 것으로 고정하는 옵션이다.
+실제 cuDNN 같은 라이브러리는 여러 방식 중 입력 크기에 맞는 것을 골라 쓴다. im2col 행렬을 메모리에 다 만들지 않고 필요한 부분만 그때그때 꺼내 쓰는 **implicit GEMM**, 3×3 conv의 곱셈 수를 줄이는 **Winograd** 알고리즘, 큰 커널용 **FFT** 방식이 있다. PyTorch의 `torch.backends.cudnn.benchmark = True`는 새로운 입력 크기를 만나면 여러 방식을 실행해 보고, 그 크기에는 가장 빠른 것을 계속 쓰는 옵션이다.
 
 ```python
 import torch

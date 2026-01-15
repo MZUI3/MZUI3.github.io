@@ -172,7 +172,7 @@ _Figure 2. ResNet·ResNeXt를 가속하는 다른 방법(pruning, 동적 라우�
 | | m = 1 | 24.57% | 2.64 |
 | 저해상도 입력만 | ResNet-50-lowres | 26.10% | 1.29 |
 
-- concatenation은 FLOPs가 더 적지만 오류가 약 1.4%p 높다. 가지를 3개로 늘리면 Big-Branch가 1/4 해상도까지 내려가 표현력이 떨어지고, 병합 비용 때문에 FLOPs도 거의 줄지 않는다.
+- concatenation은 FLOPs가 더 적지만 오류가 약 1.4%p 높다. 가지를 3개로 늘리면 Big-Branch가 1/4 해상도까지 내려가 표현력이 떨어지고, 병합 비용 때문에 FLOPs도 원래 ResNet-50보다 거의 줄지 않는다.
 - 병합 횟수를 줄여도 FLOPs는 거의 안 줄고 오류만 오른다. 반대로 bL-ResNet-101에서 병합을 4회에서 7회로 늘리면 21.80% → 21.85%로 이득이 없고 FLOPs만 3.89G → 5.21G로 늘어난다. 논문은 feature 차원이 바뀌기 직전마다 한 번씩 합치는 것이 가장 효율적이라고 결론짓는다.
 - 입력 해상도를 그냥 절반으로 줄인 ResNet-50-lowres는 FLOPs가 1/3이지만 오류가 2.4%p 오른다. Appendix의 정성 결과에 따르면 고해상도 Little-Branch가 새 부리 모양, 무당벌레 점 같은 작은 단서를 살려 준다.
 

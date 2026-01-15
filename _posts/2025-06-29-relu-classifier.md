@@ -12,7 +12,7 @@ math: true
 > - **학회**: arXiv preprint 2018 · [arXiv:1803.08375](https://arxiv.org/abs/1803.08375) · [코드](https://github.com/AFAgarap/relu-classifier)
 {: .prompt-tip }
 
-> [활성 함수]({% post_url 2025-06-14-activation-functions %}) 글에서 ReLU는 은닉층의 표준이고, 분류는 소프트맥스 + 교차 엔트로피가 표준이라고 정리했다. **Deep Learning using Rectified Linear Units**는 "ReLU를 분류층에도 쓰면 어떨까"를 실험한 짧은 보고서이다. SVM을 분류층에 쓴 Tang(2013)이나 GRU-SVM 같은 선행 연구의 연장선에 있다. 결과는 썩 좋지 않다. 완전 연결망에서는 소프트맥스와 비슷하지만 CNN과 WDBC에서는 수렴이 느리고 정확도가 낮다. 저자 스스로 죽은 뉴런 문제를 원인으로 든다. 이 글에서는 그 내용을 정리하고, 이 설계가 왜 원리적으로 불리한지를 짧은 실험으로 보충한다. 널리 인용되는 논문은 아니지만 "분류층은 왜 소프트맥스인가"를 되짚기에 좋은 반면교사이다.
+> [활성 함수]({% post_url 2025-06-14-activation-functions %}) 글에서 ReLU는 은닉층의 표준이고, 분류는 소프트맥스 + 교차 엔트로피가 표준이라고 정리했다. **Deep Learning using Rectified Linear Units**는 "ReLU를 분류층에도 쓰면 어떨까"를 실험한 짧은 보고서이다. SVM을 분류층에 쓴 Tang(2013)이나 GRU-SVM 같은 선행 연구의 연장선에 있다. 결과는 썩 좋지 않다. 완전 연결망에서는 소프트맥스와 비슷하지만 CNN과 WDBC에서는 수렴이 느리고 정확도가 낮다. 저자 스스로 죽은 뉴런 문제를 원인으로 든다. 이 글에서는 그 내용을 정리하고, 이 설계가 왜 원리적으로 불리한지를 짧은 실험으로 보충한다. 성능을 높이지는 못했지만 "분류층은 왜 소프트맥스인가"를 되짚기에 좋은 반면교사이다.
 
 ## 1. 제안
 

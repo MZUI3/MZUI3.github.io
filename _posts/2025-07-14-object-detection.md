@@ -111,7 +111,7 @@ $$
 
 ### R-CNN (2014)
 
-CNN을 Detection에 처음 적용한 모델이다.
+CNN으로 Detection 성능을 크게 끌어올린 모델이다.
 
 1. **Selective Search**로 물체가 있을 만한 영역(RoI) 약 2000개 추출
 2. 각 영역을 잘라 같은 크기로 변형(warp)
@@ -298,7 +298,7 @@ $$p_t$$가 1에 가까운(잘 맞힌) 샘플은 $$(1-p_t)^\gamma$$가 0에 가�
 ### YOLO v5, v6, v7
 
 - **v5 (Ultralytics, 2020)**: 논문 없이 코드로 공개, **PyTorch** 기반. YOLO 원 저자(Redmon)의 작업은 아니다(v4부터 다른 연구자들이 이어 감). 이 저장소의 **v6.0 릴리스**(2021)에서 더 작은 **Nano** 모델(YOLOv5n)이 추가됐다.
-- **YOLOv6 (Meituan, 2022)**: 이름은 이어지지만 v5와는 **별개의 프로젝트**로, 논문(arXiv:2209.02976)과 함께 공개됐다. RepVGG식 재매개변수화 backbone과 anchor-free head를 쓴다.
+- **YOLOv6 (Meituan, 2022)**: 이름은 이어지지만 v5와는 **별개의 프로젝트**로, 코드가 먼저 공개되고 논문(arXiv:2209.02976)이 뒤이어 나왔다. RepVGG식 재매개변수화 backbone과 anchor-free head를 쓴다.
 - **v7 (2022)**:
   - **E-ELAN**: gradient 경로를 조절해 깊어도 학습이 잘되는 구조
   - **Model re-parameterization**: [RepVGG]({% post_url 2025-07-10-cnn-architectures %})처럼 학습 때 여러 갈래를 쓰고 추론 때 합침. 단 identity 연결이 있는 곳에서는 효과가 없어 identity 없는 **RepConvN** 제안

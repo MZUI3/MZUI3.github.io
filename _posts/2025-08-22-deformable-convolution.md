@@ -79,7 +79,7 @@ _Figure 2. 3×3 deformable convolution. 위쪽 conv가 입력 feature map에서 
 
 ### Bilinear Interpolation
 
-Offset은 소수라서 $$p_0 + p_n + \Delta p_n$$이 픽셀 사이에 떨어질 수 있다. 그래서 주변 4개 픽셀을 **선형 보간(bilinear interpolation)**해서 값을 얻는다.
+Offset은 소수라서 $$p_0 + p_n + \Delta p_n$$이 픽셀 사이에 떨어질 수 있다. 그래서 주변 4개 픽셀을 **쌍선형 보간(bilinear interpolation)**해서 값을 얻는다.
 
 $$
 x(p) = \sum_q G(q, p)\cdot x(q),\qquad G(q, p) = g(q_x, p_x)\cdot g(q_y, p_y),\quad g(a, b) = \max(0, 1 - \lvert a - b\rvert)
@@ -97,7 +97,7 @@ class DeformConv2d(nn.Module):
         super().__init__()
         self.weight = nn.Parameter(torch.empty(out_ch, in_ch, k, k))
         nn.init.kaiming_uniform_(self.weight, a=1)
-        self.offset = nn.Conv2d(in_ch, 2 * k * k, k, padding=padding)   # 위치마다 (dx, dy)
+        self.offset = nn.Conv2d(in_ch, 2 * k * k, k, padding=padding)   # 위치마다 (dy, dx)
         nn.init.zeros_(self.offset.weight); nn.init.zeros_(self.offset.bias)
         self.padding = padding
 

@@ -40,7 +40,7 @@ math: true
   frame 3: 샘플  512 ~ 1023
   ```
 
-- 각 frame에 **Hamming/Hanning window**를 곱해 양 끝을 부드럽게 0으로 만든다. 잘린 경계에서 생기는 가짜 고주파 성분(spectral leakage)을 줄이기 위해서이다.
+- 각 frame에 **Hamming/Hanning window**를 곱해 양 끝을 부드럽게 0에 가깝게 줄인다. 잘린 경계 때문에 에너지가 원래 주파수 주변의 다른 칸으로 퍼지는 현상(spectral leakage)을 줄이기 위해서이다.
 
 STFT 결과를 x축 시간, y축 주파수, 색은 세기(power)로 그린 것이 **Spectrogram**이다. 소리를 이미지로 바꾼 것이라 CNN을 그대로 쓸 수 있다.
 
