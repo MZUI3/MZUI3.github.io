@@ -47,10 +47,10 @@ $$
 \text{h-swish}(x) = x \cdot \frac{\text{ReLU6}(x + 3)}{6}
 $$
 
-장점은 셋이다. 정확도 차이가 거의 없고, 조각 선형이라 양자화 때 수치 정밀도 손실이 없으며, ReLU6 하나로 구현되어 메모리 접근을 줄인다. 비선형성의 비용은 텐서 크기에 비례하므로, 해상도가 큰 앞쪽 층에서는 ReLU를 쓰고 **뒤쪽 절반에서만 h-swish**를 쓴다.
+장점은 셋이다. 정확도 차이가 거의 없고, 시그모이드 근사 구현이 달라서 생기는 양자화 정밀도 손실이 없으며, ReLU6 하나로 구현되어 메모리 접근을 줄인다. 비선형성의 비용은 텐서 크기에 비례하므로, 해상도가 큰 앞쪽 층에서는 ReLU를 쓰고 **뒤쪽 절반에서만 h-swish**를 쓴다.
 
 ![sigmoid·swish와 hard 버전](/assets/img/posts/mobilenetv3/fig6.webp)
-_Figure 6. 왼쪽은 sigmoid와 h-sigmoid, 오른쪽은 swish와 h-swish이다. hard 버전은 -3과 3에서 꺾이는 조각 선형 함수인데도 원래 곡선을 거의 그대로 따라간다. (출처: Howard et al., 2019)_
+_Figure 6. 왼쪽은 sigmoid와 h-sigmoid, 오른쪽은 swish와 h-swish이다. hard 버전은 -3과 3에서 식이 바뀌는 조각별 함수인데도 원래 곡선을 거의 그대로 따라간다. (출처: Howard et al., 2019)_
 
 ### Squeeze-and-Excite
 
@@ -78,7 +78,7 @@ h_sigmoid = np.clip(x + 3, 0, 6) / 6; h_swish = x * h_sigmoid
 print("hard approximations on [-8, 8]")
 print(f"  max |h-sigmoid - sigmoid| = {np.abs(h_sigmoid - sigmoid).max():.4f}")
 print(f"  max |h-swish  - swish|    = {np.abs(h_swish - swish).max():.4f}   (swish min = {swish.min():.4f}, h-swish min = {h_swish.min():.4f})")
-print("  h-swish is piecewise linear: exact in 8-bit fixed point, no exp/division")
+print("  h-sigmoid is piecewise linear: easy in 8-bit fixed point, no exp")
 
 # squeeze-and-excite with 1/4 reduction
 def se_params(C, r=4): return C * (C // r) + C // r + (C // r) * C + C
@@ -106,7 +106,7 @@ for res, c in [(112, 16), (56, 24), (28, 40), (14, 80), (14, 112), (7, 160)]:
 hard approximations on [-8, 8]
   max |h-sigmoid - sigmoid| = 0.0692
   max |h-swish  - swish|    = 0.1423   (swish min = -0.2785, h-swish min = -0.3750)
-  h-swish is piecewise linear: exact in 8-bit fixed point, no exp/division
+  h-sigmoid is piecewise linear: easy in 8-bit fixed point, no exp
 
 SE block params (reduction 1/4): C=72: 2,682, C=120: 7,350, C=480: 115,800, C=672: 226,632
 
@@ -124,7 +124,7 @@ activation elements per layer (batch 1): h-swish is per element, so its cost tra
     7x7   x 160 ch ->     7,840 elements
 ```
 
-- h-sigmoid는 시그모이드와 최대 0.07, h-swish는 swish와 최대 0.14 차이 난다. 모양은 거의 같고 모두 조각 선형이라 8비트 고정소수점에서 정확히 표현된다.
+- h-sigmoid는 시그모이드와 최대 0.07, h-swish는 swish와 최대 0.14 차이 난다. 모양은 거의 같고, h-sigmoid가 조각 선형이라 8비트 고정소수점으로 구현하기 쉽다.
 - 마지막 단계 재설계로 7×7 해상도에서 수행되던 15M + 20M MAdds가 사라지고 34M가 절감된다. 논문이 측정한 30M MAdds, 7ms와 같은 차수이다.
 - 비선형성 비용은 원소 수에 비례한다. 112×112×16 층은 7×7×160 층보다 원소가 25배 많으므로, h-swish를 앞쪽에 넣으면 정확도 이득보다 지연 비용이 크다. 그래서 뒤쪽 절반에만 쓴다.
 
@@ -176,7 +176,7 @@ h-swish @N은 h-swish를 처음 켜는 층의 채널 수이다. 기본 V3는 80�
 
 ### 구성 요소별 효과와 다운스트림
 
-Figure 9의 개발 과정을 보면 MnasNet의 75.2%가 SE/4를 더해 75.5%, h-swish까지 더해 76.1%로 오른다. 이어서 NetAdapt와 compact 재설계를 거치면 정확도를 75.2%로 유지하면서 지연이 크게 줄어든다.
+Figure 9의 개발 과정을 보면 MnasNet의 75.2%가 SE/4를 더해 75.5%, h-swish까지 더해 76.1%로 오른다. 이어서 NetAdapt와 compact 재설계를 거치면 정확도는 75.2%로 되돌아가지만 지연이 크게 줄어든다.
 
 ![V3 개발 과정](/assets/img/posts/mobilenetv3/fig9.webp)
 _Figure 9. MobileNetV3 개발 과정. MnasNet(75.2)에서 SE/4와 h-swish로 정확도를 76.1까지 올리고, 최적화된 h-swish로 지연을 줄인 뒤, NetAdapt와 compact 재설계로 정확도를 75.2로 되돌리는 대신 지연을 약 51ms까지 낮춘다. (출처: Howard et al., 2019)_
@@ -215,9 +215,9 @@ OS 16은 마지막 블록에 atrous conv를 쓴 것이다. 이 표의 V3 모델�
 
 **2. 측정 가능한 목적 함수가 설계를 바꾼다.** $$w$$를 모델 크기에 따라 달리 둔 것, NetAdapt의 기준을 지연당 정확도로 바꾼 것, 비선형성을 텐서 크기에 따라 선택한 것 모두 "실제 지연"을 기준으로 삼았기 때문에 가능한 결정이다. FLOPs만 봤다면 h-swish를 전 층에 넣었을 것이다.
 
-**3. h-swish는 양자화 친화 설계의 좋은 예이다.** [양자화]({% post_url 2025-07-24-pruning-and-quantization %})에서 비선형 함수는 룩업 테이블을 쓰게 만들거나 정밀도 손실을 일으킨다. 조각 선형으로 바꾸면 정수 연산만으로 정확하게 계산된다. 저자들이 TFLite에 h-swish 연산자를 기여한 데서 보듯 모델 설계와 런타임 최적화는 함께 가야 한다.
+**3. h-swish는 양자화 친화 설계의 좋은 예이다.** [양자화]({% post_url 2025-07-24-pruning-and-quantization %})에서 비선형 함수는 룩업 테이블을 쓰게 만들거나 정밀도 손실을 일으킨다. 시그모이드를 조각 선형으로 바꾸면 정수 연산만으로 계산할 수 있다. 저자들이 TFLite에 h-swish 연산자를 기여한 데서 보듯 모델 설계와 런타임 최적화는 함께 가야 한다.
 
-**4. SE 1/4 고정은 작은 선택이지만 반복 등장한다.** 확장 채널의 1/4라는 비율은 이후 EfficientNet, [EdgeViTs]({% post_url 2025-10-20-edgevits %}) 같은 경량 모델에서도 기본값처럼 쓰인다. 파라미터는 늘지만 7×7 등 작은 해상도에서는 지연 비용이 작기 때문이다.
+**4. SE 1/4 고정은 작은 선택이지만 반복 등장한다.** 1/4이라는 비율은 이후 EfficientNet에서도 기본값으로 쓰인다(다만 확장 채널이 아니라 블록 입력 채널 기준이다). 파라미터는 늘지만 7×7 등 작은 해상도에서는 지연 비용이 작기 때문이다.
 
 **5. 평가를 읽을 때 주의할 점.** 모든 지연은 Pixel 폰 단일 큰 코어 기준이고, 멀티코어나 GPU·NPU에서는 depthwise conv와 SE의 상대 비용이 다르다. NAS 비용(TPU Pod 학습)은 논문에 상세히 나오지 않아 재현 비용을 가늠하기 어렵다. 위 toy 코드의 마지막 단계 계산은 논문 Figure 5의 구조를 단순화한 추정이라 30M과 정확히 일치하지는 않는다.
 
