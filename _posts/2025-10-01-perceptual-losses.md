@@ -99,7 +99,7 @@ def rel(a, b): return ((a - b) ** 2).mean() / (a ** 2).mean()
 print("relative distance            pixel loss   feature loss (layer 1)   feature loss (layer 3)")
 print(f"image vs. 1-px shifted copy   {rel(img, shifted):9.3f}   {rel(feats(img, 1), feats(shifted, 1)):18.3f}   {rel(feats(img), feats(shifted)):18.3f}")
 print(f"image vs. different texture   {rel(img, other):9.3f}   {rel(feats(img, 1), feats(other, 1)):18.3f}   {rel(feats(img), feats(other)):18.3f}")
-print("-> per pixel, a one-pixel shift of a fine texture looks as bad as a different image; deeper pooled features forgive the shift")
+print("-> a one-pixel shift of a fine texture already costs a clear pixel loss; deeper pooled features shrink the distance, but not its ratio to a different texture")
 
 # style (Gram) loss ignores spatial layout: two crops of the same texture vs. a different texture
 big = texture(3, n=96); crop1, crop2 = big[..., :64, :64], big[..., 32:, 32:]
@@ -115,7 +115,7 @@ for steps in (100, 300, 500): print(f"  {steps} L-BFGS steps ~ {2*steps} loss-ne
 relative distance            pixel loss   feature loss (layer 1)   feature loss (layer 3)
 image vs. 1-px shifted copy       0.348                0.232                0.095
 image vs. different texture       1.999                1.052                0.454
--> per pixel, a one-pixel shift of a fine texture looks as bad as a different image; deeper pooled features forgive the shift
+-> a one-pixel shift of a fine texture already costs a clear pixel loss; deeper pooled features shrink the distance, but not its ratio to a different texture
 
 Gram distance: two crops of one texture 0.007   vs. another texture 0.842
 feature distance of the same two crops: 0.489  (the layout differs, so a content loss is large)
@@ -126,7 +126,7 @@ cost model: optimisation needs a forward and a backward pass through the loss ne
   500 L-BFGS steps ~ 1000 loss-network passes  vs.  1 transform-net pass
 ```
 
-- 가는 텍스처를 1픽셀 옮기면 픽셀 손실의 상대 거리는 0.348(다른 텍스처와의 거리 1.999의 17%)이지만, 풀링을 거친 3층 특징에서는 0.095로 줄어 0.1 이하가 된다(다른 텍스처와의 거리 0.454에 대한 비율은 21%로 비슷하다). 깊고 풀링된 특징일수록 작은 이동에 둔감해져 "지각적으로 같은" 이미지를 가깝게 본다. 논문이 relu2_2 같은 중간 층을 콘텐츠 손실에 쓰는 이유이다.
+- 가는 텍스처를 1픽셀 옮기면 픽셀 손실의 상대 거리는 0.348(다른 텍스처와의 거리 1.999의 17%)이지만, 풀링을 거친 3층 특징에서는 0.095로 줄어 0.1 이하가 된다(다른 텍스처와의 거리 0.454에 대한 비율은 21%로 비슷하다). 절대 거리는 줄지만 비율은 줄지 않으므로, 이 결과만으로 깊은 특징이 작은 이동에 더 둔감하다고 할 수는 없다. 논문은 콘텐츠 손실에 relu2_2를 쓰지만, 그 층을 고른 이유는 따로 밝히지 않는다.
 - 같은 텍스처의 두 크롭은 공간 배치가 달라 특징 거리가 0.49로 크지만 Gram 거리는 0.007로 거의 0이고, 다른 텍스처와는 0.84이다. Gram 행렬이 "무엇이 어디에"를 지우고 "무엇이 함께"만 남긴다는 뜻이고, 이것이 스타일의 정의이다.
 - 순전파 네트워크는 추론 때 손실 네트워크를 전혀 쓰지 않는다. 비용 모델이 보여 주듯 500회 최적화 대비 1,000배의 차이가 여기서 나온다.
 

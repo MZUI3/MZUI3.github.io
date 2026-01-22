@@ -112,7 +112,7 @@ _Figure 2. 왼쪽: style 이미지 $$\vec a$$의 다섯 층 Gram matrix $$A^l$$�
 | Content 층 | conv4_2 |
 | Style 층 | conv1_1, conv2_1, conv3_1, conv4_1, conv5_1, 각 $$w_l = 1/5$$ (나머지 층 0) |
 | $$\alpha/\beta$$ | Figure 3: 터너 $$1\times10^{-3}$$, 고흐 $$8\times10^{-4}$$, 뭉크 $$5\times10^{-3}$$, 피카소·칸딘스키 $$5\times10^{-4}$$ |
-| 초기화 | 흰 노이즈 (Figure 7의 사진 간 전이만 content 이미지에서 시작) |
+| 초기화 | 흰 노이즈 (Figure 7의 사진 간 전이와 Figure 6의 초기화 비교 일부는 예외) |
 | 최적화 | L-BFGS, 이미지 prior(정규화 항) 없음 |
 | 전처리 | style 이미지를 content 이미지와 같은 크기로 리사이즈 |
 | 해상도·시간 | 약 512×512, Nvidia K40 GPU에서 최대 1시간 (이미지 크기와 종료 조건에 따라 다름) |
@@ -165,7 +165,7 @@ def style_transfer(content, style, alpha=1.0, beta=1e3, steps=300):
     return x.detach()
 ```
 
-실제로 돌릴 때는 다음을 챙겨야 한다.
+이 코드는 논문 설정과 달리 content 이미지로 초기화하고, torchvision의 VGG-19를 가중치 정규화나 average pooling 교체 없이 그대로 쓴다. 실제로 돌릴 때는 다음을 챙겨야 한다.
 
 - `content`, `style`은 `(1, 3, H, W)` 텐서여야 하고, VGG가 학습된 방식대로 ImageNet 평균·표준편차로 정규화해서 넣어야 한다(`transforms.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))`). 결과를 저장할 때는 반대로 되돌린다.
 - 처음 실행하면 VGG-19 사전학습 가중치(약 550MB)를 내려받는다. CPU로도 돌지만 512px 이미지 기준 GPU를 권장한다.

@@ -179,7 +179,7 @@ $$
 ![기존 모델과의 비교](/assets/img/posts/textdiffuser/fig4.jpg)
 _Figure 4. 위 세 줄은 프롬프트만으로, 아래 세 줄은 인쇄된 글자 템플릿 이미지를 주고 생성한 결과이다. 오른쪽 끝이 TextDiffuser. (출처: Chen et al., 2023)_
 
-SD-XL과 Midjourney는 이미지 자체는 보기 좋지만 원하는 글자를 아예 빠뜨리거나 Midjourney의 "WEO HLL OD"처럼 획이 틀린 글자를 그리는 경우가 있다. ControlNet은 글자 윤곽을 조건으로 받고도 배경과 어울리지 않는 글자를 그린다. DALL·E, SD-XL, Midjourney는 API로 생성한 이미지로 정성 비교만 했고 정량 비교에는 들어가지 않았다.
+SD-XL과 Midjourney는 이미지 자체는 보기 좋지만 원하는 글자를 아예 빠뜨리거나 Midjourney의 "WEO HLL OD"처럼 획이나 철자가 틀린 글자를 그리는 경우가 있다. ControlNet은 글자 윤곽을 조건으로 받고도 배경과 어울리지 않는 글자를 그린다. DALL·E, SD-XL, Midjourney는 API로 생성한 이미지로 정성 비교만 했고 정량 비교에는 들어가지 않았다.
 
 ### Ablation
 
