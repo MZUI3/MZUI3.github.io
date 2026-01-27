@@ -124,7 +124,7 @@ class pixel shares: [0.668 0.234 0.098] -> pixel accuracy is dominated by the ba
 receptive field: 8 plain 3x3 convs 17 | 4 convs with dilation 1,2,4,8 31 | 4 convs with 3 stride-2 pools between 38
 ```
 
-- PA는 0.90으로 높지만 mIoU는 0.71이다. 픽셀의 67%가 배경이라 배경만 잘 맞춰도 PA가 오르는 반면, mIoU는 클래스를 동등하게 평균해 작은 클래스(IoU 0.49)의 실패를 드러낸다. 분할 벤치마크가 PA 대신 mIoU를 쓰는 이유이다. Dice = 2·IoU/(1+IoU)의 관계가 클래스마다 정확히 성립하고, Dice가 IoU보다 항상 크다.
+- PA는 0.90으로 높지만 mIoU는 0.71이다. 픽셀의 67%가 배경이라 배경만 잘 맞춰도 PA가 오르는 반면, mIoU는 클래스를 동등하게 평균해 작은 클래스(IoU 0.49)의 실패를 드러낸다. 분할 벤치마크가 PA 대신 mIoU를 쓰는 이유이다. Dice = 2·IoU/(1+IoU)의 관계가 클래스마다 정확히 성립하고, Dice는 IoU보다 항상 크거나 같다.
 - 3×3 합성곱 8층의 수용 영역은 17픽셀인데, 팽창률 1·2·4·8의 4층은 31픽셀, stride-2 풀링 3번을 끼운 4층은 38픽셀이다. 풀링은 해상도를 잃으면서 수용 영역을 키우고, 팽창은 해상도를 유지하면서 키운다. DeepLab 계보가 팽창 합성곱을 택한 근거를 이 계산에서 볼 수 있다.
 
 ## 5. 성능
@@ -185,7 +185,7 @@ receptive field: 8 plain 3x3 convs 17 | 4 convs with dilation 1,2,4,8 31 | 4 con
 | 항목 | 내용 |
 |---|---|
 | 범위 | 2015~2019 딥러닝 분할 100여 편, 10개 계보, 20여 데이터셋 |
-| 계보 | FCN / 그래프 모델 / 인코더-디코더(U-Net) / 피라미드(PSPNet) / R-CNN(Mask R-CNN) / 팽창·DeepLab / RNN / attention(DANet, OCR) / 생성·적대 / 능동 윤곽 |
+| 계보 | FCN / 그래프 모델 / 인코더-디코더(U-Net) / 피라미드(PSPNet) / R-CNN(Mask R-CNN) / 팽창·DeepLab / RNN / attention(DANet) / 생성·적대 / 능동 윤곽 |
 | 지표 | PA, MPA, IoU·mIoU(표준), Dice(= 이진 F1), 정밀도·재현율 |
 | 성능 | VOC 62.2→90.5 mIoU, Cityscapes 65.3→85.1, COCO stuff ~40, ADE20k ~46, 인스턴스 AP ~38, 파놉틱 PQ ~46 |
 | 과제 | 어려운 데이터셋, 해석성, 약지도, 실시간, 메모리, 3D |
