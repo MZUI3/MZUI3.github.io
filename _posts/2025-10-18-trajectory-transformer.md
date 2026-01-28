@@ -152,7 +152,7 @@ def beam_search(model, prefix, horizon, beam_width, score_fn):
 
 Offline RL에서는 log-likelihood 대신 예측한 누적 보상에 마지막 시점의 reward-to-go $$R_t = \sum_{t'=t}^{T}\gamma^{t'-t} r_{t'}$$를 더한 값으로 점수를 매긴다. 보상만 보면 눈앞의 보상만 좇는 근시안적인 계획이 나오기 쉬워서 그 뒤의 가치를 reward-to-go로 대신 채운다. 이 reward-to-go는 데이터를 모은 behavior policy의 Monte Carlo 가치 추정일 뿐이라 정확한 Q값은 아니지만, 논문은 beam search의 휴리스틱으로 쓰기에는 충분하다고 주장한다. 보상이 거의 없는 AntMaze 같은 과제에서는 이 추정에 담긴 정보가 너무 적어서 IQL로 학습한 Q-function으로 바꿔 끼운 **TT (+Q)**를 따로 실험한다(6장).
 
-구현에서는 보상과 reward-to-go가 $$N + M + 1$$ 토큰마다 한 번만 나오므로 중간 토큰들은 likelihood 기준으로 샘플링해 transition $$(s_t, a_t, r_t, R_t)$$ 단위 후보를 만든다. 이렇게 만든 후보는 누적 보상 + reward-to-go로 걸러 낸다. 행동은 상태와 함께 모델이 생성하므로, 데이터에 없는 엉뚱한 행동을 모델에 넣어 보는 일(model exploitation)이 줄어든다는 장점도 있다.
+구현에서는 보상과 reward-to-go가 $$N + M + 1$$ 토큰마다 한 번만 나오므로 중간 토큰들은 likelihood 기준으로 샘플링해 transition $$(s_t, a_t, r_t, R_t)$$ 단위 후보를 만든다. 이렇게 만든 후보는 누적 보상 + reward-to-go로 걸러 낸다. $$N + M + 1$$은 논문 문장 그대로이고, reward-to-go까지 세면 transition 하나는 $$N + M + 2$$ 토큰이다. 행동은 상태와 함께 모델이 생성하므로, 데이터에 없는 엉뚱한 행동을 모델에 넣어 보는 일(model exploitation)이 줄어든다는 장점도 있다.
 
 ## 5. 구현 디테일
 

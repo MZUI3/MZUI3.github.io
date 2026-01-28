@@ -109,10 +109,10 @@ _Figure 2. 왼쪽 가지는 $$o_t$$를 표현한 뒤 dynamics로 한 step 굴린
 실제로는 0~4픽셀 무작위 이동 같은 augmentation을 관측에 걸고, dynamics를 5 step까지 펼쳐 $$\hat s_{t+k}$$와 $$s_{t+k}$$ ($$k = 1, \dots, 5$$)를 모두 맞춘다. SPR도 비슷한 시간 일관성 손실을 쓰지만, BYOL 기반이고 표현을 model-free에서만 쓴다. 반면 EfficientZero는 SimSiam 기반이고 학습된 모델을 MCTS 탐색에 그대로 쓴다.
 
 $$
-\mathcal{L}_{sim} = -\cos\Big(P\big(g(s_t, a_t)\big),\ \text{sg}\big(h(o_{t+1})\big)\Big)
+\mathcal{L}_{sim} = -\cos\Big(\text{pred}\big(\text{proj}(g(s_t, a_t))\big),\ \text{sg}\big(\text{proj}(h(o_{t+1}))\big)\Big)
 $$
 
-SimSiam(자기지도 학습)의 구조를 그대로 가져왔다. 한쪽에 projection·prediction head를 두고 다른 쪽은 **stop-gradient**(sg)로 막아 표현이 한 점으로 무너지는(collapse) 것을 방지한다.
+SimSiam(자기지도 학습)의 구조를 그대로 가져왔다. projection head는 양쪽이 함께 쓰고 prediction head는 한쪽에만 두며, 다른 쪽은 **stop-gradient**(sg)로 막아 표현이 한 점으로 무너지는(collapse) 것을 방지한다.
 
 ```python
 import torch
@@ -155,7 +155,7 @@ $$
 - 데이터가 **오래될수록 $$n$$을 줄여**(dynamic horizon), 예전 정책의 실제 보상은 적게 쓰고
 - 나머지는 **현재 모델로 MCTS를 다시 돌려(reanalyze)** 얻은 가치로 bootstrap한다.
 
-학습된 모델을 이용해 오래된 데이터의 목푯값을 현재 정책에 맞게 **보정**한다. 식으로 쓰면 $$z_t = \sum_{i=0}^{l-1}\gamma^i u_{t+i} + \gamma^l \nu^{MCTS}_{t+l}$$이다. 여기서 $$l \le k$$이고, 궤적이 오래될수록 $$l$$이 작아진다. reanalyze 쪽 계산량은 두 배가 되지만 병렬 구현이라 학습 속도에는 영향이 없다고 한다.
+학습된 모델을 이용해 오래된 데이터의 목푯값을 현재 정책에 맞게 **보정**한다. 식으로 쓰면 $$z_t = \sum_{i=0}^{l-1}\gamma^i u_{t+i} + \gamma^l \nu^{MCTS}_{t+l}$$이다. 여기서 $$l \le n$$이고, 궤적이 오래될수록 $$l$$이 작아진다. reanalyze 쪽 계산량은 두 배가 되지만 병렬 구현이라 학습 속도에는 영향이 없다고 한다.
 
 UpNDown에서 Monte Carlo로 구한 참값과 목푯값의 L1 오차를 비교하면(Table 4, 20k step 시점 궤적), 보정이 모든 경우에 오차를 줄인다.
 

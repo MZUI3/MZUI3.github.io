@@ -12,7 +12,7 @@ math: true
 > - **학회**: NeurIPS 2016 · [arXiv:1606.01868](https://arxiv.org/abs/1606.01868)
 {: .prompt-tip }
 
-> Exploration 카테고리의 첫 글이다. 이 글에서 정리하는 논문은 보상이 거의 없는(sparse reward) 환경에서 에이전트가 스스로 탐험할 이유를 만들어 주는 **intrinsic motivation** 연구의 출발점이 됐다.
+> Exploration 카테고리의 첫 글이다. 이 글에서 정리하는 논문은 보상이 거의 없는(sparse reward) 환경에서 에이전트가 스스로 탐험할 이유를 만들어 주는 **intrinsic motivation**을 count 기반 탐험과 하나로 이었다.
 
 ## 1. 왜 탐험이 어려운가
 
@@ -158,7 +158,7 @@ $$
 | 게임 | ε-greedy로는 탐험이 어려운 5개 (Freeway, Montezuma's Revenge, Private Eye, H.E.R.O., Venture) | Atari 60개 |
 | 기반 알고리즘 | Double DQN, target에 Monte Carlo return을 섞음 | A3C, 16 thread (thread마다 밀도 모델 사본, 25만 step마다 동기화) |
 | 보너스 | $$\beta(\hat{N} + 0.01)^{-1/2}$$, $$\beta = 0.05$$ | 같은 형태, $$\beta = 0.01$$. extrinsic reward와 더한 뒤 $$[-1, 1]$$로 clip |
-| 반복 | 5회 평균 | 200M frame |
+| 반복·학습량 | 5회 평균 | 200M frame |
 | 밀도 모델 | 42×42, 3bit 흑백 CTS | 같음 |
 
 Monte Carlo return을 섞은 것은 보너스 유무와 관계없이 성능을 올렸다. 섞지 않아도 보너스를 준 에이전트가 더 많이 탐험하지만, 신경망이 가치 함수를 충분히 잘 근사하지 못해 성능이 곧 떨어졌다고 한다.
