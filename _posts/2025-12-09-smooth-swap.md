@@ -105,13 +105,13 @@ for name in ("cross-entropy", "supervised contrastive"):
         # (c) verification accuracy: nearest-centroid identity classification
         cent = F.normalize(torch.stack([Z[ids == k].mean(0) for k in range(n_id)]), dim=1); acc = ((Z @ cent.T).argmax(1) == ids).float().mean()
     print(f"{name:<23} id accuracy {acc*100:5.1f}%   intra-identity info kept (R^2 of an age probe) {r2.item():.2f}   smoothness gap d_smooth {sum(gaps)/len(gaps):.3f}")
-print("-> the contrastive embedder keeps within-identity variation, so points between two identities have real neighbours (smaller gap): smoother gradients for the generator")
+print("-> in this toy both embedders discard within-identity variation and the contrastive gap is not smaller: the paper's smoothness claim is not reproduced here")
 ```
 
 ```text
 cross-entropy           id accuracy 100.0%   intra-identity info kept (R^2 of an age probe) 0.02   smoothness gap d_smooth 0.498
 supervised contrastive  id accuracy 100.0%   intra-identity info kept (R^2 of an age probe) 0.01   smoothness gap d_smooth 0.533
--> the contrastive embedder keeps within-identity variation, so points between two identities have real neighbours (smaller gap): smoother gradients for the generator
+-> in this toy both embedders discard within-identity variation and the contrastive gap is not smaller: the paper's smoothness claim is not reproduced here
 ```
 
 - **논문의 주장이 이 toy에서는 재현되지 않았다.** 두 임베더 모두 신원 정확도는 100%이고, 나이 정보의 $$R^2$$가 0.02·0.01로 둘 다 클래스 내 변화를 지웠다. 매끄러움 간격은 대조 임베더가 오히려 조금 크다(0.533 대 0.498). 온도 0.1·0.3·1.0과 짧은 학습으로도 대조 임베더의 클래스 내 퍼짐은 교차 엔트로피보다 작았다. 같은 신원을 양성으로 묶는 지도 대조 손실도 이론적으로는 클래스 내 붕괴를 향하고, 8신원·2차원이라는 작은 설정에서는 그 붕괴가 완성된다.
