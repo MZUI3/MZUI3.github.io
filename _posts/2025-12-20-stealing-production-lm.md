@@ -109,7 +109,7 @@ $$
 \text{logprob}_t = (1/e - 1)^{-1}\big(\exp(y_{\text{top}} - y'_{\text{top}}) - 1\big)
 $$
 
-logprob 하나에 질의 1회면 되지만 수치적으로 훨씬 불안정하다.
+logprob 하나에 질의 1회면 되지만 수치적으로 훨씬 불안정하다. 좌변은 논문 본문의 표기를 따랐는데, 우변은 로그를 취하기 전의 확률이므로 엄밀히는 $$\exp(\text{logprob}_t)$$이다.
 
 ## 4. logprob이 전혀 없는 API
 
@@ -144,10 +144,10 @@ W = torch.randn(L, H) / H ** 0.5                           # 마지막 층(embed
 def g(prompt_id):                                          # 모델 본체 g_θ(p): 프롬프트 → 숨은 벡터 (여기서는 난수로 흉내)
     return torch.randn(H, generator=torch.Generator().manual_seed(prompt_id))
 
-def api_logits(prompt_id):                                 # 4절의 "모든 logit" API
+def api_logits(prompt_id):                                 # 2절의 "모든 logit" API
     return W @ g(prompt_id)
 
-def api_top5(prompt_id, bias):                             # 5절의 실제에 가까운 API: logit bias를 더한 뒤 top-5 logprob만 돌려준다
+def api_top5(prompt_id, bias):                             # 3절의 실제에 가까운 API: logit bias를 더한 뒤 top-5 logprob만 돌려준다
     z = api_logits(prompt_id) + bias
     lp = torch.log_softmax(z, -1)
     top = torch.topk(lp, 5)

@@ -179,7 +179,7 @@ batch size 1, $$K = 4$$로 두 벤치마크를 돌렸다. 실험 설정을 한�
 | 방법 | draft가 $$K$$개 추측 → target이 $$K + 1$$개 logit을 병렬 채점 → 수정 rejection sampling |
 | 수락 규칙 | $$r < \min(1, q(\tilde x)/p(\tilde x))$$이면 수락, 아니면 $$(q - p)_+$$에서 재샘플링 |
 | draft 설계 | Chinchilla와 같은 데이터로 학습한 8층 4B 모델. 층을 줄여 통신 비용을 낮춰 같은 16 TPU에서 1.8ms/token |
-| 결과 | Chinchilla 70B에서 XSum 1.92~2.01배, HumanEval 2.46배. 벤치마크 점수 동일 |
+| 결과 | Chinchilla 70B에서 XSum 1.92~2.01배, HumanEval 2.46배. 벤치마크 점수는 같은 수준 |
 | 주의 | $$K$$가 크면 가속이 포화하고 분산이 커짐. 수치 오차로 글자 단위 출력은 다를 수 있음 |
 
 ## References
