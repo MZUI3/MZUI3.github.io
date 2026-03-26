@@ -77,7 +77,7 @@ def thought_cloning_loss(thought_gen, action_gen, batch, alpha=2.0, teacher_forc
     tc_loss = token_cross_entropy(th_logits, thoughts)
 
     th_input = thoughts if teacher_forcing else th_pred.detach()
-    a_logits = action_gen(obs, th_input)                    # 생각을 조건으로 행동
+    a_logits = action_gen(m, obs, th_input)                 # 생각을 조건으로 행동
     bc_loss = cross_entropy(a_logits, actions)
     return bc_loss + alpha * tc_loss
 ```

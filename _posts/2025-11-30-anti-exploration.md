@@ -228,7 +228,7 @@ Locomotion과 hand manipulation의 각 데이터셋에서 model-free offline RL 
 
 | 항목 | 값 |
 |---|---|
-| 보상 전처리 | 환경마다 $$[0, 1]$$로 min-max 정규화 (보너스 scale $$\beta$$를 과제와 덜 무관하게 하려는 목적) |
+| 보상 전처리 | 환경마다 $$[0, 1]$$로 min-max 정규화 (보너스 scale $$\beta$$를 과제에 덜 의존하게 하려는 목적) |
 | CVAE | encoder·decoder 모두 hidden 750 2층, ReLU, latent 12 |
 | CVAE 학습 | Adam, lr $$10^{-4}$$, batch 100, 50,000 step, KL 가중치 $$\eta = 0.5$$ |
 | TD3 actor·critic | hidden 256 2층 (첫 층 tanh, 둘째 층 elu), 출력 tanh를 행동 범위로 scale |

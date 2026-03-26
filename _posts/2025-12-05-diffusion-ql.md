@@ -177,7 +177,7 @@ $$\mathcal{L}_q$$는 $$N$$단계 reverse chain 전체를 거쳐 역전파하므�
 | kitchen-complete-v0 | 43.8 | 62.5 | **84.0 ± 7.4** |
 
 - **Gym**: 특히 medium·medium-replay에서 차이가 크다. 논문의 설명에 따르면 medium 데이터는 전문가의 약 1/3 성능까지 학습된 SAC가 모은 것이라 행동이 탐색적이고 흩어져 있다. 그래서 분포를 흉내 내기 어려운데, diffusion 정책은 이를 잘 따라 한다는 것이다. (hopper-medium은 model-based인 MoRel이 95.4로 더 높다.)
-- **AntMaze**: 평균은 가장 높지만 umaze-diverse에서는 CQL(84.0)보다 낮다. 보상이 0/1이라 표준오차도 8~11로 크다.
+- **AntMaze**: 평균은 가장 높지만 umaze-diverse에서는 CQL(84.0)보다 낮다. 보상이 0/1이라 umaze 외 5개 과제에서는 표준오차도 8~11로 크다.
 - 평균 차이는 Kitchen에서 가장 크다(IQL 대비 +15.7).
 
 > AntMaze는 학습 중 성능 변동이 커서 checkpoint 선택이 중요하다. 본문 수치는 환경과 상호작용 없이 **$$\mathcal{L}_d$$가 두 번째·세 번째로 낮은 checkpoint**를 고르는 offline 방식으로 얻었다. 온라인 평가를 조금 써서 checkpoint를 고르면 Gym 89.3, AntMaze 75.4, Adroit 68.3, Kitchen 71.6으로 더 오른다(부록 Table 4).
@@ -185,7 +185,7 @@ $$\mathcal{L}_q$$는 $$N$$단계 reverse chain 전체를 거쳐 역전파하므�
 
 ### Ablation: 표현력과 Q-learning, 둘 다 필요하다
 
-Gym medium-expert 세 과제 평균이다(Table 2). 정책 클래스(CVAE vs Diffusion)와 개선 방식(BCQ식 제한된 섭동 vs Q guidance)을 바꿔 본다.
+Gym medium-expert 세 과제의 점수와 평균이다(Table 2). 정책 클래스(CVAE vs Diffusion)와 개선 방식(BCQ식 제한된 섭동 vs Q guidance)을 바꿔 본다.
 
 | 방법 | halfcheetah-m-e | hopper-m-e | walker2d-m-e | 평균 |
 |---|---|---|---|---|
