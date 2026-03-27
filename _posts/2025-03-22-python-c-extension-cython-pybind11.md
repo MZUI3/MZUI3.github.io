@@ -1,6 +1,7 @@
 ---
 title: "[Python] C 확장, Cython, pybind11 비교: 파이썬 루프를 C++로 옮기기"
 date: 2025-03-22 13:04:00 +0900
+last_modified_at: 2026-03-27 23:16:00 +0900
 categories: [Python, Internals]
 tags: [python, cython, pybind11, c-extension, cpython, gil, nms, performance]
 description: "벡터화가 어려운 NMS 루프를 CPython C API, Cython, pybind11로 각각 옮기고 코드량·빌드·속도·호출 오버헤드·GIL 해제 효과를 같은 조건에서 비교한다."
