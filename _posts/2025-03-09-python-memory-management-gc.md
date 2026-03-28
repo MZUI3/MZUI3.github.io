@@ -1,6 +1,7 @@
 ---
 title: "[Python] 파이썬 메모리 관리: 참조 카운트, 순환 GC, __del__의 함정"
 date: 2025-03-09 10:38:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [Python, Internals]
 tags: [python, memory-management, garbage-collection, reference-counting, weakref, pytorch, cuda-memory, debugging]
 description: "del model을 해도 GPU 메모리가 줄지 않는 이유를 참조 카운트, 순환 GC, __del__, weakref 순서로 실험해 확인한다. 텐서를 붙잡는 숨은 참조를 gc.get_referrers로 찾는 방법과 del·gc.collect()·empty_cache()의 역할도 정리한다."

@@ -1,6 +1,7 @@
 ---
 title: "[Python] GIL의 구조와 free-threaded 빌드: 스레드를 늘려도 빨라지지 않던 이유"
 date: 2025-03-04 20:28:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [Python, Internals]
 tags: [python, gil, free-threading, pep-703, threading, cpython, pytorch, concurrency]
 description: "순수 파이썬 CPU 작업은 GIL 때문에 스레드를 늘려도 빨라지지 않는다. GIL이 무엇을 지키는지, PEP 703 free-threaded 빌드(3.13t·3.14t)가 그것을 어떻게 대신하는지, 그 대가로 무엇이 비싸지는지를 3.14와 3.14t 실측으로 정리한다."

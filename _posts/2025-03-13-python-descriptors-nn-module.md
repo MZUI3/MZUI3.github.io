@@ -1,6 +1,7 @@
 ---
 title: "[Python] 디스크립터와 __getattr__·__setattr__: nn.Module이 파라미터를 등록하는 방법"
 date: 2025-03-13 22:43:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [Python, Internals]
 tags: [python, pytorch, descriptor, getattr, setattr, nn-module, parameter, python-internals]
 description: "self.w = nn.Parameter(...)는 parameters()에 잡히고 list에 넣은 Linear는 빠지는 이유를 파이썬 속성 조회 순서와 nn.Module.__setattr__·__getattr__ 소스로 설명한다. 대입 함정 8가지를 재현하고 50줄짜리 MiniModule로 등록 방식을 다시 만든다."

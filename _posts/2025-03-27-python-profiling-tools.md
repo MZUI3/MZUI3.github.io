@@ -1,6 +1,7 @@
 ---
 title: "[Python] 파이썬 프로파일링: cProfile, py-spy, line_profiler로 병목 찾기"
 date: 2025-03-27 22:29:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [Python, Internals]
 tags: [python, profiling, cprofile, py-spy, line-profiler, flame-graph, pytorch, performance]
 description: "일부러 느리게 만든 학습 루프 하나를 cProfile, py-spy, line_profiler로 차례로 재고, 도구마다 보이는 것과 안 보이는 것을 출력으로 비교한다. 결정적 프로파일러와 샘플링 프로파일러의 오버헤드 차이, Windows에서 py-spy를 쓰는 법, GPU 비동기 때문에 .item()이 범인으로 보이는 착시까지 다룬다."

@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] contiguous()와 channels_last: contiguous()가 필요한 순간과 NHWC 메모리 포맷"
 date: 2025-04-01 21:08:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, contiguous, channels-last, memory-format, stride, cudnn, tensor-core, amp]
 math: true

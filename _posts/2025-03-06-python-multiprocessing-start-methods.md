@@ -1,6 +1,7 @@
 ---
 title: "[Python] multiprocessing의 fork·spawn·forkserver: DataLoader worker가 멈추는 이유"
 date: 2025-03-06 21:48:00 +0900
+last_modified_at: 2026-03-28 16:24:00 +0900
 categories: [Python, Internals]
 tags: [python, multiprocessing, fork, spawn, forkserver, dataloader, pytorch, pickle]
 description: "fork·spawn·forkserver가 자식 프로세스에 무엇을 넘기는지 정리하고, DataLoader worker가 Windows에서 메인 가드 오류·pickle 오류·느린 시작·메모리 중복을 일으키는 원리를 소스와 실측으로 확인한다."
