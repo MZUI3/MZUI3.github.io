@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] CUDA 메모리 단편화와 PYTORCH_CUDA_ALLOC_CONF 튜닝: 빈 메모리가 있는데 OOM이 나는 이유"
 date: 2025-04-09 22:14:00 +0900
+last_modified_at: 2026-04-04 16:12:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, cuda, memory, fragmentation, caching-allocator, oom, pytorch-cuda-alloc-conf, memory-snapshot]
 description: "캐싱 할당기가 쪼갠 세그먼트 때문에 reserved와 allocated의 차이가 OOM으로 이어지는 과정을 재현하고, max_split_size_mb·roundup_power2_divisions·garbage_collection_threshold·expandable_segments·cudaMallocAsync와 입력 길이 패딩의 효과를 같은 학습 루프에서 잰다."

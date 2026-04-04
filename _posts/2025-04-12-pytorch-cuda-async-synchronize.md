@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] CUDA 비동기 실행과 torch.cuda.synchronize(): GPU 시간 측정이 틀리는 이유"
 date: 2025-04-12 16:43:00 +0900
+last_modified_at: 2026-04-04 16:12:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, cuda, synchronize, cuda-event, benchmark, profiling, gpu, performance]
 description: "PyTorch의 CUDA 연산은 커널을 큐에 넣고 바로 돌아오기 때문에 time.perf_counter로 감싸면 GPU 시간이 잡히지 않는다. launch queue와 암묵적 동기화 지점을 직접 재 보고, synchronize·CUDA Event·benchmark.Timer로 바르게 재는 법과 학습 루프에서 동기화를 없애는 법을 정리한다."

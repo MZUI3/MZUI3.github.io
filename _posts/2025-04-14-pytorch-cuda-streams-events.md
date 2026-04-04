@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] CUDA Stream과 Event: 연산과 데이터 전송 겹치기"
 date: 2025-04-14 21:08:00 +0900
+last_modified_at: 2026-04-04 16:12:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, cuda, cuda-stream, cuda-event, record-stream, prefetch, profiler, gpu]
 description: "다음 배치의 H2D 복사를 현재 배치 계산과 겹치는 데 필요한 것을 실험으로 확인한다. torch.cuda.Stream·Event·wait_stream의 의미, 동기화를 빼먹었을 때의 경쟁 상태, 캐싱 할당기 때문에 record_stream이 필요한 이유를 재현하고, 데이터 prefetcher를 만들어 step 시간과 프로파일러 타임라인으로 겹침을 확인한다."

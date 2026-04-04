@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] pinned memory와 non_blocking=True: 비동기 복사가 실제로 일어나는 조건"
 date: 2025-04-19 17:50:00 +0900
+last_modified_at: 2026-04-04 16:12:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, cuda, pinned-memory, non-blocking, dataloader, dma, host-to-device, memory]
 description: "x.to('cuda', non_blocking=True)가 CPU를 실제로 놓아주는 조건을 pinned 여부 4가지 조합으로 재고, D2H 비동기 복사의 쓰레기 값, pin_memory() 비용, DataLoader pin 스레드, 크기별 대역폭을 RTX 3060에서 측정한다."

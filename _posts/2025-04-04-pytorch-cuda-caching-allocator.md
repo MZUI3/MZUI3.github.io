@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] CUDA 캐싱 할당기: memory_allocated와 memory_reserved가 다른 이유"
 date: 2025-04-04 21:55:00 +0900
+last_modified_at: 2026-04-04 16:12:00 +0900
 categories: [PyTorch, Tensor & Memory]
 tags: [pytorch, cuda, cuda-memory, caching-allocator, memory-snapshot, gpu-memory, debugging]
 description: "텐서를 지워도 nvidia-smi 사용량이 그대로인 이유를 PyTorch CUDA 캐싱 할당기의 소스 코드와 실험으로 확인한다. small/large 풀, 크기 반올림, 블록 분할과 병합, memory_stats 지표, empty_cache의 한계, 메모리 스냅샷 읽는 법을 정리한다."
