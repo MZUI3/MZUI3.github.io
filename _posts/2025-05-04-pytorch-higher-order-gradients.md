@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] 고차 미분과 create_graph=True: MAML과 gradient penalty 구현"
 date: 2025-05-04 17:46:00 +0900
+last_modified_at: 2026-04-12 16:42:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, autograd, higher-order-gradients, create-graph, hessian-vector-product, wgan-gp, maml, functional-call]
 description: "create_graph=True가 backward 계산 자체를 그래프로 기록하는 원리를 확인하고, Hessian-vector product, WGAN-GP gradient penalty, MAML의 inner loop를 직접 구현한다. 2차 MAML과 first-order MAML의 시간·메모리 비용, double backward를 지원하지 않는 연산이 조용히 틀린 gradient를 내는 경우도 측정한다."

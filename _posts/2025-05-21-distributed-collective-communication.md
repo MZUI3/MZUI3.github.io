@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] 집합 통신 정리: all-reduce, all-gather, reduce-scatter, broadcast와 Ring 알고리즘"
 date: 2025-05-21 19:26:00 +0900
+last_modified_at: 2026-04-12 16:42:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, collective-communication, all-reduce, ring-allreduce, reduce-scatter, all-gather, gloo, nccl]
 description: "DDP·ZeRO·FSDP가 쓰는 집합 통신 8가지를 Gloo CPU 4프로세스로 실행해 결과를 확인한다. all-reduce가 reduce-scatter와 all-gather로 나뉜다는 항등식, Ring all-reduce의 통신량 2(N-1)M/N 유도, async_op와 Work.wait()를 다루고, send/recv로 Ring all-reduce를 직접 만들어 dist.all_reduce와 결과와 시간을 비교한다."

@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Gradient Checkpointing: 원리와 메모리-연산 트레이드오프"
 date: 2025-05-01 23:14:00 +0900
+last_modified_at: 2026-04-12 16:42:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, gradient-checkpointing, activation-checkpointing, autograd, gpu-memory, selective-checkpointing, transformer]
 description: "학습 메모리에서 activation이 차지하는 몫을 재고, torch.utils.checkpoint가 구간 경계만 저장했다가 backward에서 다시 계산하는 구조를 소스와 실험으로 확인한다. 구간 크기별 peak memory와 step 시간, use_reentrant·RNG 보존·selective checkpointing의 차이를 RTX 3060에서 측정한다."

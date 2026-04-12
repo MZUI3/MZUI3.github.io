@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] DataParallel(DP)은 왜 느린가: 단일 프로세스 멀티스레드 구조 분석"
 date: 2025-05-17 16:12:00 +0900
+last_modified_at: 2026-04-12 16:42:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, dataparallel, distributed, multi-gpu, gil, threading, batchnorm, ddp]
 description: "nn.DataParallel 한 step을 scatter, replicate, parallel_apply, gather, backward reduce로 나눠 소스와 실험으로 확인한다. GPU 1장에 같은 장치 번호를 여러 번 넣어 DP의 소프트웨어 오버헤드만 떼어 재고, GIL 경합·매 step 복제·GPU 0 쏠림·BatchNorm 버퍼 문제가 어디서 생기는지 정리한다."

@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] torch.func의 vmap, grad, jacrev: per-sample gradient 구하기"
 date: 2025-05-09 21:24:00 +0900
+last_modified_at: 2026-04-12 16:42:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, torch-func, vmap, per-sample-gradient, jacobian, functional-call, dp-sgd, functorch]
 description: "torch.func의 grad와 vmap을 합성해 배치 안 샘플마다 gradient를 루프 없이 구하고, 루프 결과와 일치하는지 확인한다. jacrev·jacfwd 선택 기준, 배치 크기별 속도·메모리, vmap이 거부하는 코드 패턴, DP-SGD와 모델 앙상블 적용까지 실험으로 정리한다."
