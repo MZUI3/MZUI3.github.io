@@ -62,7 +62,7 @@ matmul x10 (synchronize):  178.754 ms
 
 ### 2.1 비동기 실행
 
-PyTorch 문서의 CUDA semantics는 GPU 연산이 기본으로 비동기(asynchronous)라고 설명한다. GPU를 쓰는 함수를 부르면 연산은 장치의 큐에 들어가고, 실제 실행은 나중에 일어난다. 같은 스트림의 연산은 들어간 순서대로 실행되므로, 사용자가 보기에는 동기 실행과 결과가 같다. 다른 장치(CPU)와 데이터를 주고받는 연산은 필요한 동기화를 PyTorch가 알아서 한다.
+PyTorch 문서의 CUDA semantics는 GPU 연산이 기본으로 비동기(asynchronous)라고 설명한다. GPU를 쓰는 함수를 부르면 연산은 장치의 큐에 들어가고 실제 실행은 나중에 일어난다. 같은 스트림의 연산은 들어간 순서대로 실행되므로 사용자가 보기에는 동기 실행과 결과가 같다. 다른 장치(CPU)와 데이터를 주고받는 연산은 필요한 동기화를 PyTorch가 알아서 한다.
 
 ![CPU와 GPU 타임라인](/assets/img/posts/pytorch-cuda-async-synchronize/async-timeline.webp)
 _그림 1. CPU는 행렬곱을 큐에 넣고 바로 다음 줄로 간다. `print`가 값을 요구하는 순간 CPU는 GPU가 큐를 비울 때까지 기다린다. (출처: 직접 작성)_
@@ -71,7 +71,7 @@ _그림 1. CPU는 행렬곱을 큐에 넣고 바로 다음 줄로 간다. `print
 
 ### 2.2 큐가 차면 CPU도 막힌다
 
-큐의 길이는 무한하지 않다. CPU가 GPU보다 빨리 일을 넣으면 큐가 가득 차고, 그때부터는 launch 호출 자체가 빈자리를 기다린다. 1024×1024 행렬곱(GPU에서 약 0.3 ms)을 `torch.mm(a, b, out=out)`으로 3000번 넣으면서, 호출 하나하나의 CPU 시간을 기록했다. `out=`을 준 것은 출력 텐서 할당을 빼서 호출마다 같은 일만 하게 하려는 것이다.
+큐의 길이는 무한하지 않다. CPU가 GPU보다 빨리 일을 넣으면 큐가 가득 차고, 그때부터는 launch 호출 자체가 빈자리를 기다린다. 1024×1024 행렬곱(GPU에서 약 0.3 ms)을 `torch.mm(a, b, out=out)`으로 3000번 넣으면서 호출 하나하나의 CPU 시간을 기록했다. `out=`은 출력 텐서 할당을 빼서 호출마다 같은 일만 하게 하려고 줬다.
 
 ```python
 N = 3000
@@ -98,7 +98,7 @@ GPU 행렬곱 1회: 0.299 ms
 launch가 막히기 시작한 위치: 0
 ```
 
-마지막 줄의 "위치 0"은 판정 기준을 GPU 1회 시간의 절반(0.15 ms)으로 잡은 탓이다. 첫 호출이 0.164 ms로 그 기준을 넘었다. 막힘은 기록한 리스트를 따로 분석해서 찾았다. 1 ms를 넘은 호출은 50번이었다. 첫 번째가 574번째 호출이었고, 그 뒤로는 49번 간격(중앙값)으로 나타났다. 한 번에 기다린 시간의 중앙값은 13.8 ms였다.
+마지막 줄의 "위치 0"은 판정 기준을 GPU 1회 시간의 절반(0.15 ms)으로 잡은 탓이다. 첫 호출이 0.164 ms로 그 기준을 넘었다. 막힘은 기록한 리스트를 따로 분석해서 찾았다. 1 ms를 넘은 호출은 50번이었다. 첫 번째가 574번째 호출이었고 그 뒤로는 49번 간격(중앙값)으로 나타났다. 한 번에 기다린 시간의 중앙값은 13.8 ms였다.
 
 ![launch 누적 시간](/assets/img/posts/pytorch-cuda-async-synchronize/launch-queue.webp)
 _그림 2. 왼쪽: 처음 573번은 호출 하나에 0.03 ms 정도로 큐에 들어간다. 그 뒤로는 CPU의 누적 시간이 GPU 실행 속도와 같은 기울기로 계단처럼 오른다. 오른쪽: 호출 하나하나의 CPU 시간이다. (출처: 직접 작성)_
@@ -109,13 +109,13 @@ _그림 2. 왼쪽: 처음 573번은 호출 하나에 0.03 ms 정도로 큐에 �
 - 1000번째 이후 호출 하나의 평균 CPU 시간은 0.312 ms였다. GPU의 행렬곱 1회 시간 0.299 ms와 거의 같다. 큐가 찬 뒤에는 CPU가 GPU 속도에 맞춰 끌려간다.
 - 한 번에 13.8 ms를 기다리고 약 49개를 넣는다. $$49 \times 0.299 \approx 14.7$$ ms이므로 기다린 동안 GPU가 비운 자리를 한꺼번에 채우는 모양이다.
 
-대기가 약 14 ms 단위로 끊기는 이유는 확인하지 못했다. Windows의 기본 타이머 해상도가 15.6 ms라서, 드라이버가 큐의 빈자리를 기다리며 잠들었다가 타이머 틱에 깨어나는 것으로 보인다. 큐의 깊이(이 실험에서 약 500개)도 드라이버와 운영체제에 따라 다를 수 있다. 이 값은 이 환경에서 잰 것이며, 문서로 정해진 상수가 아니다.
+대기가 약 14 ms 단위로 끊기는 이유는 확인하지 못했다. Windows의 기본 타이머 해상도가 15.6 ms라서, 드라이버가 큐의 빈자리를 기다리며 잠들었다가 타이머 틱에 깨어나는 것으로 보인다. 큐의 깊이(이 실험에서 약 500개)도 드라이버와 운영체제에 따라 다를 수 있다. 이 값은 이 환경에서 잰 것이지 문서로 정해진 상수가 아니다.
 
-이 실험에서 얻을 것은 두 가지이다. 첫째, GPU가 일을 넉넉히 가지고 있으면 CPU가 launch하는 시간은 GPU 실행 뒤에 숨는다. 학습 루프가 빠른 것은 이 덕분이다. 둘째, 동기화하지 않고 잰 시간이 "작다"는 보장도 없다. 큐가 차 있으면 launch 하나가 14 ms씩 걸린다. `time.perf_counter()`로 감싼 구간에는 큐 상태에 따라 0.03 ms가 찍히기도 하고 14 ms가 찍히기도 한다.
+이 실험에서 얻을 것은 두 가지이다. 첫째, GPU에 할 일이 넉넉히 쌓여 있으면 CPU가 launch하는 시간은 GPU 실행 뒤에 숨는다. 학습 루프가 빠른 것은 이 덕분이다. 둘째, 동기화하지 않고 잰 시간이 "작다"는 보장도 없다. 큐가 차 있으면 launch 하나가 14 ms씩 걸린다. `time.perf_counter()`로 감싼 구간에는 큐 상태에 따라 0.03 ms가 찍히기도 하고 14 ms가 찍히기도 한다.
 
 ## 3. 암묵적 동기화 지점 하나씩 확인하기
 
-명시적으로 `synchronize`를 부르지 않아도 CPU가 GPU를 기다리는 연산이 많다. GPU 값을 CPU에서 써야 하는 연산과, 출력 크기가 데이터에 달린 연산이 그렇다. 확인 방법은 간단하다. GPU 큐에 약 200 ms 분량의 행렬곱을 넣어 두고, 바로 이어 연산 하나를 불러 그 연산이 CPU를 얼마나 붙잡는지 잰다. 비동기 연산이면 큐에 넣고 0.1 ms 안에 돌아온다. 동기화가 있으면 약 200 ms를 기다린다. 아래는 준비 부분을 줄인 것이다.
+명시적으로 `synchronize`를 부르지 않아도 CPU가 GPU를 기다리는 연산이 많다. GPU 값을 CPU에서 써야 하는 연산과, 출력 크기가 데이터에 달린 연산이 그렇다. 확인 방법은 간단하다. GPU 큐에 약 200 ms 분량의 행렬곱을 넣어 두고 바로 이어 연산 하나를 불러, 그 연산이 CPU를 얼마나 붙잡는지 잰다. 비동기 연산이면 큐에 넣고 0.1 ms 안에 돌아온다. 동기화가 있으면 약 200 ms를 기다린다. 아래 코드에서는 준비 부분을 줄였다.
 
 ```python
 a = torch.randn(2048, 2048, device="cuda")
@@ -183,7 +183,7 @@ _표 1. 암묵적 동기화 지점 (PyTorch 2.11, RTX 3060에서 측정)_
 
 `.item()`의 경로는 [파이썬 프로파일링 글]({% post_url 2025-03-27-python-profiling-tools %})의 4장에서 C++ 스택으로 따라가 봤다. `.item()`은 CUDA 구현인 `_local_scalar_dense_cuda`를 거쳐 `c10::cuda::memcpy_and_sync`에 닿는다. 설치된 헤더 `torch/include/c10/cuda/CUDAFunctions.h`를 보면 이 함수의 CUDA 경로는 `cudaMemcpyAsync` 다음에 `cudaStreamSynchronize`를 부른다. 같은 헤더의 `stream_synchronize`도 `cudaStreamSynchronize`를 감싼다. 두 함수 모두 첫머리에서 동기화 디버그 모드를 확인하고 `warn_or_error_on_sync()`를 부른다. 아래 3.1절의 경고는 여기서 나온다.
 
-`x.to("cpu", non_blocking=True)`는 0.08 ms에 돌아왔지만, 이 시점의 CPU 텐서는 아직 채워지지 않았을 수 있다. 값을 읽기 전에 `torch.cuda.synchronize()`나 Event로 복사 완료를 기다려야 한다. pinned memory와 `non_blocking` 복사의 조건은 [pinned memory와 non_blocking]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %}) 글에서 따로 다룬다.
+`x.to("cpu", non_blocking=True)`는 0.08 ms에 돌아왔지만 이 시점의 CPU 텐서는 아직 채워지지 않았을 수 있다. 값을 읽기 전에 `torch.cuda.synchronize()`나 Event로 복사 완료를 기다려야 한다. pinned memory와 `non_blocking` 복사의 조건은 [pinned memory와 non_blocking]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %}) 글에서 따로 다룬다.
 
 ### 3.1 set_sync_debug_mode로 찾기
 
@@ -225,7 +225,7 @@ torch.cuda.synchronize()     경고 0개
 UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations
 ```
 
-`torch/cuda/__init__.py`의 `set_sync_debug_mode` docstring에도 같은 내용이 있다. 모든 동기화 연산을 잡지는 못하며, 특히 `torch.distributed`와 `torch.sparse`는 아직 대상이 아니다. 이 기능은 동기화를 찾는 보조 도구이고, 경고가 없다고 동기화가 없다는 보장은 아니다.
+`torch/cuda/__init__.py`의 `set_sync_debug_mode` docstring에도 같은 내용이 있다. 모든 동기화 연산을 잡지는 못하며 특히 `torch.distributed`와 `torch.sparse`는 아직 대상이 아니다. 이 기능은 동기화를 찾는 보조 도구이다. 경고가 나지 않아도 동기화가 있을 수 있다.
 
 ## 4. 올바르게 재는 법
 
@@ -293,13 +293,13 @@ def methods(n, iters):
 
 _표 2. 측정 방법별 행렬곱 1회 시간. 굵은 글씨는 각 크기에서 GPU 실제 시간에 가장 가까운 값이다._
 
-큰 행렬에서는 A를 뺀 네 방법이 0.4% 안에서 같다. 행렬곱 하나가 18 ms이므로 동기화 비용(수십 μs)이 묻힌다. A만 300배 이상 작게 틀린다.
+큰 행렬에서는 A를 뺀 네 방법이 0.4% 안에서 같다. 행렬곱 하나가 18 ms이므로 동기화 비용(수십 μs)이 묻힌다. A만 300배 이상 작게 나온다.
 
 작은 행렬에서는 방법마다 값이 갈린다. A(0.0305 ms)와 B(0.0361 ms)가 거의 같다는 것은 이 크기에서 CPU의 launch 속도가 병목이라는 뜻이다. GPU는 일이 오는 대로 끝내고 다음 일을 기다린다. B와 E의 0.036 ms는 행렬곱 커널의 시간이 아니라 "CPU가 이 연산을 1초에 몇 번 넣을 수 있는가"의 역수에 가깝다.
 
-C는 매번 동기화하므로 launch 비용, GPU 실행, 동기화 왕복이 한 번씩 다 들어간다. D가 C와 비슷하게 큰 이유는 Event가 GPU 타임라인에 기록되기 때문이다. 시작 Event가 GPU에서 처리된 뒤 CPU가 행렬곱을 큐에 넣기까지 GPU는 놀고 있다. 그 빈 시간이 두 Event 사이에 들어간다. Event는 GPU 쪽 시간을 재지만, CPU가 병목일 때는 GPU가 기다린 시간도 함께 잰다. 커널 하나의 순수 실행 시간이 필요하면 프로파일러로 커널 단위 시간을 본다([PyTorch Profiler·Nsight Systems]({% post_url 2026-02-17-pytorch-profiler-nsight %}) 글).
+C는 매번 동기화하므로 launch 비용, GPU 실행, 동기화 왕복이 한 번씩 다 들어간다. D가 C와 비슷하게 큰 이유는 Event가 GPU 타임라인에 기록되기 때문이다. 시작 Event가 GPU에서 처리된 뒤 CPU가 행렬곱을 큐에 넣기까지 GPU는 놀고 있다. 그 빈 시간이 두 Event 사이에 들어간다. Event는 GPU 쪽 시간을 재지만 CPU가 병목일 때는 GPU가 기다린 시간도 함께 잰다. 커널 하나의 순수 실행 시간이 필요하면 프로파일러로 커널 단위 시간을 본다([PyTorch Profiler·Nsight Systems]({% post_url 2026-02-17-pytorch-profiler-nsight %}) 글).
 
-정리하면 질문에 따라 방법이 달라진다.
+무엇을 알고 싶은지에 따라 방법이 달라진다.
 
 - "이 연산을 반복하면 1회에 얼마인가(처리량)" → B 또는 E
 - "요청 하나가 들어와서 결과가 나오기까지 얼마인가(지연 시간)" → C
@@ -327,7 +327,7 @@ else:
 가속기가 있으면 시계를 읽을 때마다 먼저 동기화한다. `blocked_autorange()`는 문장을 여러 번 묶은 블록 단위로 재므로, 블록 경계에서만 동기화한다. 표 2에서 E가 B와 같은 값을 낸 이유이다. 그 밖에 알아 둘 동작은 두 가지이다.
 
 - `num_threads`의 기본값은 1이다. CPU 연산을 잴 때 PyTorch의 기본 스레드 수와 달라서 `time.perf_counter()`로 잰 값과 어긋날 수 있다. 실제 학습과 같은 조건을 원하면 `num_threads=torch.get_num_threads()`를 넘긴다.
-- 워밍업을 한다. `blocked_autorange`는 `_estimate_block_size`로 블록 크기를 정하면서 문장을 여러 번 돌리고, 소스 주석은 이 단계가 워밍업을 겸한다고 적는다. `timeit(number)`도 본 측정 전에 `number // 100`번(최소 2번)을 먼저 돌린다. 직접 짠 측정 루프에는 이런 장치가 없으므로 워밍업을 따로 넣는다.
+- 워밍업을 한다. `blocked_autorange`는 `_estimate_block_size`로 블록 크기를 정하면서 문장을 여러 번 돌린다. 소스 주석에는 이 단계가 워밍업을 겸한다고 적혀 있다. `timeit(number)`도 본 측정 전에 `number // 100`번(최소 2번)을 먼저 돌린다. 직접 짠 측정 루프에는 이런 장치가 없으므로 워밍업을 따로 넣는다.
 
 ### 4.4 첫 실행 비용
 
@@ -417,7 +417,7 @@ def step_after(xb, yb, log):
 After 버전은 두 가지를 바꿨다.
 
 - `cross_entropy`의 `ignore_index=-1`은 해당 샘플을 손실과 평균의 분모에서 뺀다. 마스크로 걸러 낸 뒤 평균을 내는 Before와 손실 값이 같다. 출력 모양이 데이터에 달려 있지 않으므로 동기화가 없다.
-- loss는 `detach()`한 GPU 텐서로 리스트에 쌓고, 50 step마다 `torch.stack(log).tolist()`로 한 번에 꺼낸다. 동기화가 300 step에 6번으로 줄어든다.
+- loss는 `detach()`한 GPU 텐서로 리스트에 쌓고 50 step마다 `torch.stack(log).tolist()`로 한 번에 꺼낸다. 동기화가 300 step에 6번으로 줄어든다.
 
 ### 6.2 set_sync_debug_mode로 위치 찾기
 
@@ -448,7 +448,7 @@ after 경고 수: 0
 
 ### 6.3 측정
 
-워밍업 30 step 뒤 300 step을 재는 것을 5회 반복했다. 시간은 루프 앞뒤에서 `synchronize`한 `perf_counter`이므로, 마지막 GPU 작업까지 포함한 처리량이다. After 버전의 시간에는 50 step마다의 `.tolist()`도 들어 있다.
+워밍업 30 step 뒤 300 step을 재는 과정을 5회 반복했다. 시간은 루프 앞뒤에서 `synchronize`하고 `perf_counter`로 쟀으므로 마지막 GPU 작업까지 포함한 처리량이다. After 버전의 시간에는 50 step마다 부르는 `.tolist()`도 들어 있다.
 
 ```python
 def run(fn, steps=300, every=50):
@@ -477,7 +477,7 @@ CUDA_LAUNCH_BLOCKING=1 after : 4.693 ± 0.468 ms/step (5회 x 300 step)
 | `CUDA_LAUNCH_BLOCKING=0` | 2.685 ± 0.084 | **2.290 ± 0.113** | 14.7% 감소 |
 | `CUDA_LAUNCH_BLOCKING=1` | 5.116 ± 0.674 | 4.693 ± 0.468 | 8.3% 감소 |
 
-_표 3. MLP 학습 step 시간. 평균 ± 표준편차, 5회 × 300 step, FP32, 배치 256. 다른 세션과 GPU 잠금을 나눠 쓰며 잠금 모드에서 쟀다._
+_표 3. MLP 학습 step 시간. 평균 ± 표준편차, 5회 × 300 step, FP32, 배치 256. 다른 GPU 작업과 겹치지 않게 쟀다._
 
 ![학습 step 시간](/assets/img/posts/pytorch-cuda-async-synchronize/train-step.webp)
 _그림 3. 동기화를 없애면 step 시간이 2.685 ms에서 2.290 ms로 줄었다. CUDA_LAUNCH_BLOCKING=1은 두 버전 모두 약 2배 느리게 만든다. (출처: 직접 작성)_
@@ -502,9 +502,9 @@ step 시간이 14.7% 줄었다. 이 모델은 step 하나가 2 ms 남짓인 작�
 
 ## 8. 정리
 
-PyTorch의 CUDA 연산은 CPU가 큐에 넣고 바로 돌아온다. 그래서 CPU 시계로 감싼 구간에는 GPU 시간이 들어가지 않는다. 그 시간은 다음 동기화 지점에 한꺼번에 나타난다. 이 환경에서는 행렬곱 10번이 0.698 ms로 찍혔고, 그다음 `print`가 254 ms를 떠안았다. 큐에는 약 500개까지 쌓였고, 그 뒤로는 CPU가 GPU 속도로 끌려갔다.
+PyTorch의 CUDA 연산은 CPU가 큐에 넣고 바로 돌아온다. 그래서 CPU 시계로 감싼 구간에는 GPU 시간이 들어가지 않는다. 그 시간은 다음 동기화 지점에 한꺼번에 나타난다. 이 환경에서는 행렬곱 10번이 0.698 ms로 찍혔고, 그다음 `print`가 254 ms를 떠안았다. 큐에는 약 500개까지 쌓였고 그 뒤로는 CPU가 GPU 속도로 끌려갔다.
 
-바르게 재려면 질문에 맞는 방법을 고른다. 처리량은 루프 끝의 `synchronize`나 `benchmark.Timer`로, 지연 시간은 매번 동기화해서, GPU 구간은 `torch.cuda.Event`로 잰다. 학습 루프에서는 `.item()`과 데이터에 따라 모양이 바뀌는 연산이 동기화를 만든다. `set_sync_debug_mode`로 찾아 없애면 작은 모델의 step 시간이 14.7% 줄었다.
+바르게 재려면 질문에 맞는 방법을 고른다. 처리량은 루프 끝의 `synchronize`나 `benchmark.Timer`로, 지연 시간은 매번 동기화해서, GPU 구간은 `torch.cuda.Event`로 잰다. 학습 루프에서는 `.item()`과 데이터에 따라 모양이 바뀌는 연산이 동기화를 만든다. `set_sync_debug_mode`로 찾아 없앴더니 작은 모델의 step 시간이 14.7% 줄었다.
 
 다음 글 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서는 기본 스트림 하나의 순서를 넘어, 여러 스트림으로 계산과 데이터 전송을 겹치는 방법을 다룬다. 프로파일러로 GPU 타임라인 전체를 보는 방법은 [PyTorch Profiler·Nsight Systems]({% post_url 2026-02-17-pytorch-profiler-nsight %}) 글에 있다.
 

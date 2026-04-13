@@ -15,7 +15,7 @@ description: "x.to('cuda', non_blocking=True)가 CPU를 실제로 놓아주는 �
 
 ## 1. pageable 메모리와 pinned 메모리
 
-`torch.randn`이나 NumPy가 만든 보통의 CPU 텐서는 **pageable 메모리**에 있다. 운영체제는 이 페이지를 디스크로 내보내거나(swap) 다른 물리 주소로 옮길 수 있다. GPU의 DMA(direct memory access) 엔진은 물리 주소를 보고 PCIe로 데이터를 읽는다. 그래서 전송 도중 페이지가 움직일 수 있는 메모리에서는 DMA가 직접 읽지 못한다.
+`torch.randn`이나 NumPy가 만든 보통의 CPU 텐서는 **pageable 메모리**에 있다. 운영체제는 이 페이지를 디스크로 내보내거나(swap) 다른 물리 주소로 옮길 수 있다. GPU의 DMA(direct memory access) 엔진은 물리 주소를 보고 PCIe로 데이터를 읽는다. 그래서 전송 도중 페이지가 움직일 수 있는 메모리는 DMA가 직접 읽지 못한다.
 
 **pinned 메모리**(page-locked 메모리)는 운영체제가 옮기지 않기로 고정한 페이지이다. CUDA에서는 `cudaHostAlloc`으로 할당하거나 `cudaHostRegister`로 기존 메모리를 고정한다. DMA 엔진은 이 영역을 CPU 도움 없이 바로 읽는다.
 
@@ -58,10 +58,10 @@ C10_CUDA_CHECK(cudaMemcpyAsync(dst, src, nbytes, kind, stream));
 C10_CUDA_CHECK(cudaStreamSynchronize(stream));
 ```
 
-여기서 세 가지가 나온다.
+이 코드에서 세 가지를 알 수 있다.
 
 1. `non_blocking=False`도 `cudaMemcpyAsync`를 쓴다. 차이는 뒤에 붙는 `cudaStreamSynchronize`이다. 이 동기화는 복사뿐 아니라 **현재 스트림에 먼저 쌓인 커널 전부**를 기다린다.
-2. `non_blocking=True`는 PyTorch 쪽 동기화를 빼는 것뿐이다. 원본이 pageable이면 1장의 표대로 CUDA 드라이버가 여전히 CPU를 붙잡는다.
+2. `non_blocking=True`는 PyTorch 쪽 동기화만 뺀다. 원본이 pageable이면 1장의 표대로 CUDA 드라이버가 여전히 CPU를 붙잡는다.
 3. `non_blocking=True`이면 `record_event`로 pinned 블록에 이벤트를 단다. 복사가 끝나기 전에 텐서가 해제되어도 캐싱 host allocator가 그 블록을 다른 텐서에 다시 내주지 않게 하는 장치이다(5장).
 
 D2H 쪽에는 한 가지가 더 있다. `aten/src/ATen/native/TensorConversions.cpp`의 `_to_copy`는 `non_blocking=True`이고 대상이 CPU이면 출력 텐서를 pinned로 만든다.
@@ -74,11 +74,11 @@ bool pin_out =
      options.device().is_cpu() && (options.layout() == c10::kStrided));
 ```
 
-그래서 `gpu_tensor.to("cpu", non_blocking=True)`는 pinned 출력 버퍼를 받아 진짜 비동기 복사가 된다. 반환된 텐서는 아직 비어 있을 수 있다는 뜻이다(4장).
+그래서 `gpu_tensor.to("cpu", non_blocking=True)`는 pinned 출력 버퍼를 받아 진짜 비동기 복사가 된다. 이때 반환된 텐서는 아직 비어 있을 수 있다(4장).
 
 ## 3. 4가지 조합의 CPU 반환 시간
 
-pinned 여부 2가지와 `non_blocking` 2가지를 곱한 4가지 조합에서 256 MiB H2D 복사를 잰다. 재는 값은 두 가지이다. `.to()` 호출이 CPU로 돌아오기까지의 시간과 `torch.cuda.synchronize()`로 복사가 끝난 것까지 확인한 시간이다. GPU가 놀고 있을 때와, 앞에 행렬곱이 약 100 ms 쌓여 있을 때를 따로 잰다.
+pinned 여부 2가지와 `non_blocking` 2가지를 곱한 4가지 조합에서 256 MiB H2D 복사를 잰다. 재는 값은 `.to()` 호출이 CPU로 돌아오기까지의 시간과 `torch.cuda.synchronize()`로 복사가 끝난 것까지 확인한 시간이다. GPU가 놀고 있을 때와, 앞에 행렬곱이 약 100 ms 쌓여 있을 때를 따로 잰다.
 
 ```python
 # combos.py (출력 형식 코드 일부 생략)
@@ -131,7 +131,7 @@ _그림 2. 네 조합 중 pinned + non_blocking=True만 CPU가 0.1 ms 안에 돌
 
 - **pageable + `non_blocking=True`**: GPU가 바쁠 때 CPU 반환이 93.0 ms이다. 앞에 쌓인 행렬곱 약 97 ms가 끝나고 복사까지 마칠 때까지 CPU가 기다렸다. CUDA 문서의 "드라이버가 스트림과 동기화한 뒤 staging한다"는 설명과 맞다. `non_blocking=True`를 붙여도 pageable 원본에서는 얻는 것이 없다.
 - **pinned + `non_blocking=False`**: 원본이 pinned여도 `memcpy_and_sync`의 `cudaStreamSynchronize` 때문에 91.5 ms를 기다린다. 복사 자체는 pageable보다 약 2 ms 빠르다(GPU idle에서 20.6 ms 대 22.5 ms).
-- **pinned + `non_blocking=True`**: CPU 반환이 0.07~0.09 ms이다. 복사 완료 시각은 다른 조합과 같다. 복사가 빨라진 것이 아니고, 그 시간 동안 CPU가 다른 일을 할 수 있게 된 것이다.
+- **pinned + `non_blocking=True`**: CPU 반환이 0.07~0.09 ms이다. 복사 완료 시각은 다른 조합과 같다. 복사가 빨라진 것이 아니라 그 시간 동안 CPU가 다른 일을 할 수 있게 된 것이다.
 
 `non_blocking=True`의 이득은 "CPU가 GPU를 기다리지 않는다"는 데서 나온다. 그 이득을 쓰려면 CPU가 그사이 할 일(다음 배치 준비, 다음 커널 launch)이 있어야 한다. 이 측정처럼 바로 `synchronize()`를 부르면 전체 시간은 같다.
 
@@ -163,7 +163,7 @@ case                      CPU 반환       전체
 복사만(pinned)                         20.56
 ```
 
-복사만 하면 20.56 ms가 걸리는데, 행렬곱과 다른 스트림에 두면 전체 시간은 75.0 ms에서 75.4~75.7 ms로 거의 늘지 않는다. 두 경우 모두 GPU에서는 복사가 연산 뒤에 숨었다. 차이는 CPU 쪽에 있다. pageable 원본은 staging memcpy 동안 CPU를 21.88 ms 붙잡았고, pinned 원본은 0.34 ms 만에 돌려주었다. 실제 학습 루프에서는 이 21 ms 동안 CPU가 다음 커널을 launch하지 못하므로, GPU가 일을 기다리는 구간이 생길 수 있다.
+복사만 하면 20.56 ms가 걸리는데, 행렬곱과 다른 스트림에 두면 전체 시간은 75.0 ms에서 75.4~75.7 ms로 거의 늘지 않는다. 두 경우 모두 GPU에서는 복사 시간이 연산 시간에 묻혔다. 차이는 CPU 쪽에 있다. pageable 원본은 staging memcpy 동안 CPU를 21.88 ms 붙잡았고, pinned 원본은 0.34 ms 만에 돌려주었다. 실제 학습 루프에서는 이 21 ms 동안 CPU가 다음 커널을 launch하지 못하므로 GPU가 일을 기다리는 구간이 생길 수 있다.
 
 ## 4. D2H에서 `non_blocking=True`의 위험
 
@@ -193,9 +193,9 @@ y.is_pinned(): True
 동기화 후  y.sum() = 16777216.0  y[:4] = [1.0, 1.0, 1.0, 1.0]
 ```
 
-동기화 전 줄 하나에 두 값이 섞여 있다. `y.sum()`을 계산하는 동안에는 DMA가 아직 시작하지 않아 버퍼가 0이었다. 몇 ms 뒤 `y[:4]`를 읽을 때는 복사가 이미 끝나 1.0이 보였다. 같은 버퍼를 두 번 읽었는데 값이 다르다. 결과가 GPU 진행 상황과 CPU 코드의 타이밍에 달려 있다는 뜻이고, 이런 버그는 재현될 때도 있고 안 될 때도 있다. 정답은 16,777,216(1.0이 16M개)이다.
+동기화 전 줄 하나에 두 값이 섞여 있다. `y.sum()`을 계산하는 동안에는 DMA가 아직 시작하지 않아 버퍼가 0이었다. 몇 ms 뒤 `y[:4]`를 읽을 때는 복사가 이미 끝나 1.0이 보였다. 같은 버퍼를 두 번 읽었는데 값이 다르다. 결과가 GPU 진행 상황과 CPU 코드의 타이밍에 달려 있다는 뜻이다. 이런 버그는 재현될 때도 있고 안 될 때도 있다. 정답은 16,777,216(1.0이 16M개)이다.
 
-고치는 방법은 복사 뒤에 이벤트를 기록하고, 값을 읽기 직전에 그 이벤트만 기다리는 것이다. `torch.cuda.synchronize()`는 장치 전체를 기다리므로 다른 스트림의 일까지 막는다.
+고치려면 복사 뒤에 이벤트를 기록하고 값을 읽기 직전에 그 이벤트만 기다리면 된다. `torch.cuda.synchronize()`는 장치 전체를 기다리므로 다른 스트림의 일까지 막는다.
 
 ```python
 # hazards.py 1절 계속: 올바른 방법
@@ -214,7 +214,7 @@ event.query() 직후: False
 event.synchronize() 후 y.sum() = 33554432.0
 ```
 
-`event.query()`가 `False`이므로 이 시점에는 복사가 끝나지 않았다. `event.synchronize()` 뒤에는 2.0 × 16M = 33,554,432가 정확히 나온다. 검증 루프에서 예측값을 비동기로 내려받고, 그사이 다음 배치를 GPU에 올리고, 집계 직전에 이벤트를 기다리는 구조가 이 패턴이다.
+`event.query()`가 `False`이므로 이 시점에는 복사가 끝나지 않았다. `event.synchronize()` 뒤에는 2.0 × 16M = 33,554,432가 정확히 나온다. 검증 루프에서는 이 패턴대로 예측값을 비동기로 내려받고, 그사이 다음 배치를 GPU에 올리고, 집계 직전에 이벤트를 기다리면 된다.
 
 ### H2D의 반대쪽 위험: 원본을 너무 일찍 고치기
 
@@ -244,7 +244,7 @@ H2D 원본을 바로 덮어쓴 경우 g.sum() = 117440512.0 (기대값 0)
 pageable 원본 g2.sum() = 0.0
 ```
 
-GPU에 0 대신 7.0이 16M개(117,440,512) 도착했다. 고정된 pinned 버퍼 하나를 매 step 재사용하면서 `copy_(..., non_blocking=True)`로 올리는 코드가 이 버그를 만든다. 버퍼를 둘 이상 두고 번갈아 쓰거나, 다음 step에 버퍼를 덮어쓰기 전에 이전 복사의 이벤트를 기다려야 한다. pageable 원본이 안전한 이유는 3장과 같다. CPU가 staging을 끝낼 때까지 호출이 돌아오지 않았기 때문이다.
+GPU에 0 대신 7.0이 16M개(117,440,512) 도착했다. 고정된 pinned 버퍼 하나를 매 step 재사용하면서 `copy_(..., non_blocking=True)`로 올리는 코드에서 이 버그가 생긴다. 버퍼를 둘 이상 두고 번갈아 쓰거나, 다음 step에 버퍼를 덮어쓰기 전에 이전 복사의 이벤트를 기다려야 한다. pageable 원본이 안전한 이유는 3장과 같다. CPU가 staging을 끝낼 때까지 호출이 돌아오지 않았기 때문이다.
 
 ### 숨은 동기화 찾기: sync debug mode
 
@@ -274,7 +274,7 @@ blocking 복사 두 줄(54행, 57행)은 잡혔다. 56행의 pageable + `non_blo
 
 ## 5. `pin_memory()` 자체의 비용과 캐싱 host allocator
 
-`Tensor.pin_memory()`는 `aten/src/ATen/native/Memory.cpp`에 있다. 이미 pinned이면 그대로 반환하고, 아니면 pinned allocator로 새 storage를 만든 뒤 `copy_`로 내용을 옮긴다. 즉 pin 한 번에 CPU memcpy 한 번이 들어간다. pinned allocator는 CUDA의 캐싱 host allocator(`aten/src/ATen/core/CachingHostAllocator.h`, `aten/src/ATen/cuda/CachingHostAllocator.cpp`)이다. 해제된 pinned 블록을 `cudaFreeHost`하지 않고 풀에 남겼다가 다시 쓴다. 요청 크기는 `c10::llvm::PowerOf2Ceil`로 2의 거듭제곱으로 올린다.
+`Tensor.pin_memory()`는 `aten/src/ATen/native/Memory.cpp`에 있다. 이미 pinned이면 그대로 반환하고, 아니면 pinned allocator로 새 storage를 만든 뒤 `copy_`로 내용을 옮긴다. pin 한 번에 CPU memcpy 한 번이 들어간다. pinned allocator는 CUDA의 캐싱 host allocator(`aten/src/ATen/core/CachingHostAllocator.h`, `aten/src/ATen/cuda/CachingHostAllocator.cpp`)이다. 해제된 pinned 블록을 `cudaFreeHost`하지 않고 풀에 남겼다가 다시 쓴다. 요청 크기는 `c10::llvm::PowerOf2Ceil`을 써서 2의 거듭제곱으로 올린다.
 
 ```python
 # pin_cost.py 1절: cold(cudaHostAlloc) vs warm(캐시 재사용) vs 같은 크기 CPU memcpy
@@ -321,9 +321,9 @@ del 후: (3, 336, 2272)
 _host_emptyCache 후: (3, 0, 2528)
 ```
 
-시작 시점의 336 MiB는 1절에서 만든 16·64·256 MiB 블록 3개이다. 129 MiB를 pin해도 `num_host_alloc`이 3에서 늘지 않는다. 129 MiB가 256 MiB로 올림되어 캐시에 있던 256 MiB 블록을 받았기 때문이다. 200 MiB도 같은 블록을 받는다. 반대로 말하면 129 MiB 텐서 하나가 pinned 메모리 256 MiB를 차지한다. 밑줄로 시작하는 내부 함수 `torch._C._host_emptyCache()`를 부르면 캐시가 비워져 allocated가 0이 된다.
+시작 시점의 336 MiB는 1절에서 만든 16·64·256 MiB 블록 3개이다. 129 MiB를 pin해도 `num_host_alloc`이 3에서 늘지 않는다. 129 MiB가 256 MiB로 올림되어 캐시에 있던 256 MiB 블록을 받았기 때문이다. 200 MiB도 같은 블록을 받는다. 바꿔 말하면 129 MiB 텐서 하나가 pinned 메모리 256 MiB를 차지한다. 밑줄로 시작하는 내부 함수 `torch._C._host_emptyCache()`를 부르면 캐시가 비워져 allocated가 0이 된다.
 
-세 번째 값 `active_bytes.current`는 `del` 뒤에도 줄지 않고 pin할 때마다 256 MiB씩 늘었다. 소스를 보면 `free()`에서 스트림 사용 기록이 없는 블록은 free list에 바로 돌려보내면서 active 통계를 줄이지 않는다. 통계를 줄이는 곳은 이벤트 처리 경로(`process_events_for_specific_size`)뿐이다. 2.11 기준으로 이 값은 현재 사용량으로 읽으면 안 되고, `allocated_bytes`와 `num_host_alloc`을 보는 편이 맞다.
+세 번째 값 `active_bytes.current`는 `del` 뒤에도 줄지 않고 pin할 때마다 256 MiB씩 늘었다. 소스를 보면 `free()`는 스트림 사용 기록이 없는 블록을 free list에 바로 돌려보내면서 active 통계는 줄이지 않는다. 통계를 줄이는 곳은 이벤트 처리 경로(`process_events_for_specific_size`)뿐이다. 2.11 기준으로 이 값은 현재 사용량으로 읽으면 안 되고, `allocated_bytes`와 `num_host_alloc`을 보는 편이 맞다.
 
 ### 매번 pin하면 빨라지는가
 
@@ -345,11 +345,11 @@ pageable .pin_memory().to(nb=True)         48.94
 미리 pin한 텐서 .to(nb=True)                20.60
 ```
 
-매번 pin하면 48.94 ms로 그냥 보내는 25.49 ms의 약 1.9배이다. pin하는 memcpy(약 27 ms)가 드라이버의 staging memcpy를 대신하지 못하고 그 앞에 하나 더 붙기 때문이다. 이 결과는 PyTorch 공식 튜토리얼 "A guide on good usage of non_blocking and pin_memory()"의 결론과 같다. 튜토리얼도 `pin_memory().to(non_blocking=True)`가 그냥 `to()`보다 최대 2배 느릴 수 있다고 적는다. pin이 이득이 되는 경우는 두 가지이다. 같은 pinned 버퍼를 여러 번 재사용할 때, 그리고 pin을 메인 스레드 밖(DataLoader의 pin 스레드)에서 할 때이다.
+매번 pin하면 48.94 ms가 걸려 그냥 보낼 때(25.49 ms)의 약 1.9배이다. pin하는 memcpy(약 27 ms)가 드라이버의 staging memcpy를 대신하지 못하고 그 앞에 하나 더 붙기 때문이다. 이 결과는 PyTorch 공식 튜토리얼 "A guide on good usage of non_blocking and pin_memory()"의 결론과 같다. 튜토리얼도 `pin_memory().to(non_blocking=True)`가 그냥 `to()`보다 최대 2배 느릴 수 있다고 적는다. pin이 이득이 되는 경우는 같은 pinned 버퍼를 여러 번 재사용할 때와 pin을 메인 스레드 밖(DataLoader의 pin 스레드)에서 할 때이다.
 
 ### 너무 많이 pin하면
 
-pinned 페이지는 운영체제가 swap하거나 옮길 수 없다. CUDA Runtime API 문서는 `cudaMallocHost`·`cudaHostAlloc` 설명에서 page-locked 메모리를 지나치게 많이 잡으면 페이징에 쓸 수 있는 메모리가 줄어 시스템 성능이 떨어질 수 있다고 경고한다. 캐싱 host allocator는 해제된 블록을 돌려주지 않고 쥐고 있으며, 위에서 본 대로 2의 거듭제곱으로 올림한다. 큰 배치를 여러 크기로 pin하면 실제 텐서 크기보다 훨씬 많은 RAM이 고정될 수 있다. 이 환경(RAM 32GB, 다른 실험과 공유)에서는 시스템이 느려지는 지점까지 pin하는 실험을 하지 않았다. 측정한 것은 위의 할당 시간과 캐시 크기까지이다.
+pinned 페이지는 운영체제가 swap하거나 옮길 수 없다. CUDA Runtime API 문서는 `cudaMallocHost`·`cudaHostAlloc` 설명에서 page-locked 메모리를 지나치게 많이 잡으면 페이징에 쓸 수 있는 메모리가 줄어 시스템 성능이 떨어질 수 있다고 경고한다. 캐싱 host allocator는 해제된 블록을 돌려주지 않고 쥐고 있으며, 위에서 본 대로 크기를 2의 거듭제곱으로 올린다. 큰 배치를 여러 크기로 pin하면 실제 텐서 크기보다 훨씬 많은 RAM이 고정될 수 있다. 이 환경(RAM 32GB, 다른 실험과 공유)에서는 시스템이 느려지는 지점까지 pin하는 실험을 하지 않았다. 측정한 것은 위의 할당 시간과 캐시 크기까지이다.
 
 ## 6. `DataLoader(pin_memory=True)`의 pin 스레드
 
@@ -367,9 +367,9 @@ def _pin_memory_loop(in_queue, out_queue, device_id, done_event, device) -> None
     ...
 ```
 
-pin의 memcpy가 메인 스레드 밖에서 일어나므로, 5장에서 본 "pin 비용이 메인 스레드에 붙는" 문제가 사라진다. pin 스레드는 `torch.set_num_threads(1)`로 memcpy가 모든 코어를 쓰지 않게 한다. `num_workers=0`이면 스레드 없이 메인 스레드의 `_SingleProcessDataLoaderIter._next_data`가 직접 pin한다. worker 구조와 큐는 [multiprocessing 시작 방식]({% post_url 2025-03-06-python-multiprocessing-start-methods %})에서 다뤘다.
+pin의 memcpy가 메인 스레드 밖에서 일어나므로 5장에서 본 "pin 비용이 메인 스레드에 붙는" 문제가 사라진다. pin 스레드는 `torch.set_num_threads(1)`로 memcpy가 모든 코어를 쓰지 않게 한다. `num_workers=0`이면 스레드 없이 메인 스레드의 `_SingleProcessDataLoaderIter._next_data`가 직접 pin한다. worker 구조와 큐는 [multiprocessing 시작 방식]({% post_url 2025-03-06-python-multiprocessing-start-methods %})에서 다뤘다.
 
-스레드가 실제로 생기는지, 배치가 pinned인지 확인하고, pin과 `non_blocking` 4가지 조합으로 작은 CNN 학습 루프의 처리량을 잰다.
+스레드가 실제로 생기는지, 배치가 pinned인지 확인한 뒤 pin과 `non_blocking` 4가지 조합으로 작은 CNN 학습 루프의 처리량을 잰다.
 
 ```python
 # dataloader_pin.py (모델 정의·출력 형식 일부 생략)
@@ -414,7 +414,7 @@ True       True            1.12     34.8
 
 ## 7. 크기별 전송 대역폭
 
-마지막으로 4 KiB부터 1 GiB까지 크기별로 H2D·D2H 대역폭을 잰다. 미리 할당한 uint8 버퍼에 `copy_(..., non_blocking=True)` 후 `synchronize()`까지를 `perf_counter`로 재고, 16 MiB 이하는 20회, 그 위는 6회 반복한 중앙값을 쓴다(워밍업 3회).
+마지막으로 4 KiB부터 1 GiB까지 크기별로 H2D·D2H 대역폭을 잰다. 미리 할당한 uint8 버퍼에 `copy_(..., non_blocking=True)`를 부르는 순간부터 `synchronize()`가 끝날 때까지를 `perf_counter`로 잰다. 16 MiB 이하는 20회, 그 위는 6회 반복한 중앙값을 쓴다(워밍업 3회).
 
 ```python
 # bandwidth.py (출력 부분 생략)
@@ -446,13 +446,13 @@ for n in sizes:
 ![크기별 H2D·D2H 대역폭](/assets/img/posts/pytorch-pinned-memory-non-blocking/bandwidth.webp)
 _그림 3. pinned와 pageable의 차이는 256 KiB~4 MiB 구간에서 가장 크고, 64 MiB 이상에서는 4~11% 수준으로 줄어든다. (출처: 직접 작성)_
 
-이 측정에서 읽을 점은 세 가지이다.
+크기별로 보면 다음과 같다.
 
 - **큰 전송에서 차이는 작다**: 64 MiB 이상에서 pinned는 13.0~13.2 GB/s, pageable은 11.9~12.6 GB/s이다. 차이는 H2D 약 4~5%, D2H 약 5~11%이다. 이 GPU는 `nvidia-smi` 기준 PCIe 3.0 x16 링크이고, 이론 대역폭 약 15.75 GB/s의 83% 정도가 나왔다. 드라이버가 staging memcpy와 DMA를 겹쳐 처리하는 것으로 보인다.
 - **중간 크기에서 차이가 크다**: 256 KiB에서 H2D 5.61 대 8.17 GB/s, 1 MiB에서 7.89 대 11.35 GB/s로 pinned가 약 1.45배 빠르다. 배치 하나가 수백 KiB~수 MiB인 경우(작은 이미지, 토큰 ID, 라벨) pin의 효과가 가장 크게 보이는 구간이다.
-- **작은 전송은 둘 다 느리다**: 4 KiB는 0.2 GB/s로, 복사 한 번의 고정 비용(약 20 µs, launch와 synchronize 포함)이 지배한다. 작은 텐서 여러 개를 따로 보내기보다 하나로 묶어 보내는 편이 낫다.
+- **작은 전송은 둘 다 느리다**: 4 KiB는 0.2 GB/s로, 걸린 시간의 대부분이 복사 한 번의 고정 비용(약 20 µs, launch와 synchronize 포함)이다. 작은 텐서 여러 개를 따로 보내기보다 하나로 묶어 보내는 편이 낫다.
 
-대역폭 차이만 보면 pinned의 이득은 몇 % 수준이다. 3장과 6장의 결과는 pinned의 주된 이득이 대역폭보다 CPU를 붙잡지 않는 데 있다는 것을 보여 준다.
+대역폭 차이만 보면 pinned의 이득은 몇 % 수준이다. 3장과 6장의 결과를 보면 pinned의 주된 이득은 대역폭보다 CPU를 붙잡지 않는 데 있다.
 
 ## 8. 함정과 체크리스트
 
@@ -469,10 +469,10 @@ _그림 3. pinned와 pageable의 차이는 256 KiB~4 MiB 구간에서 가장 크
 
 ## 9. 정리
 
-- `non_blocking=True`가 CPU를 놓아주는 조건은 원본(H2D) 또는 대상(D2H)이 pinned 메모리일 때뿐이다. pageable 원본이면 CUDA 드라이버가 staging memcpy 동안 CPU를 붙잡는다. 이 환경에서 pageable + `non_blocking=True`는 앞선 커널 약 97 ms까지 기다렸다.
+- `non_blocking=True`가 CPU를 놓아주는 것은 원본(H2D) 또는 대상(D2H)이 pinned 메모리일 때뿐이다. pageable 원본이면 CUDA 드라이버가 staging memcpy 동안 CPU를 붙잡는다. 이 환경에서 pageable + `non_blocking=True`는 앞선 커널 약 97 ms까지 기다렸다.
 - `non_blocking=False`는 `cudaMemcpyAsync` 뒤에 `cudaStreamSynchronize`를 붙인 것이다. 원본이 pinned여도 현재 스트림에 쌓인 일 전체를 기다린다.
 - `.to("cpu", non_blocking=True)`는 pinned 출력을 만들어 진짜 비동기가 된다. 이벤트로 기다리기 전에 읽으면 틀린 값이 나온다.
-- 큰 전송의 대역폭 차이는 4~11%이고, 256 KiB~4 MiB에서 차이가 가장 크다. 학습 루프에서의 이득은 주로 CPU가 묶이지 않는 데서 나온다(작은 CNN에서 24.2 → 34.8 batch/s).
+- 큰 전송의 대역폭 차이는 4~11%이고, 256 KiB~4 MiB에서 차이가 가장 크다. 학습 루프에서 얻는 이득은 주로 CPU가 묶이지 않는 데서 나온다(작은 CNN에서 24.2 → 34.8 batch/s).
 
 이 글의 pinned 버퍼와 이벤트를 별도 스트림과 묶은 prefetch 파이프라인은 [CUDA Stream과 Event로 연산·전송 겹치기]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에 있다. 다음 글 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})부터는 Autograd 내부로 넘어간다.
 

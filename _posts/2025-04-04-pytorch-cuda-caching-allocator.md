@@ -65,7 +65,7 @@ empty_cache()              allocated      0.0 | reserved      0.0 | max_alloc   
 - `max_memory_allocated()`는 지워도 1024 MiB를 기억한다.
 - reserved가 0이어도 `nvidia-smi`에는 약 110 MiB가 남는다. 이 값은 할당기가 모르는 CUDA 컨텍스트의 몫이다.
 
-`del x` 직후 텐서 메모리는 새지 않았다. 할당기가 다음 할당에 다시 쓰려고 들고 있을 뿐이다. 이 동작은 공식 문서의 CUDA semantics 페이지에도 적혀 있다. 이유는 `cudaMalloc`·`cudaFree`의 비용에 있다.
+`del x` 직후 텐서 메모리는 새지 않았다. 할당기가 다음 할당에 다시 쓰려고 들고 있을 뿐이다. 이 동작은 공식 문서의 CUDA semantics 페이지에도 적혀 있다. 이렇게 하는 이유는 `cudaMalloc`·`cudaFree`가 비싸기 때문이다.
 
 ## 2. cudaMalloc과 cudaFree는 왜 피해야 하는가
 
@@ -115,7 +115,7 @@ for _ in range(10):
 [캐싱 끔] 행렬곱 20개 큐잉:  418.52 ms, 이어진 synchronize:    0.05 ms, 합  418.56 ms
 ```
 
-측정 조건은 워밍업 20회 뒤 200회 반복의 중앙값이고, 시간은 CPU 쪽 `time.perf_counter`로 쟀다. 할당과 해제는 GPU 커널이 아니라 호스트에서 일어나는 작업이기 때문이다. 결과를 표로 정리한다.
+워밍업 20회 뒤 200회를 반복해 중앙값을 구했고, 시간은 CPU 쪽 `time.perf_counter`로 쟀다. 할당과 해제는 GPU 커널이 아니라 호스트에서 일어나는 작업이기 때문이다. 결과를 표로 정리한다.
 
 | 작업 | 캐싱 켬 | 캐싱 끔 | 배율 |
 |---|---|---|---|
@@ -127,11 +127,11 @@ for _ in range(10):
 
 두 가지를 읽을 수 있다.
 
-첫째, 캐시에서 블록을 꺼내고 돌려주는 데는 크기와 상관없이 약 3 μs가 든다. `cudaMalloc`·`cudaFree`는 작은 크기에서도 약 0.27 ms가 들고, 크기에 비례해 늘어 512 MiB에서는 15 ms를 넘었다.
+첫째, 캐시에서 블록을 꺼내고 돌려주는 데는 크기와 상관없이 약 3 μs가 든다. `cudaMalloc`·`cudaFree`는 작은 크기에서도 약 0.27 ms가 들었고, 크기에 비례해 늘어 512 MiB에서는 15 ms를 넘었다.
 
-둘째, 캐싱을 끄면 비동기 실행이 깨진다. 캐싱을 켰을 때 4096×4096 행렬곱 20개는 0.82 ms 만에 큐에 들어가고, CPU는 `synchronize()`에서 GPU가 끝나기를 377 ms 기다렸다. 캐싱을 끄면 큐에 넣는 데 418 ms가 걸리고 `synchronize()`는 0.05 ms로 끝났다. `C = A @ B`를 반복할 때마다 이전 `C`가 해제되는데, 이때 부르는 `cudaFree`가 앞선 GPU 작업이 끝날 때까지 CPU를 붙잡았다고 해석할 수 있다. CPU가 GPU보다 앞서 커널을 쌓아 두는 구조가 무너지면 데이터 로딩·커널 발행과 GPU 연산이 겹치지 못한다. 비동기 실행 자체는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 글에서 다룬다.
+둘째, 캐싱을 끄면 비동기 실행이 깨진다. 캐싱을 켰을 때 4096×4096 행렬곱 20개는 0.82 ms 만에 큐에 들어갔고, CPU는 `synchronize()`에서 GPU가 끝나기를 377 ms 기다렸다. 캐싱을 끄자 큐에 넣는 데 418 ms가 걸렸고, `synchronize()`는 0.05 ms 만에 끝났다. `C = A @ B`를 반복할 때마다 이전 `C`가 해제되는데, 이때 부르는 `cudaFree`가 앞선 GPU 작업이 끝날 때까지 CPU를 붙잡았다고 해석할 수 있다. CPU가 GPU보다 앞서 커널을 쌓아 두는 구조가 무너지면 데이터 로딩·커널 발행과 GPU 연산이 겹치지 못한다. 비동기 실행 자체는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 글에서 다룬다.
 
-캐싱 할당기는 이 두 비용을 없애려고 한 번 받은 메모리를 드라이버에 돌려주지 않고 다시 쓴다. 대가가 1장의 현상이다.
+캐싱 할당기는 이 두 비용을 없애려고 한 번 받은 메모리를 드라이버에 돌려주지 않고 다시 쓴다. 그 대가가 1장에서 본 현상이다.
 
 ## 3. 할당기의 구조: 풀, 세그먼트, 블록
 
@@ -193,7 +193,7 @@ static size_t get_allocation_size(size_t size) {
 }
 ```
 
-`roundup_power2_divisions`는 `PYTORCH_CUDA_ALLOC_CONF`로 켜는 옵션이고 기본값에서는 쓰이지 않는다. 기본 동작은 512 B의 배수로 올리는 것이다. 빈 캐시에서 크기별로 텐서 하나를 만들고, 세 가지 통계가 얼마나 늘었는지 본다. `requested_bytes`는 사용자가 요청한 크기, `allocated_bytes`는 반올림된 블록 크기, `reserved_bytes`는 새로 받은 세그먼트 크기이다.
+`roundup_power2_divisions`는 `PYTORCH_CUDA_ALLOC_CONF`로 켜는 옵션이고 기본값에서는 쓰이지 않는다. 기본 동작에서는 크기를 512 B의 배수로 올린다. 빈 캐시에서 크기별로 텐서를 하나씩 만들고 세 가지 통계가 얼마나 늘었는지 본다. `requested_bytes`는 사용자가 요청한 크기, `allocated_bytes`는 반올림된 블록 크기, `reserved_bytes`는 새로 받은 세그먼트 크기이다.
 
 ```python
 # exp2_rounding.py
@@ -230,8 +230,8 @@ for n in sizes:
 
 - 1 B를 요청해도 512 B 블록을 받는다. 513 B는 1,024 B, 4,000 B는 4,096 B가 된다.
 - 1 MiB(1,048,576 B)까지는 small 풀이고 새 세그먼트는 2 MiB이다. 1 B만 넘어도 large 풀로 가고 20 MiB 세그먼트를 받는다.
-- 10,485,759 B는 512 B 단위로 올리면 정확히 10 MiB가 되어 `kMinLargeAlloc` 조건(`size < 10 MiB`)을 벗어난다. 그래서 20 MiB가 아니라 10 MiB 세그먼트를 받았다. 반올림이 풀과 세그먼트 크기를 정하기 전에 일어나기 때문이다.
-- 25 MiB + 1 B는 블록 크기가 25 MiB + 512 B인데 allocated는 26 MiB이다. 세그먼트는 2 MiB 단위로 올린 26 MiB이고, 남는 1 MiB − 512 B는 다음 절의 `should_split` 조건(나머지 > 1 MiB)을 만족하지 못한다. 그래서 세그먼트를 쪼개지 않고 통째로 내주었고, allocated에 그 크기가 그대로 잡혔다.
+- 10,485,759 B는 512 B 단위로 올리면 정확히 10 MiB가 되어 `kMinLargeAlloc` 조건(`size < 10 MiB`)을 벗어난다. 그래서 20 MiB가 아니라 10 MiB 세그먼트를 받았다. 풀과 세그먼트 크기를 정하기 전에 반올림부터 하기 때문이다.
+- 25 MiB + 1 B는 블록 크기가 25 MiB + 512 B인데 allocated는 26 MiB이다. 세그먼트는 2 MiB 단위로 올린 26 MiB이고, 남는 1 MiB − 512 B는 다음 절의 `should_split` 조건(나머지 > 1 MiB)을 만족하지 못한다. 그래서 세그먼트를 쪼개지 않고 통째로 내주었고 allocated에 그 크기가 그대로 잡혔다.
 
 `requested_bytes`와 `allocated_bytes`의 차이가 반올림과 쪼개지 않은 나머지에서 생기는 내부 낭비이다.
 
@@ -252,9 +252,9 @@ bool should_split(const Block* block, size_t size, bool is_expandable_segments_a
 }
 ```
 
-small 풀은 512 B 이상 남으면 쪼갠다. large 풀은 남는 부분이 1 MiB를 넘을 때만 쪼갠다. `max_split_size`의 기본값은 `std::numeric_limits<size_t>::max()`이므로 기본 설정에서는 크기 제한이 없다. 블록이 해제되면 `free_block`이 `try_merge_blocks`로 앞뒤 이웃 블록이 비어 있을 때 하나로 합친다.
+small 풀은 512 B 이상 남으면 쪼갠다. large 풀은 남는 부분이 1 MiB를 넘을 때만 쪼갠다. `max_split_size`의 기본값은 `std::numeric_limits<size_t>::max()`이므로 기본 설정에서는 크기 제한이 없다. 블록이 해제되면 `free_block`이 `try_merge_blocks`를 불러, 앞뒤 이웃 블록이 비어 있으면 하나로 합친다.
 
-100 MiB를 잡았다가 놓고, 30 MiB와 60 MiB를 차례로 잡아 본다. `torch.cuda.memory_snapshot()`은 세그먼트와 그 안의 블록 목록을 돌려준다.
+100 MiB를 잡았다가 놓은 뒤 30 MiB와 60 MiB를 차례로 잡아 본다. `torch.cuda.memory_snapshot()`은 세그먼트와 그 안의 블록 목록을 돌려준다.
 
 ```python
 # exp3_scenarios.py (A)
@@ -277,7 +277,7 @@ A4 60MiB 추가                allocated     90.0 | reserved    100.0 | max_allo
   세그먼트 100 MiB 블록: [(30, 'active_allocated'), (60, 'active_allocated'), (10, 'inactive')]
 ```
 
-30 MiB와 60 MiB는 새 `cudaMalloc` 없이 100 MiB 세그먼트 하나를 쪼개 썼다. reserved와 `nvidia-smi`는 100 MiB 그대로이다. 남은 10 MiB 블록은 `inactive`(비어 있는 캐시 블록) 상태이다. 이 실험의 `smi` 열이 시작부터 810 MiB인 것은 다른 프로그램이 쓰는 몫 때문이며, 증가량만 의미가 있다.
+30 MiB와 60 MiB는 새 `cudaMalloc` 없이 100 MiB 세그먼트 하나를 쪼개 썼다. reserved와 `nvidia-smi`는 100 MiB 그대로이다. 남은 10 MiB 블록은 `inactive`(비어 있는 캐시 블록) 상태이다. 이 실험의 `smi` 열이 시작부터 810 MiB인 것은 다른 프로그램이 쓰는 몫 때문이다. 증가량만 의미가 있다.
 
 `malloc` 전체 흐름을 그림 2에 정리한다. `cudaMalloc`이 실패해도 바로 OOM을 내지 않고 캐시를 비우며 두 번 더 시도한다. 이 재시도 횟수는 `memory_stats()`의 `num_alloc_retries`로 셀 수 있다.
 
@@ -314,7 +314,7 @@ _그림 2. `DeviceCachingAllocator::malloc`의 흐름. 실패 경로에서 캐�
 | `max_memory_allocated()` | allocated의 최고값. `reset_peak_memory_stats()`로 초기화 | 1024 MiB |
 | `nvidia-smi` 증가량 | reserved + CUDA 컨텍스트 + 할당기 밖 메모리 | 1134 MiB |
 
-네 값의 크기 관계는 `allocated ≤ reserved ≤ nvidia-smi 사용량`이다. 각 차이는 원인이 다르다.
+네 값의 크기 관계는 `allocated ≤ reserved ≤ nvidia-smi 사용량`이다. 차이마다 원인이 다르다.
 
 - reserved − allocated: 캐시에 남은 빈 블록이다. 다음 할당에 재사용된다. 1장의 2 MiB는 `torch.zeros(1)`이 만든 small 세그먼트이다.
 - nvidia-smi − reserved: CUDA 컨텍스트(커널 이미지, 드라이버 자료 구조)이다. 이 환경에서는 약 110 MiB였다. 컨텍스트 크기는 GPU, 드라이버, 불러온 CUDA 라이브러리에 따라 다르다. 이 실험은 커널을 거의 부르지 않았으므로, cuBLAS·cuDNN을 쓰는 실제 학습에서는 이 몫이 더 클 수 있다.
@@ -398,7 +398,7 @@ num_device_free                                 0
 |===========================================================================|
 ```
 
-읽는 순서는 다음과 같다. 첫 줄의 `CUDA OOMs`와 `cudaMalloc retries`로 메모리 압박 여부를 본다. 그다음 `GPU reserved memory`와 `Allocated memory`의 Cur Usage 차이로 캐시 크기를 본다. `Non-releasable memory`는 `inactive_split_bytes`와 같은 값으로, 단편화의 크기를 보여 준다. `Oversize` 행은 `max_split_size_mb`를 설정했을 때만 의미가 있다. 단편화와 `PYTORCH_CUDA_ALLOC_CONF` 옵션은 [다음 글]({% post_url 2025-04-09-pytorch-cuda-memory-fragmentation %})에서 다룬다.
+먼저 첫 줄의 `CUDA OOMs`와 `cudaMalloc retries`로 메모리 압박 여부를 본다. 그다음 `GPU reserved memory`와 `Allocated memory`의 Cur Usage 차이로 캐시 크기를 본다. `Non-releasable memory`는 `inactive_split_bytes`와 같은 값으로, 단편화의 크기를 보여 준다. `Oversize` 행은 `max_split_size_mb`를 설정했을 때만 의미가 있다. 단편화와 `PYTORCH_CUDA_ALLOC_CONF` 옵션은 [다음 글]({% post_url 2025-04-09-pytorch-cuda-memory-fragmentation %})에서 다룬다.
 
 ## 6. empty_cache()가 하는 일과 하지 않는 일
 
@@ -476,11 +476,11 @@ _cuda_clearCublasWorkspaces()      allocated    0.00 MiB | reserved   20.00 MiB
 empty_cache()                      allocated    0.00 MiB | reserved    0.00 MiB
 ```
 
-텐서 세 개를 지워도 8,519,680 B짜리 블록 하나가 남았고, 그 블록이 든 20 MiB 세그먼트는 `empty_cache()`로도 돌아가지 않았다. 이 크기는 cuBLAS workspace의 기본값과 같다. `aten/src/ATen/cuda/CublasHandlePool.cpp`는 `CUBLAS_WORKSPACE_CONFIG`가 없을 때 `:4096:2:16:8`, 즉 4096 KiB × 2 + 16 KiB × 8 = 8,519,680 B를 쓴다(Hopper는 32 MiB). 이 workspace를 캐싱 할당기에서 받아 핸들·스트림별로 들고 있으므로, 사용자 텐서가 없어도 allocated에 잡힌다. 내부 함수 `torch._C._cuda_clearCublasWorkspaces()`로 workspace를 놓아야 세그먼트가 비고 `empty_cache()`가 돌려준다. 앞 글에서 남은 17 MiB도 이런 라이브러리 몫일 가능성이 높지만, 그 실험을 다시 추적하지는 않았다.
+텐서 세 개를 지워도 8,519,680 B짜리 블록 하나가 남았고, 그 블록이 든 20 MiB 세그먼트는 `empty_cache()`로도 돌아가지 않았다. 이 크기는 cuBLAS workspace의 기본값과 같다. `aten/src/ATen/cuda/CublasHandlePool.cpp`는 `CUBLAS_WORKSPACE_CONFIG`가 없을 때 `:4096:2:16:8`, 즉 4096 KiB × 2 + 16 KiB × 8 = 8,519,680 B를 쓴다(Hopper는 32 MiB). 이 workspace를 캐싱 할당기에서 받아 핸들·스트림별로 들고 있으므로, 사용자 텐서가 없어도 allocated에 잡힌다. 내부 함수 `torch._C._cuda_clearCublasWorkspaces()`로 workspace를 놓아야 세그먼트가 비고 `empty_cache()`가 돌려준다. 앞 글에서 남은 17 MiB도 이런 라이브러리 몫일 가능성이 높지만 그 실험을 다시 추적하지는 않았다.
 
 ### 6.2 empty_cache()를 언제 부르는가
 
-`torch/cuda/memory.py`의 docstring은 `empty_cache()`가 PyTorch가 쓸 수 있는 메모리를 늘리지 않는다고 적는다. 할당기는 필요하면 스스로 캐시를 비우고 재시도하기 때문이다(그림 2). 오히려 학습 루프 안에서 부르면 다음 반복에서 같은 크기를 다시 `cudaMalloc`해야 하므로 2장의 비용을 매 반복 치른다. 의미가 있는 경우는 세 가지이다.
+`torch/cuda/memory.py`의 docstring에는 `empty_cache()`를 불러도 PyTorch가 쓸 수 있는 메모리는 늘지 않는다고 적혀 있다. 할당기는 필요하면 스스로 캐시를 비우고 재시도하기 때문이다(그림 2). 오히려 학습 루프 안에서 부르면 다음 반복에서 같은 크기를 다시 `cudaMalloc`해야 하므로 2장의 비용을 매 반복 치른다. 의미가 있는 경우는 세 가지이다.
 
 - 같은 GPU를 다른 프로세스와 나눠 쓰고, 이 프로세스가 당분간 메모리를 쓰지 않는다.
 - 크기가 크게 다른 단계로 넘어간다(학습 → 평가, 모델 교체). 이전 단계의 세그먼트 배치가 다음 단계와 맞지 않는다.
@@ -490,7 +490,7 @@ empty_cache()                      allocated    0.00 MiB | reserved    0.00 MiB
 
 ## 7. 메모리 스냅샷으로 학습 1 step 보기
 
-숫자 몇 개로는 메모리가 언제 왜 늘었는지 알기 어렵다. PyTorch는 할당·해제 이벤트를 기록하는 API를 제공한다. `torch.cuda.memory._record_memory_history()`로 기록을 켜고, `_dump_snapshot()`으로 pickle 파일에 저장한다. 4층 MLP(은닉 4096, 파라미터 약 6,700만 개, FP32)에 Adam을 붙이고 배치 1024로 3 iteration을 돈다.
+숫자 몇 개로는 메모리가 언제 왜 늘었는지 알기 어렵다. PyTorch에는 할당·해제 이벤트를 기록하는 API가 있다. `torch.cuda.memory._record_memory_history()`로 기록을 켜고 `_dump_snapshot()`으로 pickle 파일에 저장한다. 4층 MLP(은닉 4096, 파라미터 약 6,700만 개, FP32)에 Adam을 붙이고 배치 1024로 3 iteration을 돈다.
 
 ```python
 # exp7_train_step.py
@@ -521,17 +521,17 @@ trace 항목 수: 460 Counter({'alloc': 154, 'free_requested': 134, 'free_comple
 [W1219 03:52:08.000000000 unwind.cpp:11] Warning: record_context_cpp is not support on non-linux non-x86_64 platforms (function operator ())
 ```
 
-마지막 경고는 C++ 호출 스택 기록이 Linux x86_64에서만 지원된다는 뜻이다. Windows에서도 파이썬 스택과 이벤트는 기록된다. 스냅샷의 `device_traces`에는 이벤트가 순서대로 들어 있다. `alloc`·`free_completed`로 allocated를, `segment_alloc`·`segment_free`로 reserved를 누적해 그린 것이 그림 3이다. `ntrace()`는 그 시점의 trace 길이를 재는 보조 함수이고, 이 함수가 남긴 `snapshot` 항목은 그림의 값을 바꾸지 않는다.
+마지막 경고는 C++ 호출 스택 기록이 Linux x86_64에서만 지원된다는 뜻이다. Windows에서도 파이썬 스택과 이벤트는 기록된다. 스냅샷의 `device_traces`에는 이벤트가 순서대로 들어 있다. `alloc`·`free_completed`로 allocated를, `segment_alloc`·`segment_free`로 reserved를 누적해 그린 것이 그림 3이다. `ntrace()`는 그 시점의 trace 길이를 재는 보조 함수이다. 이 함수가 남긴 `snapshot` 항목은 그림의 값을 바꾸지 않는다.
 
 ![학습 3 iteration 동안의 메모리 타임라인](/assets/img/posts/pytorch-cuda-caching-allocator/train-step-timeline.webp)
 _그림 3. 스냅샷의 trace에서 다시 그린 allocated와 reserved. 첫 iteration에서만 reserved가 늘고, 이후에는 캐시를 재사용한다. (출처: 직접 작성)_
 
-그림에서 읽을 수 있는 것은 다음과 같다.
+그림에서 다음을 읽을 수 있다.
 
 - 시작값 288 MiB는 가중치(약 256 MiB)와 입력 `x`·`y`(32 MiB)이다.
 - forward에서 활성값이 쌓이고, backward에서 gradient(약 256 MiB)가 생기면서 활성값이 풀린다.
-- `opt.step()`에서 첫 iteration에만 Adam의 `exp_avg`·`exp_avg_sq`(512 MiB)가 생긴다. 계단 꼭대기가 1345.6 MiB(max_allocated)이다. Adam 상태가 이미 있는 2·3번째 iteration에도 같은 높이까지 올라가므로, 꼭대기는 `step()` 안의 임시 텐서로 보인다(CUDA에서 Adam의 기본 구현은 여러 텐서를 묶어 처리하는 foreach 경로이다).
-- `zero_grad(set_to_none=True)`가 gradient를 지우면 allocated가 833 MiB로 내려간다. 가중치·Adam 상태·입력의 합이다.
+- `opt.step()`에서 첫 iteration에만 Adam의 `exp_avg`·`exp_avg_sq`(512 MiB)가 생긴다. 계단 꼭대기가 1345.6 MiB(max_allocated)이다. Adam 상태가 이미 있는 2·3번째 iteration에도 같은 높이까지 올라가므로, 꼭대기를 만든 것은 `step()` 안의 임시 텐서로 보인다(CUDA에서 Adam의 기본 구현은 여러 텐서를 묶어 처리하는 foreach 경로이다).
+- `zero_grad(set_to_none=True)`가 gradient를 지우면 allocated가 833 MiB로 내려간다. 이 값은 가중치·Adam 상태·입력의 합이다.
 - reserved는 첫 iteration에서 1468 MiB까지 늘고 그 뒤로는 변하지 않는다. 2·3번째 iteration은 `segment_alloc` 없이 캐시만으로 돌았다. 25개 `segment_alloc`은 모두 첫 iteration에 있다.
 
 학습 메모리를 줄이려면 max_allocated의 꼭대기를 낮춰야 한다. reserved를 `empty_cache()`로 줄여도 다음 iteration에 다시 늘어난다.
@@ -549,7 +549,7 @@ _그림 4. 같은 스냅샷을 memory_viz의 Active Memory Timeline으로 본 �
 
 그림 4는 allocated만 그린다. 위쪽 드롭다운에서 Allocator State History를 고르면 세그먼트와 그 안의 블록 상태를 시간 순으로 볼 수 있다. 단편화를 진단할 때는 이 화면이 유용하다.
 
-기록에는 비용이 있다. 이벤트마다 스택을 수집하므로 학습 전체가 아니라 문제 구간의 몇 iteration만 기록한다. `max_entries`는 보관할 이벤트 수의 상한이다.
+기록에는 비용이 든다. 이벤트마다 스택을 수집하므로 학습 전체가 아니라 문제 구간의 몇 iteration만 기록한다. `max_entries`는 보관할 이벤트 수의 상한이다.
 
 ## 8. 스트림별 풀
 
@@ -578,7 +578,7 @@ side에서 200MiB 할당 후 del     allocated      0.0 | reserved    200.0 | ma
   세그먼트 200 MiB, stream 0x0 ['active_allocated']
 ```
 
-side 스트림의 200 MiB 블록이 비어 있는데도 기본 스트림은 새 200 MiB 세그먼트를 받았다. reserved는 400 MiB가 되었다. `BlockComparatorSize`가 스트림을 먼저 비교하고 `get_free_block`이 다른 스트림의 블록을 건너뛰기 때문이다. 이 규칙 덕분에 할당기는 스트림 간 동기화 없이 블록을 재사용할 수 있다. 같은 스트림의 작업은 순서대로 실행되므로, 이전 텐서를 쓰는 커널이 끝나기 전에 새 텐서가 같은 주소에 써도 안전하다.
+side 스트림의 200 MiB 블록이 비어 있는데도 기본 스트림은 새 200 MiB 세그먼트를 받았고 reserved는 400 MiB가 되었다. `BlockComparatorSize`가 스트림을 먼저 비교하고 `get_free_block`이 다른 스트림의 블록을 건너뛰기 때문이다. 이 규칙 덕분에 할당기는 스트림 간 동기화 없이 블록을 재사용할 수 있다. 같은 스트림의 작업은 순서대로 실행되므로, 이전 텐서를 쓰는 커널이 끝나기 전에 새 텐서가 같은 주소에 써도 안전하다.
 
 반대로 텐서를 만든 스트림과 다른 스트림에서 텐서를 쓰면 할당기는 그 사실을 모른다. 텐서가 해제되는 순간 블록은 만든 스트림의 풀로 돌아가고, 다른 스트림의 커널이 아직 읽고 있는 주소를 새 텐서가 덮어쓸 수 있다. 이것을 막는 API가 `Tensor.record_stream()`이다. `DeviceCachingAllocator::free`는 블록의 `stream_uses`가 비어 있지 않으면 `insert_events`로 이벤트를 걸고, 이벤트가 끝날 때까지 블록을 풀에 넣지 않는다. 스트림과 `record_stream`의 쓰임은 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %}) 글에서 다룬다.
 
@@ -598,7 +598,7 @@ side 스트림의 200 MiB 블록이 비어 있는데도 기본 스트림은 새 
 - PyTorch는 텐서를 지워도 `cudaFree`하지 않고 블록을 캐시에 남긴다. 이 환경에서 캐시 재사용은 크기와 상관없이 약 3 μs였다. 캐싱을 끄면 64 MiB 한 번에 약 2.5 ms가 들었고, `cudaFree`가 CPU를 붙잡아 커널 큐잉이 0.82 ms에서 418 ms로 늘었다.
 - 요청은 512 B 단위로 올림된다. 1 MiB 이하는 2 MiB small 세그먼트, 1~10 MiB는 20 MiB 세그먼트, 그 이상은 2 MiB 단위로 올린 세그먼트를 받는다.
 - `memory_allocated`는 사용 중인 블록, `memory_reserved`는 세그먼트 전체, `nvidia-smi`는 여기에 CUDA 컨텍스트까지 더한 값이다.
-- `empty_cache()`는 완전히 빈 세그먼트만 돌려준다. 학습 메모리를 줄이지 않는다.
+- `empty_cache()`는 완전히 빈 세그먼트만 돌려준다. 학습 메모리를 줄여 주지는 않는다.
 - 메모리가 언제 늘었는지는 `_record_memory_history`와 memory_viz로 본다.
 
 캐시된 빈 블록이 많은데도 큰 텐서를 못 받아 OOM이 나는 경우가 있다. 빈 블록이 여러 세그먼트에 흩어져 있기 때문이다. [메모리 단편화와 PYTORCH_CUDA_ALLOC_CONF]({% post_url 2025-04-09-pytorch-cuda-memory-fragmentation %}) 글에서 이 문제를 재현하고 `expandable_segments`·`max_split_size_mb`로 고친다.

@@ -68,11 +68,11 @@ event.query() after synchronize: True
 출력에서 네 가지를 읽을 수 있다.
 
 - 기본 스트림의 핸들은 `0x0`이다. CUDA의 레거시 기본 스트림(NULL stream)을 그대로 쓴다는 뜻이다.
-- `torch.cuda.stream(s)`는 `with` 블록 안에서만 현재 스트림을 바꾸고, 블록을 나가면 원래 스트림으로 되돌린다. `torch/cuda/__init__.py`의 `StreamContext.__enter__`가 `torch.cuda.set_stream(cur_stream)`을 부르고 `__exit__`가 이전 스트림을 다시 설정한다. 그 밖의 일은 하지 않는다.
+- `torch.cuda.stream(s)`는 `with` 블록 안에서만 현재 스트림을 바꾸고 블록을 나가면 원래 스트림으로 되돌린다. `torch/cuda/__init__.py`의 `StreamContext.__enter__`가 `torch.cuda.set_stream(cur_stream)`을 부르고 `__exit__`가 이전 스트림을 다시 설정한다. 그 밖의 일은 하지 않는다.
 - 우선순위 범위는 `(0, -3)`이다. 숫자가 작을수록 우선순위가 높다. 높은 우선순위 스트림은 대기 중인 블록을 먼저 배정받는다. 이미 실행 중인 커널을 멈추지는 않는다.
 - `torch.cuda._sleep(cycles)`는 GPU 클록 사이클 수만큼 도는 테스트용 커널이다. 이 글에서는 "오래 걸리는 커널" 대신 쓴다. 같은 스트림에서 `_sleep` 뒤에 넣은 `add_`는 반드시 `_sleep`이 끝난 뒤에 실행된다.
 
-새 스트림은 매번 만들어지는 것이 아니다. `torch.cuda.Stream()`은 C++의 `at::cuda::getStreamFromPool(priority)`를 부른다(`torch/csrc/cuda/Stream.cpp`). `c10/cuda/CUDAStream.cpp`를 보면 우선순위마다 `kStreamsPerPool = 32`개의 스트림을 미리 만들어 두고 돌아가며 내준다. 이 스트림들은 `kDefaultFlags = cudaStreamNonBlocking`으로 만들어진다. non-blocking 스트림은 레거시 기본 스트림과도 암묵적으로 동기화하지 않는다. 따라서 PyTorch에서 기본 스트림과 사이드 스트림 사이의 순서는 사용자가 직접 맞춰야 한다.
+스트림이 매번 새로 만들어지는 것은 아니다. `torch.cuda.Stream()`은 C++의 `at::cuda::getStreamFromPool(priority)`를 부른다(`torch/csrc/cuda/Stream.cpp`). `c10/cuda/CUDAStream.cpp`를 보면 우선순위마다 `kStreamsPerPool = 32`개의 스트림을 미리 만들어 두고 돌아가며 내준다. 이 스트림들은 `kDefaultFlags = cudaStreamNonBlocking`으로 만들어진다. non-blocking 스트림은 레거시 기본 스트림과도 암묵적으로 동기화하지 않는다. 따라서 PyTorch에서 기본 스트림과 사이드 스트림 사이의 순서는 사용자가 직접 맞춰야 한다.
 
 ## 2. Stream·Event API와 스트림 사이 동기화
 
@@ -99,13 +99,13 @@ def record_event(self, event=None):
     return event
 ```
 
-`other` 스트림에 새 이벤트를 기록하고, 자기 스트림이 그 이벤트를 기다리게 한다. 문서 주석에 적혀 있듯이 이 호출들은 CPU를 막지 않는다. "앞으로 들어올 작업"에만 조건을 건다. CPU를 기다리게 하는 것은 `Event.synchronize()`, `Stream.synchronize()`, `torch.cuda.synchronize()`이다.
+`other` 스트림에 새 이벤트를 기록하고 자기 스트림이 그 이벤트를 기다리게 한다. 문서 주석에 적혀 있듯이 이 호출들은 CPU를 막지 않는다. "앞으로 들어올 작업"에만 조건을 건다. CPU를 기다리게 하는 것은 `Event.synchronize()`, `Stream.synchronize()`, `torch.cuda.synchronize()`이다.
 
-이벤트는 1장의 출력처럼 `query()`로 완료 여부를 막힘 없이 물을 수 있다. `enable_timing=True`로 만들면 `elapsed_time()`으로 두 이벤트 사이 GPU 시간을 잴 수 있다. 이 글의 모든 GPU 시간 측정은 이 방법을 쓴다.
+이벤트는 1장의 출력처럼 `query()`로 CPU를 막지 않고 완료 여부를 확인할 수 있다. `enable_timing=True`로 만들면 `elapsed_time()`으로 두 이벤트 사이 GPU 시간을 잴 수 있다. 이 글에서 GPU 시간은 모두 이 방법으로 쟀다.
 
 ### 2.2 동기화를 빼먹으면 생기는 일
 
-기본 스트림에서 `x`를 1로 채우고, 사이드 스트림에서 `x * 2`를 계산한다. 기본 스트림에는 `x.fill_(1.0)` 앞에 오래 걸리는 커널을 둔다. 사이드 스트림이 기본 스트림을 기다리지 않으면, 사이드 스트림은 `fill_`이 실행되기 전의 `x`를 읽을 수 있다.
+기본 스트림에서 `x`를 1로 채우고, 사이드 스트림에서 `x * 2`를 계산한다. 기본 스트림에는 `x.fill_(1.0)` 앞에 오래 걸리는 커널을 둔다. 사이드 스트림이 기본 스트림을 기다리지 않으면 `fill_`이 실행되기 전의 `x`를 읽을 수 있다.
 
 ```python
 # 02_race.py
@@ -164,7 +164,7 @@ PyTorch는 이 경우에 오류를 내지 않는다. 스트림 사이 읽기·�
 스트림을 나눴다고 작업이 동시에 도는 것은 아니다. 동시에 돌려면 하드웨어 자원이 비어 있어야 한다. 겹치려는 작업이 H2D 복사와 커널이라면 조건은 두 가지이다.
 
 1. 복사를 copy engine(DMA 엔진)이 맡아야 한다. 커널은 SM(streaming multiprocessor)이 실행한다. 두 일을 다른 하드웨어가 하므로 동시에 돌 수 있다.
-2. 복사가 CPU를 막지 않아야 한다. pageable 메모리에서 복사하면 드라이버가 먼저 내부 pinned 버퍼로 옮긴 뒤 DMA를 건다. 이 과정 동안 호출이 호스트 기준으로 동기적으로 동작한다. 그래서 복사 원본은 pinned(page-locked) 메모리여야 한다. 자세한 동작은 [pinned memory와 non_blocking]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %}) 글에서 다룬다.
+2. 복사가 CPU를 막지 않아야 한다. pageable 메모리에서 복사하면 드라이버가 먼저 내부 pinned 버퍼로 옮긴 뒤 DMA를 건다. 이 과정 동안 호출은 호스트 기준 동기로 동작한다. 그래서 복사 원본은 pinned(page-locked) 메모리여야 한다. 자세한 동작은 [pinned memory와 non_blocking]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %}) 글에서 다룬다.
 
 이 GPU의 copy engine 수를 CUDA 런타임에 직접 물었다. PyTorch 속성에는 이 값이 없어서 `ctypes`로 `cudaDeviceGetAttribute`를 불렀다.
 
@@ -217,7 +217,7 @@ def ovl(src, nb):
     return f
 ```
 
-측정은 워밍업 5회 뒤 20회 반복하고, 매 회 `torch.cuda.Event(enable_timing=True)` 두 개로 GPU 시간을 쟀다. 값은 중앙값 ± 표준편차이다. 실행은 실험실 잠금을 잡고 GPU를 혼자 쓰는 상태에서 했다.
+워밍업 5회 뒤 20회 반복하면서 매회 `torch.cuda.Event(enable_timing=True)` 두 개로 GPU 시간을 쟀다. 값은 중앙값 ± 표준편차이다. 측정하는 동안 다른 GPU 작업은 돌리지 않았다.
 
 ```text
 batch (64, 3, 224, 224) fp32 = 36.8 MiB, matmul 2048^2 x 1
@@ -266,7 +266,7 @@ matmul 512x512     x200: 1 stream    9.88 ms | 4 streams    9.74 ms | speedup x1
 matmul 4096x4096   x  8: 1 stream  151.66 ms | 4 streams  153.65 ms | speedup x0.99
 ```
 
-SM 하나만 쓰는 `_sleep`은 스트림 4개에서 3.81배 빨라졌다. 4096×4096 행렬곱은 커널 하나가 SM을 모두 채우므로 스트림을 나눠도 그대로이다. 512×512 행렬곱도 이득이 없었다. 200번에 9.88 ms, 즉 한 번에 약 0.05 ms로 커널이 짧아서 GPU보다 CPU가 커널을 큐에 넣는 속도가 한계였던 것으로 보인다. 실제 학습의 커널(합성곱, 큰 행렬곱)은 대부분 GPU를 다 쓰므로 "계산을 여러 스트림으로 나누면 빨라진다"는 기대는 대개 맞지 않는다. 스트림 분리로 얻는 이득은 주로 copy engine과 SM처럼 서로 다른 하드웨어를 동시에 쓰는 데서 나온다.
+SM 하나만 쓰는 `_sleep`은 스트림 4개에서 3.81배 빨라졌다. 4096×4096 행렬곱은 커널 하나가 SM을 모두 채우므로 스트림을 나눠도 그대로이다. 512×512 행렬곱도 이득이 없었다. 200번에 9.88 ms이니 한 번에 약 0.05 ms이다. 커널이 이렇게 짧아서 GPU보다 CPU가 커널을 큐에 넣는 속도가 한계였던 것으로 보인다. 실제 학습의 커널(합성곱, 큰 행렬곱)은 대부분 GPU를 다 쓰므로 "계산을 여러 스트림으로 나누면 빨라진다"는 기대는 대개 맞지 않는다. 스트림 분리로 얻는 이득은 주로 copy engine과 SM처럼 서로 다른 하드웨어를 동시에 쓰는 데서 나온다.
 
 ## 4. 다중 스트림과 메모리 안전성: record_stream
 
@@ -274,7 +274,7 @@ SM 하나만 쓰는 `_sleep`은 스트림 4개에서 3.81배 빨라졌다. 4096�
 
 [캐싱 할당기]({% post_url 2025-04-04-pytorch-cuda-caching-allocator %})는 해제된 블록을 `cudaFree`하지 않고 풀에 남겼다가 다음 할당에 다시 준다. 이 재사용은 스트림 단위로 나뉜다. `c10/cuda/CUDACachingAllocator.cpp`의 `get_free_block`은 크기로 블록을 찾은 뒤 `(*it)->stream != p.stream()`이면 그 블록을 쓰지 않는다. 블록은 처음 할당된 스트림에서만 재사용된다.
 
-같은 스트림 안에서는 이것으로 충분하다. CPU에서 텐서를 해제하는 순간에 GPU가 아직 그 텐서를 읽고 있어도, 새 할당을 쓰는 작업은 같은 스트림에서 그 뒤에 실행되기 때문이다. 문제는 텐서를 할당한 스트림이 아닌 다른 스트림에서 쓸 때이다. 할당기는 그 사실을 모른다. CPU에서 텐서가 해제되면 블록이 바로 풀로 돌아가고, 할당 스트림의 다음 작업이 그 메모리에 덮어쓸 수 있다.
+같은 스트림 안에서는 이것으로 충분하다. CPU에서 텐서를 해제하는 순간에 GPU가 아직 그 텐서를 읽고 있어도, 새 할당을 쓰는 작업은 같은 스트림에서 그 뒤에 실행되기 때문이다. 문제는 텐서를 할당한 스트림이 아닌 다른 스트림에서 쓸 때이다. 할당기는 그 사실을 모른다. CPU에서 텐서가 해제되면 블록이 바로 풀로 돌아가고, 할당 스트림의 다음 작업이 그 메모리를 덮어쓸 수 있다.
 
 ### 4.2 재현
 
@@ -337,9 +337,9 @@ void recordStream(Block* block, cuda::CUDAStream stream) {
 }
 ```
 
-텐서가 해제될 때 `free`는 `stream_uses`가 비어 있지 않으면 블록을 바로 풀에 돌려주지 않고 `insert_events(block)`를 부른다. `insert_events`는 `stream_uses`의 스트림마다 이벤트를 기록하고 블록의 `event_count`를 올린다. 이후 할당 경로의 `process_events`가 `cudaEventQuery`로 이벤트 완료를 확인한다. `event_count`가 0이 된 블록만 `free_block`으로 풀에 돌아간다. 4.2에서 `record_stream=True`일 때 `b`가 다른 블록을 받은 것은 `a`의 블록이 이때 아직 이벤트 대기 중이었기 때문이다.
+텐서가 해제될 때 `free`는 `stream_uses`가 비어 있지 않으면 블록을 바로 풀에 돌려주지 않고 `insert_events(block)`를 부른다. `insert_events`는 `stream_uses`의 스트림마다 이벤트를 기록하고 블록의 `event_count`를 올린다. 이후 할당 경로의 `process_events`가 `cudaEventQuery`로 이벤트 완료를 확인한다. `event_count`가 0이 된 블록만 `free_block`으로 풀에 돌아간다. 4.2에서 `record_stream=True`일 때 `b`가 다른 블록을 받은 것은 이때 `a`의 블록이 아직 이벤트 대기 중이었기 때문이다.
 
-`record_stream`의 비용은 두 가지이다. 첫째, 블록이 사이드 스트림 작업이 끝날 때까지 풀에 돌아오지 않으므로 그동안 메모리를 더 쓴다. 둘째, 해제가 비결정적인 시점으로 미뤄진다. PyTorch 문서는 이 때문에 `record_stream` 대신 할당 스트림 쪽에서 직접 동기화하는 방법도 제시한다. 다른 스트림에서 쓴 텐서를 해제하기 전에 할당 스트림이 그 스트림을 `wait_stream`으로 기다리게 하면 된다. 그러면 같은 메모리를 재사용하는 이후 작업이 자연스럽게 앞의 사용 뒤로 밀린다.
+`record_stream`의 비용은 두 가지이다. 첫째, 블록이 사이드 스트림 작업이 끝날 때까지 풀에 돌아오지 않으므로 그동안 메모리를 더 쓴다. 둘째, 해제가 비결정적인 시점으로 미뤄진다. PyTorch 문서는 이 때문에 `record_stream` 대신 할당 스트림 쪽에서 직접 동기화하는 방법도 제시한다. 다른 스트림에서 쓴 텐서를 해제하기 전에 할당 스트림이 그 스트림을 `wait_stream`으로 기다리게 하면 된다. 그러면 같은 메모리를 재사용하는 이후 작업은 자연스럽게 앞선 사용이 끝난 뒤에 실행된다.
 
 ## 5. 실전: 다음 배치를 미리 복사하는 prefetcher
 
@@ -382,7 +382,7 @@ class CUDAPrefetcher:
         return x, y
 ```
 
-`__next__`의 순서에 의미가 있다. `wait_stream`은 지금까지 복사 스트림에 들어간 작업, 즉 이번 배치의 복사만 기다리게 한다. 그 뒤에 `_preload`로 다음 배치 복사를 건다. 순서를 바꿔 `_preload`를 먼저 부르면 계산 스트림이 다음 배치 복사까지 기다리게 되어 겹침이 사라진다. 원본 배치는 pinned 메모리여야 한다(3장). 실제 `DataLoader`에서는 `pin_memory=True`로 얻는다.
+`__next__` 안에서는 호출 순서가 중요하다. `wait_stream`은 지금까지 복사 스트림에 들어간 작업, 즉 이번 배치의 복사만 기다리게 한다. 그 뒤에 `_preload`로 다음 배치 복사를 건다. 순서를 바꿔 `_preload`를 먼저 부르면 계산 스트림이 다음 배치 복사까지 기다리게 되어 겹침이 사라진다. 원본 배치는 pinned 메모리여야 한다(3장). 실제 `DataLoader`에서는 `pin_memory=True`로 얻는다.
 
 학습 루프는 로더를 감싸기만 하면 된다.
 
@@ -409,7 +409,7 @@ def epoch(mode):
 
 ### 5.2 측정
 
-입력은 FP32 64×3×224×224 배치 12개를 CPU 메모리에 미리 만들어 둔 것이다. `DataLoader`의 디코딩·증강 비용은 빼고 복사와 계산만 남겼다. 모델은 두 가지이다. 합성곱 3층짜리 작은 CNN은 계산이 짧아 복사 비중이 크다. torchvision `resnet18`은 계산이 길다. AMP(FP16 autocast)로 학습했다. 세 방식을 번갈아 5라운드 돌렸고, 라운드마다 12 step의 평균 step 시간을 `time.perf_counter`와 `torch.cuda.synchronize()`로 쟀다. 표의 값은 5라운드의 중앙값이다.
+입력은 FP32 64×3×224×224 배치 12개를 CPU 메모리에 미리 만들어 둔 것이다. `DataLoader`의 디코딩·증강 비용은 빼고 복사와 계산만 남겼다. 모델은 두 가지이다. 합성곱 3층짜리 작은 CNN은 계산이 짧아 복사 비중이 크다. torchvision `resnet18`은 계산이 길다. 학습은 AMP(FP16 autocast)로 했다. 세 방식을 번갈아 5라운드 돌렸고, 라운드마다 12 step의 평균 step 시간을 `time.perf_counter`와 `torch.cuda.synchronize()`로 쟀다. 표의 값은 5라운드의 중앙값이다.
 
 ```text
 === 05_prefetch.py small 64
@@ -430,9 +430,9 @@ pinned + prefetcher      66.81 ms/step  (min 65.90, max 66.91)
 | pinned, `non_blocking=True`, 같은 스트림 | 12.84 | 69.28 |
 | pinned + `CUDAPrefetcher` | **10.46** | **66.81** |
 
-pinned memory와 `non_blocking=True`만으로는 0.3 ms 정도 줄었다. 복사가 여전히 계산과 같은 스트림에 줄을 서기 때문이다. prefetcher를 쓰면 두 모델 모두 step당 약 2.4~2.5 ms가 줄었다. 3.1에서 잰 배치 복사 시간 2.98 ms의 대부분이 계산 뒤에 숨은 것이다. 작은 CNN에서는 19%, resnet18에서는 3.6%이다. 줄어드는 절대 시간은 복사 시간으로 정해지고, 비율은 계산이 짧을수록 커진다. 계산이 수십 ms인 모델에서 데이터 복사가 병목이라면 다른 곳(디코딩, worker 수, 증강)을 먼저 의심해야 한다. 이 부분은 [DataLoader 병목 해결]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %}) 글에서 다룬다.
+pinned memory와 `non_blocking=True`만으로는 0.3 ms 정도 줄었다. 복사가 여전히 계산과 같은 스트림에 줄을 서기 때문이다. prefetcher를 쓰면 두 모델 모두 step당 약 2.4~2.5 ms가 줄었다. 3.1에서 잰 배치 복사 시간 2.98 ms의 대부분이 계산 뒤에 숨었다. 줄어든 비율은 작은 CNN에서 19%, resnet18에서 3.6%이다. 줄어드는 절대 시간은 복사 시간으로 정해지고, 비율은 계산이 짧을수록 커진다. 계산이 수십 ms인 모델에서 데이터 복사가 병목이라면 다른 곳(디코딩, worker 수, 증강)을 먼저 의심해야 한다. 이 부분은 [DataLoader 병목 해결]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %}) 글에서 다룬다.
 
-처음에는 모델과 입력에 `channels_last`를 적용해 측정했는데 resnet18 step이 약 456 ms로 나왔다. 따로 확인해 보니 이 환경에서는 resnet18 + AMP가 NCHW에서 67.6 ms, `channels_last`에서 451.9 ms였다(`cudnn.benchmark` 켜고 끈 경우 모두 비슷). 원인은 이 글의 범위 밖이라 표는 NCHW로 다시 쟀다. 메모리 형식은 [contiguous와 channels_last]({% post_url 2025-04-01-pytorch-contiguous-channels-last %}) 글의 주제이다.
+처음에는 모델과 입력에 `channels_last`를 적용해 측정했는데 resnet18 step이 약 456 ms로 나왔다. 따로 확인해 보니 이 환경에서는 resnet18 + AMP가 NCHW에서 67.6 ms, `channels_last`에서 451.9 ms였다(`cudnn.benchmark`를 켜든 끄든 비슷했다). 원인은 이 글의 범위 밖이라 표는 NCHW로 다시 쟀다. 메모리 형식은 [contiguous와 channels_last]({% post_url 2025-04-01-pytorch-contiguous-channels-last %}) 글의 주제이다.
 
 ## 6. 프로파일러 타임라인으로 겹침 확인
 
@@ -470,7 +470,7 @@ _그림 2. 작은 CNN 6 step의 GPU 타임라인이다. 위는 복사(주황)와
 
 trace의 스트림 번호는 CUPTI가 붙인 값이다. 기본 스트림이 7번, prefetcher의 복사 스트림이 53번으로 나왔다. PyTorch의 `stream_id`(기본 스트림 0)와는 다른 번호 체계이다.
 
-위 그림에서는 복사 막대가 커널 막대 사이에 끼어 있다. 복사 하나가 약 2.95 ms이고, 그동안 계산이 멈춘다. 아래 그림에서는 6개 배치의 복사가 처음 약 18 ms 동안 53번 스트림에서 연달아 실행되고, 7번 스트림의 커널은 첫 배치 복사가 끝난 직후부터 쉬지 않고 이어진다. 복사가 계산 앞에 몰린 이유는 CPU가 GPU보다 앞서 달리기 때문이다. 이 실험에서는 배치가 이미 메모리에 있으므로 CPU가 `_preload`를 빠르게 연달아 부르고, 복사 스트림은 계산 스트림을 기다릴 이유가 없어 복사를 쉬지 않고 진행한다. 6 step의 GPU 구간은 81.3 ms에서 64.4 ms로 줄었다. 프로파일러를 켠 상태의 값이라 5장의 step 시간과 직접 비교하지는 않는다.
+위 그림에서는 복사 막대가 커널 막대 사이에 끼어 있다. 복사 하나가 약 2.95 ms이고 그동안 계산이 멈춘다. 아래 그림에서는 6개 배치의 복사가 처음 약 18 ms 동안 53번 스트림에서 연달아 실행된다. 7번 스트림의 커널은 첫 배치 복사가 끝난 직후부터 쉬지 않고 이어진다. 복사가 계산 앞에 몰린 이유는 CPU가 GPU보다 앞서 달리기 때문이다. 이 실험에서는 배치가 이미 메모리에 있으므로 CPU가 `_preload`를 빠르게 연달아 부르고, 복사 스트림은 계산 스트림을 기다릴 이유가 없어 복사를 쉬지 않고 진행한다. 6 step의 GPU 구간은 81.3 ms에서 64.4 ms로 줄었다. 프로파일러를 켠 상태의 값이라 5장의 step 시간과 직접 비교하지는 않는다.
 
 이 환경에는 Nsight Systems가 설치되어 있지 않아 같은 그림을 `nsys`로 확인하지는 못했다. chrome trace는 `chrome://tracing`이나 Perfetto UI에서 바로 열어 볼 수도 있다. 프로파일러 사용법 전반은 [PyTorch Profiler·Nsight Systems]({% post_url 2026-02-17-pytorch-profiler-nsight %}) 글에서 다룬다.
 
@@ -479,7 +479,7 @@ trace의 스트림 번호는 CUPTI가 붙인 값이다. 기본 스트림이 7번
 - **원본이 pageable이다.** 3.1에서 사이드 스트림에 넣어도 5.43 ms로 순차(5.24 ms)와 다르지 않았다. `DataLoader(pin_memory=True)`나 `tensor.pin_memory()`로 pinned 원본을 만든다.
 - **복사를 계산과 같은 스트림에 넣는다.** `non_blocking=True`는 CPU를 풀어 줄 뿐 GPU의 실행 순서는 바꾸지 않는다. 5.2의 "pinned, same stream"이 이 경우이다.
 - **`wait_stream`을 빼먹는다.** 2.2처럼 결과가 실행마다 달라진다. 사이드 스트림이 만든 텐서를 다른 스트림에서 쓰기 전에는 항상 `wait_stream`이나 `Event.wait`를 둔다.
-- **사이드 스트림의 입력이 아직 준비되지 않았다.** 반대 방향도 같다. 사이드 스트림에 들어가는 작업이 기본 스트림에서 만든 텐서를 읽는다면, 블록에 들어가기 전에 `side.wait_stream(torch.cuda.current_stream())`을 둔다. 3.2의 `06_concurrent.py`가 이 패턴이다.
+- **사이드 스트림의 입력이 아직 준비되지 않았다.** 반대 방향도 마찬가지이다. 사이드 스트림에 들어가는 작업이 기본 스트림에서 만든 텐서를 읽는다면, 블록에 들어가기 전에 `side.wait_stream(torch.cuda.current_stream())`을 둔다. 3.2의 `06_concurrent.py`가 이 패턴이다.
 - **`record_stream`을 빼먹는다.** 4.2처럼 해제된 블록이 다른 텐서에 재사용되어 값이 바뀐다. 할당 스트림이 아닌 스트림에서 쓴 텐서는 `record_stream`을 부르거나, 해제 전에 할당 스트림이 사용 스트림을 기다리게 한다.
 - **`wait_stream`과 `_preload`의 순서를 바꾼다.** 계산 스트림이 다음 배치 복사까지 기다려 겹침이 없어진다.
 - **계산을 스트림으로 나누면 빨라진다고 기대한다.** 3.2에서 행렬곱은 512×512와 4096×4096 모두 이득이 없었다. 커널이 SM을 다 쓰거나 CPU의 커널 실행 요청이 한계이면 스트림을 나눠도 빨라지지 않는다.
@@ -488,7 +488,7 @@ trace의 스트림 번호는 CUPTI가 붙인 값이다. 기본 스트림이 7번
 
 ## 8. 정리
 
-다음 배치의 H2D 복사를 현재 배치 계산과 겹치려면 세 가지가 필요하다. pinned 메모리 원본, 계산과 다른 스트림, 그리고 두 스트림을 잇는 동기화(`wait_stream` 또는 `Event.wait`)이다. 다른 스트림에서 만든 텐서를 쓰면 캐싱 할당기가 블록을 일찍 재사용하지 않도록 `record_stream`도 불러야 한다. 이 환경에서 36.8 MiB 배치 복사(2.98 ms)는 prefetcher로 step당 약 2.4 ms가 계산 뒤로 숨었다. 줄어드는 시간의 상한은 복사와 계산 중 짧은 쪽의 시간이다.
+다음 배치의 H2D 복사를 현재 배치 계산과 겹치려면 세 가지가 필요하다. pinned 메모리 원본, 계산과 다른 스트림, 그리고 두 스트림을 잇는 동기화(`wait_stream` 또는 `Event.wait`)이다. 다른 스트림에서 만든 텐서를 쓰면 캐싱 할당기가 블록을 일찍 재사용하지 않도록 `record_stream`도 불러야 한다. 이 환경에서는 prefetcher를 쓰자 36.8 MiB 배치 복사(2.98 ms) 중 step당 약 2.4 ms가 계산 뒤로 숨었다. 줄어드는 시간의 상한은 복사와 계산 중 짧은 쪽의 시간이다.
 
 다음 글 [pinned memory와 non_blocking=True]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %})는 3장에서 전제로 둔 pinned 메모리가 왜 필요한지, `non_blocking=True`가 언제 효과가 없는지를 다룬다.
 
