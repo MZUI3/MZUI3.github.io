@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] NCCL과 Gloo 백엔드 차이: 분산 학습 hang과 timeout 디버깅"
 date: 2025-06-02 22:29:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, nccl, gloo, debugging, timeout, monitored-barrier, py-spy, flight-recorder]
 description: "NCCL·Gloo·MPI 백엔드가 지원하는 장치와 연산을 비교하고, 분산 학습이 에러 없이 멈추는 대표 원인 네 가지를 Gloo 2프로세스로 재현한다. timeout 인자, TORCH_DISTRIBUTED_DEBUG=DETAIL, monitored_barrier, py-spy dump로 어느 rank가 어디서 멈췄는지 찾고, NCCL 전용 도구(watchdog, TORCH_NCCL_ASYNC_ERROR_HANDLING, Flight Recorder)는 공식 문서로 정리한다."

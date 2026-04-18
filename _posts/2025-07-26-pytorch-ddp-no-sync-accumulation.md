@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] DDP의 find_unused_parameters와 no_sync(): gradient accumulation 제대로 하기"
 date: 2025-07-26 17:57:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, ddp, distributed, gradient-accumulation, no-sync, find-unused-parameters, static-graph, gloo]
 description: "DDP에서 쓰지 않는 파라미터가 있으면 왜 다음 iteration에서 오류가 나는지, gradient accumulation을 그냥 하면 왜 micro-step마다 all-reduce가 도는지 Gloo 2프로세스 실험으로 확인한다. find_unused_parameters·static_graph의 동작과 비용, no_sync()로 마지막 micro-step에서만 동기화하는 방법과 loss 나누기를 정리한다."

@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] DP에서 DDP로 옮기기: torchrun, DistributedSampler, rank별 로깅과 저장"
 date: 2025-05-29 21:49:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, ddp, distributed, torchrun, distributed-sampler, checkpoint, gloo, multi-gpu]
 description: "단일 GPU·DataParallel 학습 스크립트를 DistributedDataParallel로 옮길 때 바꿔야 하는 줄을 diff로 보이고, torchrun 환경 변수, DistributedSampler의 set_epoch·패딩, 평가 지표 all-reduce, rank 0 저장과 barrier, 학습률 스케일링, 자주 나는 오류를 실제 실행 로그로 확인한다."

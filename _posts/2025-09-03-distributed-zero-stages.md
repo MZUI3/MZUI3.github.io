@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] ZeRO Stage 1·2·3 원리: optimizer state, gradient, 파라미터 나누기"
 date: 2025-09-03 23:05:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, zero, deepspeed, zero-redundancy-optimizer, data-parallel, memory, reduce-scatter]
 description: "데이터 병렬에서 GPU마다 중복 저장하는 optimizer state, gradient, 파라미터를 ZeRO Stage 1·2·3이 어떻게 나누는지 메모리 식과 통신량으로 정리한다. ZeroRedundancyOptimizer를 Gloo 2프로세스로 돌려 rank별 상태 크기를 재고, 집합 통신으로 Stage 1·2·3를 직접 만들어 메모리와 통신량을 센다."

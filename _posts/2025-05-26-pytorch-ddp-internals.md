@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] DistributedDataParallel(DDP) 동작 원리: bucket과 all-reduce 겹치기"
 date: 2025-05-26 21:04:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, ddp, all-reduce, gradient-bucketing, comm-hook, powersgd, gloo]
 description: "DDP가 생성 시 파라미터를 broadcast하고, gradient를 역순 bucket에 묶어 backward 도중 all-reduce를 시작하는 과정을 PyTorch 2.11 소스(distributed.py, reducer.cpp)와 Gloo 2프로세스 실험으로 확인한다. 첫 iteration의 bucket 재구성, gradient_as_bucket_view, static_graph, comm hook, bucket 크기별 step 시간을 다룬다."

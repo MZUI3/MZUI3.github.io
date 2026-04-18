@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] SyncBatchNorm: 언제 필요하고 무엇을 동기화하나"
 date: 2025-08-17 11:59:00 +0900
+last_modified_at: 2026-04-18 13:30:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, syncbatchnorm, batchnorm, ddp, groupnorm, gloo]
 description: "DDP에서 일반 BatchNorm은 rank마다 자기 배치로만 통계를 낸다. SyncBatchNorm이 forward에서 all_gather하는 mean·invstd·count와 backward에서 all_reduce하는 두 기울기 합을 소스로 확인하고, 전체 배치 BN과 결과가 같은지, GPU당 배치가 작을 때 정확도와 통신 비용이 어떻게 달라지는지 측정한다."
