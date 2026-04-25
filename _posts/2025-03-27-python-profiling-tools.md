@@ -86,9 +86,9 @@ if __name__ == "__main__":
 loss_sum=181.95 acc=0.1101 train_time=2.257s
 ```
 
-라벨이 무작위이므로 정확도는 10% 근처이다. 이 글이 보는 값은 `train_time`, 즉 워밍업 뒤 2 에폭을 도는 학습 구간의 시간이다. 프로세스 전체로 보면 실행에 약 10.8초가 걸렸다. 나머지 8초 남짓은 `import torch`와 데이터 생성 시간이다. 이 차이는 3장에서 cProfile 출력을 읽을 때 다시 문제가 된다.
+라벨이 무작위이므로 정확도는 10% 근처이다. 여기서 볼 값은 `train_time`, 즉 워밍업 뒤 2 에폭을 도는 학습 구간의 시간이다. 프로세스 전체로 보면 실행에 약 10.8초가 걸렸다. 나머지 8초 남짓은 `import torch`와 데이터 생성 시간이다. 이 차이는 3장에서 cProfile 출력을 읽을 때 다시 문제가 된다.
 
-`from line_profiler import profile`은 line_profiler 4.1부터 들어간 명시적 프로파일러이다. `kernprof`로 실행하거나 환경 변수 `LINE_PROFILE=1`을 줄 때만 동작하고, 그 밖에는 함수를 그대로 돌려준다. 그래서 데코레이터를 붙인 채로 일반 실행과 다른 도구의 측정을 할 수 있다.
+`from line_profiler import profile`은 line_profiler 4.1부터 들어간 명시적 프로파일러이다. `kernprof`로 실행하거나 환경 변수 `LINE_PROFILE=1`을 줄 때만 동작하고, 그 밖에는 함수를 그대로 돌려준다. 그래서 데코레이터를 붙인 채로 그냥 실행하거나 다른 도구로 잴 수 있다.
 
 ## 2. 프로파일러는 두 갈래로 나뉜다
 
@@ -124,7 +124,7 @@ sys.gettrace(): None
 
 두 도구 모두 `sys.monitoring`의 도구 ID 2(`PROFILER_ID`)를 차지한다. 예전 방식인 `sys.settrace` 훅은 비어 있다. line_profiler 5.1의 `_line_profiler.pyx`에도 3.12 이상에서는 `sys.monitoring` 기반 줄 추적을 기본으로 쓴다는 분기가 있다.
 
-**샘플링 프로파일러(sampling profiler)**는 대상 코드에 손대지 않는다. py-spy는 Rust로 만든 별도 프로그램이다. 대상 Python 프로세스의 메모리를 운영체제 API로 직접 읽고, 인터프리터의 스레드 상태와 프레임 구조를 따라가 호출 스택을 복원한다. py-spy README에 따르면 Windows에서는 `ReadProcessMemory`를 쓴다. 기본 설정은 초당 100번 표본을 뜬다. 대상 프로세스는 거의 느려지지 않는다. 대신 호출 횟수는 알 수 없고, 짧게 끝나는 함수는 표본에 덜 잡힌다.
+**샘플링 프로파일러(sampling profiler)**는 대상 코드에 손대지 않는다. py-spy는 Rust로 만든 별도 프로그램이다. 대상 Python 프로세스의 메모리를 운영체제 API로 직접 읽고, 인터프리터의 스레드 상태와 프레임 구조를 따라가 호출 스택을 복원한다. py-spy README에 따르면 Windows에서는 `ReadProcessMemory`를 쓴다. 기본 설정에서는 초당 100번 표본을 뜬다. 대상 프로세스는 거의 느려지지 않는다. 대신 호출 횟수는 알 수 없고, 짧게 끝나는 함수는 표본에 덜 잡힌다.
 
 ## 3. cProfile과 pstats
 
@@ -164,7 +164,7 @@ Sat Dec 19 10:46:00 2026    slow.prof
         3    0.354    0.118    3.177    1.059 train_slow.py:28(train_epoch)
 ```
 
-맨 위는 `builtins.compile`이고 4.9초이다. 이것은 import 과정에서 모듈 소스를 바이트코드로 컴파일하는 시간이다. `cumulative`로 정렬하면 importlib의 `source_to_code` 아래에 이 시간이 모여 있다. `_register_to_dispatcher`, `_load_dll_libraries`, `nt.stat`도 모두 import 단계에서 나온다. 스크립트 전체를 프로파일하면 학습 루프보다 import와 데이터 생성이 위로 올라온다. 프로파일 총합 14.6초도 프로파일러 없이 잰 10.8초보다 길다. import 중의 수많은 작은 함수 호출에 cProfile의 기록 비용이 붙었기 때문이다.
+맨 위에 있는 `builtins.compile`의 4.9초는 import 과정에서 모듈 소스를 바이트코드로 컴파일하는 시간이다. `cumulative`로 정렬하면 importlib의 `source_to_code` 아래에 이 시간이 모여 있다. `_register_to_dispatcher`, `_load_dll_libraries`, `nt.stat`도 모두 import 단계에서 나온다. 스크립트 전체를 프로파일하면 학습 루프보다 import와 데이터 생성이 위로 올라온다. 프로파일 총합 14.6초도 프로파일러 없이 잰 10.8초보다 길다. import 중에 일어나는 수많은 작은 함수 호출에 cProfile의 기록 비용이 붙었기 때문이다.
 
 그래도 두 번째 줄에 단서가 있다. `.item()`이 80,671번 불렸고 자기 시간이 1.293초이다. 호출 횟수는 계산과 맞는다. 에폭당 배치는 79개이고, 배치마다 loss에서 1번, 정확도 루프에서 샘플마다 2번 부른다. 2 에폭이면 `2 × (79 + 2 × 20,000) = 80,158`번이다. 워밍업 배치의 `1 + 2 × 256 = 513`번을 더하면 80,671번이다.
 
@@ -182,7 +182,7 @@ pstats의 시간 열은 두 종류이다.
 
 ### 3.3 내 코드만 골라 보기
 
-`print_stats`에 문자열을 주면 `파일:줄(함수)` 표기에 정규식으로 걸러 낸다. `print_callees`는 한 함수가 부른 함수들을 보여 준다.
+`print_stats`에 문자열을 주면 이를 정규식으로 써서 `파일:줄(함수)` 표기를 걸러 낸다. `print_callees`는 한 함수가 부른 함수들을 보여 준다.
 
 ```python
 # blog_pstats.py focus
@@ -223,7 +223,7 @@ train_slow.py:28(train_epoch)  ->     159    0.001    0.018  _compile.py:42(inne
                                     80671    1.293    1.293  {method 'item' of 'torch._C.TensorBase' objects}
 ```
 
-`train_epoch`의 cumtime 3.18초를 나누면 그림이 선다. `.item()`이 1.29초, `preprocess`가 0.86초, `torch.tensor` 변환이 0.34초이다. 모델 순전파(`_wrapped_call_impl`), `backward`, 옵티마이저(`wrapper`)는 합쳐도 0.28초이다. `train_epoch` 자신의 tottime 0.354초는 정확도 루프의 `for`와 `int(... == ...)` 비교처럼 함수 호출이 아닌 바이트코드에서 쓴 시간이다. cProfile은 이 시간을 줄로 나눠 주지 못한다.
+`train_epoch`의 cumtime 3.18초를 나눠 보면 어디에 시간이 쓰였는지 드러난다. `.item()`이 1.29초, `preprocess`가 0.86초, `torch.tensor` 변환이 0.34초이다. 모델 순전파(`_wrapped_call_impl`), `backward`, 옵티마이저(`wrapper`)는 합쳐도 0.28초이다. `train_epoch` 자신의 tottime 0.354초는 정확도 루프의 `for`와 `int(... == ...)` 비교처럼 함수 호출이 아닌 바이트코드에서 쓴 시간이다. cProfile은 이 시간을 줄로 나눠 주지 못한다.
 
 `<genexpr>`가 2,616,640번 불린 것도 보인다. `sum((v - m) ** 2 for v in r)`의 제너레이터가 값을 하나 낼 때마다 이벤트가 한 번씩 잡힌 것이다. 이렇게 이벤트가 많은 코드에서 결정적 프로파일러의 오버헤드가 커진다. 7장에서 그 크기를 잰다.
 
@@ -237,13 +237,13 @@ with cProfile.Profile() as pr:          # 이 블록 안의 호출만 기록한�
 pstats.Stats(pr).strip_dirs().sort_stats("cumulative").print_stats(15)
 ```
 
-결과를 그림으로 보고 싶으면 snakeviz 같은 뷰어가 있다. 이 글은 텍스트 출력만으로 읽었다. `print_callees`와 `print_callers`, 정규식 필터 조합이면 대부분의 질문에 답할 수 있다.
+결과를 그림으로 보고 싶으면 snakeviz 같은 뷰어가 있다. 여기서는 텍스트 출력만 읽었다. `print_callees`와 `print_callers`, 정규식 필터 조합이면 대부분의 질문에 답할 수 있다.
 
 ## 4. py-spy
 
 ### 4.1 Windows venv에서 record가 실패하는 경우
 
-py-spy는 pip로 설치하는 단일 실행 파일이다. 가장 단순한 사용법은 프로그램을 py-spy 아래에서 띄우는 것이다. 그런데 이 환경에서는 바로 실패했다.
+py-spy는 pip로 설치하는 단일 실행 파일이다. 가장 단순한 사용법은 py-spy로 프로그램을 띄우는 것이다. 그런데 이 환경에서는 바로 실패했다.
 
 ```bash
 py-spy record -o tiny.svg -- .venv/Scripts/python.exe train_slow.py
@@ -259,7 +259,7 @@ Error: Failed to find python version from target process
 py-spy record -s -r 100 -f raw -o slow.raw -- .venv/Scripts/python.exe train_slow.py
 ```
 
-`-f raw`는 flame graph 도구들이 쓰는 collapsed stack 텍스트 형식이다. 한 줄에 `바깥함수;...;안쪽함수 표본수`가 적힌다. 기본값 `-f flamegraph`는 SVG를 바로 만든다. 이 글은 raw 출력을 matplotlib으로 직접 그렸다. 스크립트 전체 1,238개 표본 중 838개(68%)가 `import torch` 아래였고, `train_epoch` 아래는 284개(23%)였다. 그림 2는 `train_epoch` 아래만 잘라 그린 것이다.
+`-f raw`는 flame graph 도구들이 쓰는 collapsed stack 텍스트 형식이다. 한 줄에 `바깥함수;...;안쪽함수 표본수`가 적힌다. 기본값 `-f flamegraph`는 SVG를 바로 만든다. 여기서는 raw 출력을 matplotlib으로 직접 그렸다. 스크립트 전체 1,238개 표본 중 838개(68%)가 `import torch` 아래였고, `train_epoch` 아래는 284개(23%)였다. 그림 2는 `train_epoch` 아래만 잘라 그린 것이다.
 
 ![py-spy flame graph](/assets/img/posts/python-profiling-tools/flame_slow.webp)
 _그림 2. py-spy record 표본 중 train_epoch 아래 284개로 그린 flame graph이다. 막대 너비가 표본 비율이고, 둘째 줄은 train_epoch 안의 줄 번호이다. 42번 줄(정확도 루프)이 57%, 32번 줄(전처리와 텐서 변환)이 31%이다. (출처: 직접 작성)_
@@ -268,7 +268,7 @@ py-spy는 기본으로 줄 번호까지 기록한다. 42번 줄 아래에는 아
 
 ### 4.2 실행 중인 프로세스에 붙기
 
-py-spy는 이미 돌고 있는 프로세스에도 붙는다. 몇 시간째 도는 학습이 갑자기 느려졌을 때 재시작 없이 볼 수 있다. Windows에서는 런처가 아니라 자식 인터프리터의 PID를 줘야 한다. 이 실험은 PowerShell로 자식 PID를 찾았다.
+py-spy는 이미 돌고 있는 프로세스에도 붙는다. 몇 시간째 도는 학습이 갑자기 느려졌을 때 재시작 없이 볼 수 있다. Windows에서는 런처가 아니라 자식 인터프리터의 PID를 줘야 한다. 실험에서는 PowerShell로 자식 PID를 찾았다.
 
 ```bash
 # 런처 PID의 자식(실제 인터프리터) 찾기
@@ -324,9 +324,9 @@ train_epoch:33                         10      0
 train_epoch:39                         10      0
 ```
 
-기본 설정에서는 42번 줄이 182개로 압도적이다. `--gil`에서는 29개로 줄고, 전처리 줄(24·25번, 32번)이 앞으로 나온다. 42번 줄에서 보낸 시간의 대부분은 GIL을 놓고 있었다는 뜻이다. `.item()`은 GPU 작업이 끝나 값이 복사되기를 기다리는 동안 GIL을 놓는다. 전처리는 순수 Python이라 계속 GIL을 쥔다.
+기본 설정에서는 42번 줄이 182개로 압도적이다. `--gil`에서는 29개로 줄고, 전처리 줄(24·25번, 32번)이 앞으로 나온다. 42번 줄에서 보낸 시간의 대부분은 GIL을 놓은 상태였다는 뜻이다. `.item()`은 GPU 작업이 끝나 값이 복사되기를 기다리는 동안 GIL을 놓는다. 전처리는 순수 Python이라 계속 GIL을 쥔다.
 
-두 모드는 묻는 질문이 다르다. 기본 모드는 "이 스레드의 벽시계 시간이 어디에 쓰였나"에 답한다. `--gil`은 "GIL을 누가 얼마나 쥐었나"에 답한다. DataLoader 스레드나 추론 서버처럼 여러 스레드가 GIL을 다툴 때는 `--gil` 쪽이 맞는 질문이다. GIL의 구조는 [GIL과 free-threaded 빌드]({% post_url 2025-03-04-python-gil-free-threading %}) 글에 정리했다.
+두 모드는 답하는 질문이 다르다. 기본 모드는 "이 스레드의 벽시계 시간이 어디에 쓰였나"에 답한다. `--gil`은 "GIL을 누가 얼마나 쥐었나"에 답한다. DataLoader 스레드나 추론 서버처럼 여러 스레드가 GIL을 다툴 때는 `--gil` 쪽을 봐야 한다. GIL의 구조는 [GIL과 free-threaded 빌드]({% post_url 2025-03-04-python-gil-free-threading %}) 글에 정리했다.
 
 ### 4.4 `--native`: C++ 안쪽까지 보기
 
@@ -443,11 +443,11 @@ Line #      Hits         Time  Per Hit   % Time  Line Contents
 
 이 출력 하나로 결론이 나온다. 42번 줄(정확도 루프)이 43.9%, 32번 줄(전처리와 텐서 변환)이 42.1%이다. 순전파·역전파·옵티마이저(34~38번 줄)는 합쳐 10%에 못 미친다. 32번 줄의 1.41초 중 `preprocess`가 1.10초이고, 그 안에서는 표준편차를 구하는 24번 줄이 84%이다. 42번 줄의 `Per Hit` 36.4 μs는 `.item()` 두 번과 비교·덧셈을 합친 값이다.
 
-`% Time`은 그 함수의 총시간에 대한 비율이다. 두 함수의 표는 따로 계산되므로 `preprocess` 안의 84%를 `train_epoch` 기준으로 바꾸려면 32번 줄 비율을 곱해야 한다. 또 line_profiler 아래에서 `train_time`이 3.201초로, 프로파일러 없이 잰 2.257초보다 길다. 줄 이벤트마다 시간을 재는 비용이 붙은 것이다. 비율은 대체로 믿을 만하지만, 짧은 줄이 많은 함수의 절대 시간은 부풀려진다.
+`% Time`은 그 함수의 총시간에서 차지하는 비율이다. 두 함수의 표는 따로 계산되므로 `preprocess` 안의 84%를 `train_epoch` 기준으로 바꾸려면 32번 줄 비율을 곱해야 한다. 또 line_profiler를 붙이고 잰 `train_time`은 3.201초로, 프로파일러 없이 잰 2.257초보다 길다. 줄 이벤트마다 시간을 재는 비용이 붙은 것이다. 비율은 대체로 믿을 만하지만, 짧은 줄이 많은 함수의 절대 시간은 부풀려진다.
 
 ### 5.2 이 환경에서 겪은 설치 문제
 
-이 실험 환경은 Windows의 Smart App Control이 켜져 있다. pip로 받은 line_profiler 5.1.0 휠의 `_line_profiler.cp312-win_amd64.pyd`가 `DLL load failed ... 애플리케이션 제어 정책에서 이 파일을 차단했습니다`로 계속 막혔다. 다시 실행해도 같았다. 보안 설정은 바꾸지 않았다. 대신 패키지에 들어 있는 같은 소스(`_line_profiler.pyx`, `timers.c`, `c_trace_callbacks.c`)를 MSVC로 직접 빌드해 `PYTHONPATH` 앞에 두었다. 직접 빌드한 확장은 문제없이 불러왔다. 회사 PC처럼 애플리케이션 제어 정책이 있는 곳에서는 프로파일러 자체가 막힐 수 있다. 그때는 별도 실행 파일인 py-spy가 대안이 된다.
+이 실험 환경에는 Windows의 Smart App Control이 켜져 있다. pip로 받은 line_profiler 5.1.0 휠의 `_line_profiler.cp312-win_amd64.pyd`가 `DLL load failed ... 애플리케이션 제어 정책에서 이 파일을 차단했습니다`로 계속 막혔다. 다시 실행해도 같았다. 보안 설정은 바꾸지 않았다. 대신 패키지에 들어 있는 같은 소스(`_line_profiler.pyx`, `timers.c`, `c_trace_callbacks.c`)를 MSVC로 직접 빌드해 `PYTHONPATH` 앞에 두었다. 직접 빌드한 확장은 문제없이 불러왔다. 회사 PC처럼 애플리케이션 제어 정책이 있는 곳에서는 프로파일러 자체가 막힐 수 있다. 그때는 별도 실행 파일인 py-spy가 대안이 된다.
 
 ## 6. 병목 고치기: Before → After
 
@@ -514,7 +514,7 @@ train_fast.py:11(train_epoch)  ->     158    0.000    0.008  _compile.py:42(inne
                                       158    0.012    0.012  {method 'sum' of 'torch._C.TensorBase' objects}
 ```
 
-이제 남은 시간의 대부분은 순전파·역전파·옵티마이저이다. 이 모델은 매우 작아서, 각 연산의 GPU 실행 시간보다 커널 실행 요청(launch)과 Python 쪽 처리 비용이 더 클 것으로 보인다. 여기서 더 줄이려면 Python 프로파일러가 아니라 GPU 타임라인을 봐야 한다. 그 방법은 [PyTorch Profiler·Nsight Systems로 GPU 병목 찾기]({% post_url 2026-02-17-pytorch-profiler-nsight %})에서 다룬다.
+이제 남은 시간의 대부분은 순전파·역전파·옵티마이저이다. 이 모델은 매우 작아서 각 연산의 GPU 실행 시간보다 커널 실행 요청(launch)과 Python 쪽 처리 비용이 더 클 것으로 보인다. 여기서 더 줄이려면 Python 프로파일러가 아니라 GPU 타임라인을 봐야 한다. 그 방법은 [PyTorch Profiler·Nsight Systems로 GPU 병목 찾기]({% post_url 2026-02-17-pytorch-profiler-nsight %})에서 다룬다.
 
 ## 7. 측정: 시간과 오버헤드
 
@@ -526,7 +526,7 @@ train_fast.py:11(train_epoch)  ->     158    0.000    0.008  _compile.py:42(inne
 | 정확도 `.item()` 루프 제거 | 1.135 / 1.203 / 1.217 | 1.203 | 1.9배 빠름 |
 | + 전처리 텐서화 | 0.452 / 0.538 / 0.478 | **0.478** | **4.7배 빠름** |
 
-프로파일러 오버헤드는 같은 학습 루프와, 함수 호출만 많은 순수 Python 코드 두 가지로 쟀다. 두 번째는 재귀 피보나치 `fib(30)`이다. 호출이 약 270만 번 일어난다. `fib`에도 `@profile`을 붙였다.
+프로파일러 오버헤드는 같은 학습 루프와, 함수 호출만 많은 순수 Python 코드 두 가지로 쟀다. 두 번째는 재귀 피보나치 `fib(30)`이고 호출이 약 270만 번 일어난다. `fib`에도 `@profile`을 붙였다.
 
 ```python
 # micro.py
@@ -563,9 +563,9 @@ train_time=0.095s
 ![프로파일러 오버헤드와 고친 전후 시간](/assets/img/posts/python-profiling-tools/overhead_fix.webp)
 _그림 3. 왼쪽은 프로파일러를 붙였을 때의 실행 시간 배율이고(로그 축), 오른쪽은 병목을 고친 전후의 학습 구간 시간이다. (출처: 직접 작성)_
 
-학습 루프에서는 오버헤드가 작다. 시간의 대부분이 `.item()`의 대기와 C++ 연산 안에 있기 때문이다. 이벤트가 생기지 않는 곳에서는 결정적 프로파일러도 비용을 붙이지 않는다. `fib(30)`처럼 아주 짧은 Python 함수만 반복하는 코드에서는 차이가 드러난다. cProfile은 5.3배, line_profiler는 68배 느려졌다. py-spy는 3%로 측정 오차 범위이다. 학습 루프에서 py-spy가 오히려 0.91배로 나온 것은 측정 잡음이다. 이 컴퓨터는 다른 실험과 CPU를 나눠 쓰므로 같은 조건의 회차 간에도 15% 안팎의 차이가 났다(원본 2.155~2.309초, cProfile 2.515~3.045초).
+학습 루프에서는 오버헤드가 작다. 시간의 대부분을 `.item()` 대기와 C++ 연산에 쓰기 때문이다. 이벤트가 생기지 않는 곳에서는 결정적 프로파일러도 비용을 붙이지 않는다. `fib(30)`처럼 아주 짧은 Python 함수만 반복하는 코드에서는 차이가 드러난다. cProfile은 5.3배, line_profiler는 68배 느려졌다. py-spy는 3% 느려졌지만 측정 오차 범위이다. 학습 루프에서 py-spy가 오히려 0.91배로 나온 것은 측정 잡음이다. 이 컴퓨터는 다른 실험과 CPU를 나눠 쓰므로 같은 조건의 회차 간에도 15% 안팎의 차이가 났다(원본 2.155~2.309초, cProfile 2.515~3.045초).
 
-이 차이는 오버헤드 숫자만의 문제가 아니다. 오버헤드는 코드에 고르게 붙지 않고 Python 호출이 많은 쪽에 더 붙는다. 그래서 결정적 프로파일러는 Python 코드의 비중을 실제보다 크게 보이게 만든다. 3장 cProfile 출력에서 전체 시간이 14.6초로 늘어난 것도 import 단계의 작은 호출 수백만 개에 비용이 붙었기 때문이다. 순서를 정하면 다음과 같다. 먼저 py-spy로 전체 그림을 보고, 범위가 좁혀지면 cProfile로 호출 횟수를 확인한다. 마지막으로 의심 가는 함수 한두 개에만 line_profiler를 붙인다.
+오버헤드는 코드에 고르게 붙지 않고 Python 호출이 많은 쪽에 더 붙는다. 그래서 결정적 프로파일러는 Python 코드의 비중을 실제보다 크게 보이게 만든다. 3장 cProfile 출력에서 전체 시간이 14.6초로 늘어난 것도 import 단계의 작은 호출 수백만 개에 비용이 붙었기 때문이다. 순서를 정하자면 먼저 py-spy로 전체 그림을 보고, 범위가 좁혀지면 cProfile로 호출 횟수를 확인한다. 마지막으로 의심 가는 함수 한두 개에만 line_profiler를 붙인다.
 
 ## 8. 함정: GPU 비동기가 만드는 착시
 
@@ -653,7 +653,7 @@ Sat Dec 19 10:50:47 2026    async_1.prof
         1    0.000    0.000    4.450    4.450 async_illusion.py:21(main)
 ```
 
-`SYNC=0`에서는 `.item()` 21번이 4.2초를 차지하고, 실제 계산을 하는 `forward`는 0.13초로 나온다. `SYNC=1`에서는 같은 4.3초가 `torch.cuda.synchronize`로 옮겨 가고 `.item()`은 0.012초가 된다. GPU 연산은 비동기로 실행된다. `forward`는 커널을 GPU 큐에 넣고 바로 돌아온다. 결과를 기다리는 첫 동기화 지점이 그동안 밀린 GPU 시간을 모두 떠안는다. Python 프로파일러는 CPU 쪽 시간만 보므로, 기다린 함수를 범인으로 지목한다.
+`SYNC=0`에서는 `.item()` 21번이 4.2초를 차지하고, 실제 계산을 하는 `forward`는 0.13초로 나온다. `SYNC=1`에서는 같은 4.3초가 `torch.cuda.synchronize`로 옮겨 가고 `.item()`은 0.012초가 된다. GPU 연산은 비동기로 실행된다. `forward`는 커널을 GPU 큐에 넣고 바로 돌아온다. 결과를 기다리는 첫 동기화 지점이 그동안 밀린 GPU 시간을 모두 떠안는다. Python 프로파일러는 CPU 쪽 시간만 보므로 기다린 함수를 범인으로 지목한다.
 
 여기서 `.item()`을 지워도 빨라지지 않는다. 같은 대기가 다음 동기화 지점으로 옮겨 갈 뿐이다. 1장의 루프와 이 코드의 차이는 동기화 횟수이다. 1장의 루프는 작은 일에 동기화를 수만 번 붙여서 대기 자체가 병목이었다. 이 코드는 동기화가 스텝당 한 번이고 그 뒤에 진짜 GPU 계산이 있다. 프로파일러 출력에서 `.item()`, `.cpu()`, `.tolist()`, `torch.cuda.synchronize`가 상위에 보이면 먼저 호출 횟수를 본다. 횟수가 많으면 동기화 자체가 문제이다. 횟수가 적으면 그 앞의 GPU 작업이 무거운 것이다. 후자는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})와 [PyTorch Profiler·Nsight Systems]({% post_url 2026-02-17-pytorch-profiler-nsight %}) 글의 도구로 본다.
 
@@ -731,13 +731,13 @@ matmul without sync :   0.205 ms
 matmul with sync    :  24.783 ms
 ```
 
-`Timer.autorange()`는 한 묶음이 0.2초 이상 걸리도록 반복 횟수를 정한다. `repeat`의 최솟값을 쓰는 이유는 CPython 문서가 설명한다. 느린 회차는 대개 다른 프로세스의 간섭 때문이고, 코드 자체의 변동이 아니라는 것이다. 배치 하나의 전처리는 Python 리스트로 2.5ms, CPU 텐서 연산으로 0.32ms이다. 행렬곱은 동기화 없이 재면 0.2ms, 동기화하면 24.8ms이다. 앞의 값은 커널을 큐에 넣는 시간일 뿐이다. GPU 연산 시간은 `torch.cuda.synchronize()`나 `torch.cuda.Event`로 재야 한다.
+`Timer.autorange()`는 한 묶음이 0.2초 이상 걸리도록 반복 횟수를 정한다. `repeat`의 최솟값을 쓰는 이유는 CPython 문서에 나온다. 느린 회차는 대개 코드 자체의 변동이 아니라 다른 프로세스의 간섭 때문이라는 것이다. 배치 하나의 전처리는 Python 리스트로 2.5ms, CPU 텐서 연산으로 0.32ms이다. 행렬곱은 동기화 없이 재면 0.2ms, 동기화하면 24.8ms이다. 앞의 값은 커널을 큐에 넣는 시간일 뿐이다. GPU 연산 시간은 `torch.cuda.synchronize()`나 `torch.cuda.Event`로 재야 한다.
 
 ## 9. 체크리스트
 
 - 스크립트 전체를 cProfile로 돌리면 `import torch`와 데이터 준비가 위로 올라온다. `print_stats("내파일")`로 거르거나 `with cProfile.Profile():`로 학습 구간만 잰다.
 - `tottime`은 함수 자신의 시간, `cumtime`은 하위 호출 포함 시간이다. 범인 후보는 `tottime`으로 찾고, 어느 경로에서 불렸는지는 `print_callers`·`print_callees`로 본다.
-- 결정적 프로파일러(cProfile, line_profiler)는 Python 호출이 많은 코드를 더 느리게 만든다. 이 실험에서 `fib(30)`은 cProfile 아래에서 5.3배, line_profiler 아래에서 68배였다. 절대 시간보다 비율과 호출 횟수를 본다.
+- 결정적 프로파일러(cProfile, line_profiler)는 Python 호출이 많은 코드를 더 느리게 만든다. 이 실험에서 `fib(30)`은 cProfile을 붙였을 때 5.3배, line_profiler를 붙였을 때 68배 느려졌다. 절대 시간보다 비율과 호출 횟수를 본다.
 - py-spy는 오버헤드가 거의 없고 실행 중인 프로세스에 붙는다. Windows venv에서는 런처 때문에 `-s`를 주거나 자식 PID에 붙는다. `--native`는 `-s`와 같이 쓸 수 없으니 자식 PID에 `--pid`로 붙는다.
 - py-spy 기본 모드는 C++ 함수(`.item()` 등) 안을 보지 못하고 Python 줄에서 멈춘다. 안쪽이 궁금하면 `--native`를 쓴다. 드라이버 DLL의 심볼 이름은 믿지 않는다.
 - 여러 스레드가 있으면 `--gil`로 GIL을 쥔 시간만 따로 본다. GPU 대기처럼 GIL을 놓고 기다리는 시간은 여기서 빠진다.
@@ -747,9 +747,9 @@ matmul with sync    :  24.783 ms
 
 ## 10. 정리
 
-같은 느린 학습 루프에서 cProfile은 `.item()` 80,671번이라는 호출 횟수를, py-spy는 줄 단위 표본과 GIL 점유를, line_profiler는 줄마다의 정확한 시간을 보여 줬다. 세 도구는 같은 두 병목을 가리켰다. 정확도 루프와 Python 전처리를 고치자 학습 구간이 2.26초에서 0.48초로 4.7배 짧아졌다. 오버헤드는 py-spy가 가장 작고, line_profiler는 짧은 Python 호출이 많은 코드에서 수십 배까지 커진다. Python 프로파일러는 CPU 쪽 시간만 본다. 그래서 GPU 대기는 그 대기가 끝나는 동기화 함수에 몰려 찍힌다.
+같은 느린 학습 루프에서 cProfile은 `.item()` 80,671번이라는 호출 횟수를, py-spy는 줄 단위 표본과 GIL 점유를, line_profiler는 줄마다 걸린 정확한 시간을 보여 줬다. 세 도구는 같은 두 병목을 가리켰다. 정확도 루프와 Python 전처리를 고치자 학습 구간이 2.26초에서 0.48초로 4.7배 짧아졌다. 오버헤드는 py-spy가 가장 작고, line_profiler는 짧은 Python 호출이 많은 코드에서 수십 배까지 커진다. Python 프로파일러는 CPU 쪽 시간만 본다. 그래서 GPU 대기는 그 대기가 끝나는 동기화 함수에 몰려 찍힌다.
 
-Python 확장 모듈을 직접 만드는 방법은 [C 확장 vs Cython vs pybind11]({% post_url 2025-03-22-python-c-extension-cython-pybind11 %})에서 다뤘다. 다음 글은 [텐서의 stride와 storage]({% post_url 2025-03-28-pytorch-tensor-stride-storage %})에서 PyTorch 텐서 내부로 넘어간다.
+Python 확장 모듈을 직접 만드는 방법은 [C 확장 vs Cython vs pybind11]({% post_url 2025-03-22-python-c-extension-cython-pybind11 %})에서 다뤘다. 다음 글인 [텐서의 stride와 storage]({% post_url 2025-03-28-pytorch-tensor-stride-storage %})에서는 PyTorch 텐서 내부로 넘어간다.
 
 ## 참고 자료
 

@@ -11,7 +11,7 @@ description: "self.w = nn.Parameter(...)는 parameters()에 잡히고 list에 �
 > - **다루는 API**: `object.__getattribute__`, `__getattr__`, `__setattr__`, `property`, `nn.Module.register_parameter`, `register_buffer`, `nn.ModuleList`, `torch.nn.utils.parametrize`
 {: .prompt-tip }
 
-> 블록 세 개를 `self.blocks = [Block() for _ in range(3)]`로 만들고 학습을 돌렸다. loss가 거의 줄지 않았고, `sum(p.numel() for p in model.parameters())`를 찍어 보니 블록의 파라미터가 하나도 없었다. 같은 블록을 `self.block0 = Block()`처럼 하나씩 대입하면 잘 잡힌다. 대입 한 줄의 차이가 옵티마이저에 넘어가는 파라미터 목록을 바꾼다.
+> 블록 세 개를 `self.blocks = [Block() for _ in range(3)]`로 만들고 학습을 돌렸다. loss가 거의 줄지 않았고, `sum(p.numel() for p in model.parameters())`를 찍어 보니 블록의 파라미터가 하나도 없었다. 같은 블록을 `self.block0 = Block()`처럼 하나씩 대입하면 잘 잡힌다. 대입하는 방식에 따라 옵티마이저에 넘어가는 파라미터 목록이 달라진다.
 
 이 글은 그 차이가 어디서 생기는지를 파이썬 속성 접근 규칙부터 따라간다. 파이썬이 `obj.name`을 찾는 순서와 디스크립터(descriptor)를 먼저 정리한다. 그다음 `torch/nn/modules/module.py`의 `__setattr__`·`__getattr__`를 읽고, 그 동작이 만드는 함정을 하나씩 재현한다. 마지막에 같은 방식을 50줄 남짓으로 직접 구현해 확인한다.
 
@@ -56,13 +56,13 @@ m._parameters keys     : ['w']
 m.w is m._parameters['w']: True
 ```
 
-출력에서 세 가지가 보인다.
+출력에서 확인되는 것은 다음과 같다.
 
 - `list`에 넣은 `Linear` 세 개의 파라미터 6개가 `named_parameters()`에서 빠졌다.
 - `self.w`로 대입한 파라미터는 인스턴스 `__dict__`에 없다. 대신 `m._parameters`라는 dict에 들어 있다.
 - 그런데도 `m.w`는 정상으로 읽히고, 읽은 값은 `_parameters["w"]`와 같은 객체이다.
 
-대입은 `__dict__`가 아닌 다른 곳으로 갔고, 조회는 그곳에서 값을 찾아왔다. 이 두 동작은 파이썬이 열어 둔 두 훅, `__setattr__`과 `__getattr__`로 구현되어 있다. 훅이 언제 불리는지 알려면 파이썬의 기본 속성 조회 순서를 먼저 알아야 한다.
+대입한 값은 `__dict__`가 아닌 다른 곳에 저장됐고, 조회할 때는 그곳에서 값을 찾아왔다. 이 두 동작은 파이썬이 열어 둔 두 훅, `__setattr__`과 `__getattr__`로 구현되어 있다. 훅이 언제 불리는지 알려면 파이썬의 기본 속성 조회 순서를 먼저 알아야 한다.
 
 ## 2. 속성 조회 순서와 디스크립터
 
@@ -73,7 +73,7 @@ m.w is m._parameters['w']: True
 - **데이터 디스크립터**(data descriptor): `__set__` 또는 `__delete__`가 있다. 예: `property`.
 - **비데이터 디스크립터**(non-data descriptor): `__get__`만 있다. 예: 함수, `classmethod`, `staticmethod`.
 
-두 종류의 차이는 인스턴스 `__dict__`와의 우선순위이다. CPython의 `object.__getattribute__`(C 구현은 `Objects/object.c`의 `_PyObject_GenericGetAttrWithDict`)는 다음 순서로 찾는다.
+두 종류는 인스턴스 `__dict__`와 견준 우선순위가 다르다. CPython의 `object.__getattribute__`(C 구현은 `Objects/object.c`의 `_PyObject_GenericGetAttrWithDict`)는 다음 순서로 찾는다.
 
 1. `type(obj).__mro__`를 따라 클래스 속성을 찾는다. 찾은 값이 데이터 디스크립터이면 `__get__`을 호출해 바로 반환한다.
 2. `obj.__dict__`에 이름이 있으면 그 값을 반환한다.
@@ -127,7 +127,7 @@ obj.a = 1 대입:
 obj.__dict__['a'] : 인스턴스 dict
 ```
 
-`a`는 인스턴스 dict에 값이 있어도 데이터 디스크립터가 이긴다. `b`와 `c`는 인스턴스 dict가 이긴다. 어디에도 없는 `z`만 `__getattr__`까지 내려간다. 대입도 같은 규칙을 따른다. `obj.a = 1`은 `DataDesc.__set__`으로 가로채이고 `__dict__`는 그대로 남는다.
+`a`는 인스턴스 dict에 값이 있어도 데이터 디스크립터가 이긴다. `b`와 `c`는 인스턴스 dict가 이긴다. 어디에도 없는 `z`만 `__getattr__`까지 내려간다. 대입도 같은 규칙을 따른다. `obj.a = 1`은 `DataDesc.__set__`이 가로채고 `__dict__`는 그대로 남는다.
 
 ### 2.3 메서드와 property도 디스크립터이다
 
@@ -163,7 +163,7 @@ D.__dict__['f'].__get__(d, D) : <bound method D.f of <__main__.D object at 0x000
 d.f                           : <bound method D.f of <__main__.D object at 0x0000025662CCCA40>>
 ```
 
-`d.f`가 바운드 메서드가 되는 이유는 함수 객체의 `__get__`이 인스턴스를 첫 인자로 묶은 메서드 객체를 돌려주기 때문이다. 함수는 비데이터 디스크립터라서 `d.__dict__["f"] = ...`로 인스턴스 단위 덮어쓰기가 된다. `property`는 setter를 정의하지 않아도 `__set__`을 가진 데이터 디스크립터이다. setter가 없는 property에 대입하면 `AttributeError`가 나는 것도 `__set__`이 그렇게 구현되어 있어서이다.
+`d.f`가 바운드 메서드가 되는 이유는 함수 객체의 `__get__`이 인스턴스를 첫 인자로 묶은 메서드 객체를 돌려주기 때문이다. 함수는 비데이터 디스크립터라서 `d.__dict__["f"] = ...`로 인스턴스 단위로 덮어쓸 수 있다. `property`는 setter를 정의하지 않아도 `__set__`을 가진 데이터 디스크립터이다. setter가 없는 property에 대입하면 `AttributeError`가 나는 것도 `__set__`이 그렇게 구현되어 있어서이다.
 
 ## 3. `__getattribute__`와 `__getattr__`
 
@@ -234,7 +234,7 @@ super().__setattr__("_non_persistent_buffers_set", set())
 super().__setattr__("_modules", {})
 ```
 
-여기서 `self._parameters = {}`가 아닌 `super().__setattr__(...)`을 쓴다. 소스 주석은 `Module.__setattr__`의 부가 처리 비용을 피하려는 것이라고 적는다. 아직 `_parameters`가 없는 상태에서 `Module.__setattr__`을 부르면 그 안의 `self.__dict__.get("_parameters")`가 `None`이 되는 문제도 있다. 그래서 하위 클래스에서 `super().__init__()`보다 먼저 서브모듈을 대입하면 오류가 난다(6장).
+여기서 `self._parameters = {}`가 아닌 `super().__setattr__(...)`을 쓴다. 소스 주석에는 `Module.__setattr__`의 부가 처리 비용을 피하려는 것이라고 적혀 있다. 아직 `_parameters`가 없는 상태에서 `Module.__setattr__`을 부르면 그 안의 `self.__dict__.get("_parameters")`가 `None`이 되는 문제도 있다. 그래서 하위 클래스에서 `super().__init__()`보다 먼저 서브모듈을 대입하면 오류가 난다(6장).
 
 ### 4.2 분기 구조
 
@@ -271,7 +271,7 @@ else:
 ![nn.Module.__setattr__ 분기](/assets/img/posts/python-descriptors-nn-module/module-setattr-branches.webp)
 _그림 2. `nn.Module.__setattr__`은 값의 타입과 이미 등록된 이름을 차례로 확인해 저장 위치를 고른다. 어디에도 해당하지 않으면 `object.__setattr__`으로 `__dict__`에 쓴다. (출처: PyTorch 2.11 소스를 바탕으로 직접 작성)_
 
-분기에서 읽을 점은 세 가지이다.
+분기를 보면 다음을 알 수 있다.
 
 - 판단 기준은 `isinstance`이다. `Parameter`, `Module`, `Buffer` 인스턴스만 등록 대상이다. `list`, `dict`, `tuple`은 안에 무엇이 들었는지 보지 않고 마지막 `else`로 가서 `__dict__`에 들어간다. 1장의 `list`가 빠진 원인이 이것이다.
 - 새 값의 타입보다 "이미 등록된 이름인가"를 먼저 보는 분기가 있다. 이미 파라미터인 이름에 일반 텐서를 대입하면 `TypeError`이다.
@@ -322,7 +322,7 @@ __dict__의 사용자 속성: ['mask', 'scale', 'layers']
 
 ### 4.4 같은 이름에 다른 종류를 다시 대입하기
 
-TOPICS 설계를 쓸 때는 "같은 이름에 다시 대입하면 새 종류의 저장소로 옮겨진다"고 예상했다. 실제로 돌려 보니 방향에 따라 옮겨지기도 하고 `TypeError`가 나기도 했다. 기존 종류 4가지와 새 값 4가지를 모두 조합했다.
+처음에는 "같은 이름에 다시 대입하면 새 종류의 저장소로 옮겨진다"고 예상했다. 실제로 돌려 보니 방향에 따라 옮겨지기도 하고 `TypeError`가 나기도 했다. 기존 종류 4가지와 새 값 4가지를 모두 조합했다.
 
 ```python
 # 같은 이름에 다른 종류의 값을 다시 대입하면 어떻게 되는가: 4x4 행렬
@@ -414,7 +414,7 @@ def __getattr__(self, name: str) -> Union[Tensor, "Module"]:
 3. `AttributeError`가 나고, 파이썬이 `Module.__getattr__("weight")`를 부른다.
 4. `_parameters` → `_buffers` → `_modules` 순서로 찾아 반환한다.
 
-이 설계는 저장 위치를 종류별로 나눠 두었기 때문에 가능하다. `named_parameters()`는 각 모듈의 `_parameters.items()`만 모으면 되고, `named_modules()`는 `_modules`만 따라 재귀하면 된다. 실제로 `_named_members`는 `named_modules()`로 모듈을 돌면서 `get_members_fn(module)`로 각 dict를 읽고, 이미 본 텐서는 `memo` 집합으로 거른다. 같은 파라미터를 두 모듈이 공유해도(weight tying) 한 번만 나오는 이유가 이 `memo`이다.
+저장 위치를 종류별로 나눠 두었기 때문에 순회도 간단하다. `named_parameters()`는 각 모듈의 `_parameters.items()`만 모으면 되고, `named_modules()`는 `_modules`만 따라 재귀하면 된다. 실제로 `_named_members`는 `named_modules()`로 모듈을 돌면서 `get_members_fn(module)`로 각 dict를 읽고, 이미 본 텐서는 `memo` 집합으로 거른다. 같은 파라미터를 두 모듈이 공유해도(weight tying) 한 번만 나오는 이유가 이 `memo`이다.
 
 `__dict__`에 값이 없어도 `dir(lin)`에 `weight`가 보이는 것은 `Module.__dir__`이 `_parameters`, `_modules`, `_buffers`의 키를 합쳐서 돌려주기 때문이다. IDE 자동 완성과 `hasattr`이 정상으로 동작하는 것도 이 덕분이다.
 
@@ -455,7 +455,7 @@ def p8():
 
 ### 6.1 일반 `list`·`dict`에 서브모듈 넣기
 
-1장에서 본 함정이다. `list`는 `Module`이 아니므로 `__dict__`에 들어간다. 파라미터가 옵티마이저에 넘어가지 않는 것 말고도 문제가 세 가지 더 있다. `.to("cuda")`가 그 안의 모듈을 옮기지 않는다. `state_dict()`에서 빠진다. `model.train()`·`eval()`이 그 안의 Dropout·BatchNorm 모드를 바꾸지 않는다. 해결은 `nn.ModuleList`, `nn.ModuleDict`, `nn.ParameterList`, `nn.ParameterDict`이다. 이 컨테이너들은 그 자체가 `Module`이라서 `_modules`에 등록되고, 원소를 `"0"`, `"1"` 같은 문자열 이름으로 자기 `_modules`(또는 `_parameters`)에 넣는다.
+1장에서 본 함정이다. `list`는 `Module`이 아니므로 `__dict__`에 들어간다. 파라미터가 옵티마이저에 넘어가지 않는 것 말고도 문제가 세 가지 더 있다. `.to("cuda")`가 그 안의 모듈을 옮기지 않는다. `state_dict()`에서 빠진다. `model.train()`·`eval()`이 그 안의 Dropout·BatchNorm 모드를 바꾸지 않는다. `nn.ModuleList`, `nn.ModuleDict`, `nn.ParameterList`, `nn.ParameterDict`를 쓰면 해결된다. 이 컨테이너들은 그 자체가 `Module`이라서 `_modules`에 등록되고, 원소를 `"0"`, `"1"` 같은 문자열 이름으로 자기 `_modules`(또는 `_parameters`)에 넣는다.
 
 ### 6.2 이미 등록된 파라미터 이름에 텐서 대입
 
@@ -482,7 +482,7 @@ run("고치는 방법", p1_fix)
   고친 뒤: Parameter True
 ```
 
-`lin.weight * 2`의 결과는 `Parameter`가 아닌 일반 텐서이다. 4.2절의 두 번째 분기에 걸린다. 값만 바꾸려면 `torch.no_grad()` 안에서 제자리 연산(`mul_`, `copy_`)을 쓴다. 이 방법은 옵티마이저가 들고 있는 파라미터 객체도 그대로 유지한다. 새 `nn.Parameter`로 바꾸면 등록은 되지만 객체가 새로 생긴다. 이미 만든 옵티마이저는 옛 객체를 계속 갱신하므로 옵티마이저를 다시 만들어야 한다. 가중치를 다른 텐서의 함수로 표현하려는 경우는 5.1절의 parametrize를 쓴다.
+`lin.weight * 2`의 결과는 `Parameter`가 아닌 일반 텐서이다. 4.2절의 두 번째 분기에 걸린다. 값만 바꾸려면 `torch.no_grad()` 안에서 제자리 연산(`mul_`, `copy_`)을 쓴다. 이 방법은 옵티마이저가 들고 있는 파라미터 객체도 그대로 유지한다. 새 `nn.Parameter`로 바꾸면 등록은 되지만 객체가 새로 생긴다. 이미 만든 옵티마이저는 옛 객체를 계속 갱신하므로 옵티마이저를 다시 만들어야 한다. 가중치를 다른 텐서의 함수로 표현하려면 5.1절의 parametrize를 쓴다.
 
 ### 6.3 `super().__init__()`보다 먼저 대입
 
@@ -500,7 +500,7 @@ run("super().__init__() 전에 서브모듈 대입", Early)
   AttributeError: cannot assign module before Module.__init__() call
 ```
 
-`_modules`가 아직 없으므로 `__setattr__`이 명시적으로 막는다. 일반 값(`self.hidden = 64`)은 마지막 `else`로 가서 통과한다. 그래서 일반 값은 되고 모듈만 안 되는 혼란이 생긴다. `super().__init__()`은 항상 `__init__`의 첫 줄에 둔다.
+`_modules`가 아직 없으므로 `__setattr__`이 명시적으로 막는다. 일반 값(`self.hidden = 64`)은 마지막 `else`로 가서 통과한다. 그래서 일반 값은 되는데 모듈만 안 돼서 헷갈리기 쉽다. `super().__init__()`은 항상 `__init__`의 첫 줄에 둔다.
 
 ### 6.4 `register_buffer(persistent=False)`와 일반 텐서 속성
 
@@ -544,7 +544,7 @@ run(".to('cuda') 뒤 장치", p4)
 | `register_buffer(name, t, persistent=False)` | 포함 | 빠짐 | 예 | causal mask, RoPE cos/sin 표처럼 다시 만들 수 있는 캐시 |
 | `self.name = t` | 빠짐 | 빠짐 | **아니오** | 피한다 |
 
-`persistent=False`는 `_buffers`에 넣되 `_non_persistent_buffers_set`에 이름을 추가한다. `state_dict()`의 `_save_to_state_dict`가 이 집합에 있는 이름을 건너뛴다. 체크포인트 크기를 줄이고, 마스크 크기가 바뀌어도 옛 체크포인트를 읽을 수 있게 해 준다. 반대로 학습 중에 갱신되는 상태를 `persistent=False`로 두면 체크포인트를 불러온 뒤 그 상태가 초기값으로 돌아간다. 일반 텐서 속성은 `.to("cuda")` 뒤에도 CPU에 남아 첫 `forward`에서 장치 불일치 오류를 낸다.
+`persistent=False`는 `_buffers`에 넣되 `_non_persistent_buffers_set`에 이름을 추가한다. `state_dict()`의 `_save_to_state_dict`가 이 집합에 있는 이름을 건너뛴다. 이렇게 하면 체크포인트 크기가 줄고 마스크 크기가 바뀌어도 옛 체크포인트를 읽을 수 있다. 반대로 학습 중에 갱신되는 상태를 `persistent=False`로 두면 체크포인트를 불러온 뒤 그 상태가 초기값으로 돌아간다. 일반 텐서 속성은 `.to("cuda")` 뒤에도 CPU에 남아 첫 `forward`에서 장치 불일치 오류를 낸다.
 
 ### 6.5 property 안의 `AttributeError`가 사라진다
 
@@ -586,7 +586,7 @@ __context__: None
 메시지 : out_dim 계산 실패 | 원인: 'Linear' object has no attribute 'out_feature'
 ```
 
-첫 두 줄은 원래 `Head`에서 잡은 예외의 메시지와 `__context__`이다(`e05b_property_fix.py`). `__context__`가 `None`이라서 traceback에도 원래 오류가 남지 않는다. property 안에서 `AttributeError`를 다른 예외로 바꾸면 원인이 보인다. `nn.Module`만의 문제가 아니라 `__getattr__`을 정의한 모든 클래스에서 생긴다. 디버깅할 때는 `type(m).out_dim.fget(m)`처럼 getter를 직접 호출해도 원래 오류를 볼 수 있다.
+첫 두 줄은 원래 `Head`에서 잡은 예외의 메시지와 `__context__`이다(`e05b_property_fix.py`). `__context__`가 `None`이라서 traceback에도 원래 오류가 남지 않는다. property 안에서 `AttributeError`를 다른 예외로 바꾸면 원인이 보인다. 이 문제는 `nn.Module`뿐 아니라 `__getattr__`을 정의한 모든 클래스에서 생긴다. 디버깅할 때는 `type(m).out_dim.fget(m)`처럼 getter를 직접 호출해도 원래 오류를 볼 수 있다.
 
 ### 6.6 클래스 속성으로 둔 `Parameter`
 
@@ -626,7 +626,7 @@ run("서브모듈을 None으로", p7)
   del 뒤   : ['0', '1']
 ```
 
-`None`을 대입하면 이름은 `_modules`에 남는다. `children()`은 `None`을 건너뛰므로 대부분의 동작에는 문제가 없다. 그러나 `nn.Sequential`은 `_modules.values()`를 순서대로 호출하므로 `forward`에서 `None`을 부르다 실패한다. 이름까지 지우려면 `del`을 쓴다. 이 `None` 허용은 `bias=False`인 `Linear`가 `self.register_parameter("bias", None)`로 "자리만 있는 파라미터"를 두는 데 쓰인다.
+`None`을 대입하면 이름은 `_modules`에 남는다. `children()`은 `None`을 건너뛰므로 대부분의 동작에는 문제가 없다. 그러나 `nn.Sequential`은 `_modules.values()`를 순서대로 호출하므로 `forward`에서 `None`을 부르다 실패한다. 이름까지 지우려면 `del`을 쓴다. `bias=False`인 `Linear`는 이렇게 `None`이 허용되는 것을 이용해 `self.register_parameter("bias", None)`로 "자리만 있는 파라미터"를 둔다.
 
 ## 7. 직접 만들기: MiniModule
 
@@ -805,7 +805,7 @@ lin.weight = p (Parameter 대입)             1153.9 ns  (sd 295.3)
 Python 3.12.13, torch 2.11.0+cu128, number=200000, repeat=25
 ```
 
-측정 조건은 CPU 한 스레드, 문장마다 200,000회 실행을 워밍업 1번 뒤 25번 반복한 중앙값이다. 다른 세션과 같은 컴퓨터를 쓰므로 실험실 잠금을 잡고 돌렸다. 같은 스크립트를 반복 15번으로 먼저 돌렸을 때는 표준편차가 더 컸다(`lin.weight` 281.4 ± 116.0 ns). 글에는 반복 25번으로 다시 돌린 두 번째 실행을 싣는다. 첫 실행 때는 잠금 모드였어도 다른 세션의 잠금 밖 CPU 작업이 겹쳤던 것으로 보인다.
+CPU 한 스레드에서 쟀고, 문장마다 200,000회 실행을 워밍업 1번 뒤 25번 반복해 중앙값을 구했다. 다른 작업도 함께 도는 컴퓨터라서 측정할 때는 작업이 겹치지 않게 했다. 같은 스크립트를 반복 15번으로 먼저 돌렸을 때는 표준편차가 더 컸다(`lin.weight` 281.4 ± 116.0 ns). 글에는 반복 25번으로 다시 돌린 두 번째 실행 결과를 싣는다. 첫 실행도 작업이 겹치지 않게 하고 쟀지만, 미처 막지 못한 다른 CPU 작업이 겹쳤던 것으로 보인다.
 
 ![속성 접근 비용](/assets/img/posts/python-descriptors-nn-module/attr-access-cost.webp)
 _그림 3. `nn.Module`의 파라미터 조회(213 ns)는 같은 모듈의 `__dict__` 속성 조회(38 ns)보다 약 6배 느리고, `Module`에 대입하는 비용은 일반 객체의 50~80배이다. 가로축은 로그 축이다. (출처: 직접 작성)_
@@ -820,7 +820,7 @@ _그림 3. `nn.Module`의 파라미터 조회(213 ns)는 같은 모듈의 `__dic
 | `lin.weight = p` | `Module.__setattr__` → `register_parameter` | 1153.9 | 54× |
 | `lin.plain = 1.0` | `Module.__setattr__` → 마지막 `else` | 1681.4 | 78× |
 
-`lin.training`(37.7 ns)이 일반 클래스의 `obj.weight`(21.6 ns)보다 느린 것은 `Linear`가 `__getattr__`을 정의한 클래스라서 CPython이 더 일반적인 조회 경로를 쓰기 때문으로 보인다. 이 부분은 CPython 소스로 확인하지 않은 글쓴이의 해석이다. `lin.weight`는 기본 조회가 세 클래스와 `__dict__`를 모두 뒤진 뒤 `AttributeError`를 만들고, 다시 파이썬 함수 `__getattr__`을 호출한다. 그 비용이 213.2 ns이다.
+`lin.training`(37.7 ns)이 일반 클래스의 `obj.weight`(21.6 ns)보다 느린 것은 `Linear`가 `__getattr__`을 정의한 클래스라서 CPython이 더 일반적인 조회 경로를 쓰기 때문으로 보인다. 이 부분은 CPython 소스로 확인하지 않은 글쓴이의 해석이다. `lin.weight`는 기본 조회가 세 클래스와 `__dict__`를 모두 뒤진 뒤 `AttributeError`를 만들고 다시 파이썬 함수 `__getattr__`을 호출한다. 그 비용이 213.2 ns이다.
 
 대입 결과는 예상과 달랐다. 일반 값 대입(`lin.plain = 1.0`)이 파라미터 대입보다 느리다. 원인은 `isinstance` 검사이다. `Parameter`와 `Buffer`는 메타클래스(`_ParameterMeta`, `_BufferMeta`, `torch/nn/parameter.py`)에 파이썬으로 짠 `__instancecheck__`를 둔다. `_is_param` 플래그가 붙은 텐서도 `Parameter`로 인정하기 위해서이다. 이 검사 비용을 따로 쟀다.
 
@@ -849,15 +849,15 @@ isinstance(1.0, Buffer)            237.1 ns  (sd 6.4)
 isinstance(p, nn.Parameter)         22.7 ns  (sd 3.1)
 ```
 
-`Parameter`가 아닌 값의 `isinstance(x, nn.Parameter)`는 250.6 ns이다. 일반 클래스 검사(`nn.Module`, 32.0 ns)의 약 8배이다. 값의 타입이 정확히 `Parameter`이면 CPython이 `__instancecheck__`를 부르기 전에 타입 일치를 확인해 곧장 `True`를 내므로 22.7 ns이다. 일반 값 대입은 `Parameter`·`Buffer` 검사 두 번을 모두 비싼 경로로 지나간다. 이 두 번만 합쳐도 약 490 ns이다.
+값이 `Parameter`가 아닐 때 `isinstance(x, nn.Parameter)`는 250.6 ns로, 일반 클래스 검사(`nn.Module`, 32.0 ns)의 약 8배이다. 값의 타입이 정확히 `Parameter`이면 CPython이 `__instancecheck__`를 부르기 전에 타입 일치를 확인해 곧장 `True`를 내므로 22.7 ns이다. 일반 값 대입은 `Parameter`·`Buffer` 검사 두 번을 모두 비싼 경로로 지나간다. 이 두 번만 합쳐도 약 490 ns이다.
 
-이 수치가 실제 학습에 주는 영향은 작다. `forward` 한 번에 `self.conv1.weight` 같은 조회가 300번 일어난다고 잡아도 약 64 µs이다. 영향이 커지는 곳은 작은 모델을 CPU에서 아주 많이 부르는 경우와, `forward` 안에서 `self.cache = x`처럼 매 스텝 `Module`에 대입하는 코드이다. 대입은 한 번에 1~2 µs이다. 뜨거운 루프에서는 지역 변수로 받아 두거나(`w = self.weight`) 대입을 피한다. `torch.compile`을 쓰면 Dynamo가 추적 시점에 속성 접근을 풀어 그래프에 넣으므로, 컴파일된 그래프 안에서는 이 조회가 반복되지 않는다. 가드 검사 비용은 따로 남는다.
+이 수치가 실제 학습에 주는 영향은 작다. `forward` 한 번에 `self.conv1.weight` 같은 조회가 300번 일어난다고 잡아도 약 64 µs이다. 영향이 커지는 것은 작은 모델을 CPU에서 아주 많이 부르거나, `forward` 안에서 `self.cache = x`처럼 매 스텝 `Module`에 대입하는 경우이다. 대입은 한 번에 1~2 µs이다. 자주 도는 루프에서는 지역 변수로 받아 두거나(`w = self.weight`) 대입을 피한다. `torch.compile`을 쓰면 Dynamo가 추적 시점에 속성 접근을 풀어 그래프에 넣으므로, 컴파일된 그래프 안에서는 이 조회가 반복되지 않는다. 가드 검사 비용은 따로 남는다.
 
 ## 9. 체크리스트
 
 - 서브모듈 여러 개는 `nn.ModuleList`·`nn.ModuleDict`, 파라미터 여러 개는 `nn.ParameterList`·`nn.ParameterDict`에 넣는다. 일반 `list`·`dict`·`tuple`에 넣으면 `parameters()`, `.to()`, `state_dict()`, `train()`/`eval()`에서 모두 빠진다.
 - `super().__init__()`은 `__init__`의 첫 줄에 둔다.
-- 저장할 텐서 상태는 `register_buffer`, 다시 만들 수 있는 캐시는 `persistent=False`, 일반 `self.t = tensor`는 쓰지 않는다.
+- 저장할 텐서 상태는 `register_buffer`로, 다시 만들 수 있는 캐시는 `persistent=False`로 등록한다. 일반 `self.t = tensor`는 쓰지 않는다.
 - 이미 등록된 파라미터의 값을 바꿀 때는 `torch.no_grad()` 안에서 `copy_`·`mul_`을 쓴다. 다른 종류로 바꾸려면 `del`로 먼저 지운다.
 - 파라미터는 클래스 본문이 아닌 `__init__`에서 만든다.
 - `nn.Module`의 property 안에서 `AttributeError`가 나면 메시지가 property 이름을 가리킨다. 원인은 getter 안에 있다.
@@ -867,10 +867,10 @@ isinstance(p, nn.Parameter)         22.7 ns  (sd 3.1)
 
 - 파이썬은 `obj.name`을 데이터 디스크립터 → 인스턴스 `__dict__` → 비데이터 디스크립터·클래스 속성 → `__getattr__` 순서로 찾는다. 함수, `property`, `classmethod`는 모두 디스크립터이다.
 - `nn.Module.__setattr__`은 `isinstance`로 `Parameter`·`Module`·`Buffer`를 골라 `_parameters`·`_modules`·`_buffers`에 넣는다. 나머지는 `__dict__`로 간다. `list`가 빠지는 이유가 이것이다.
-- 값이 `__dict__`에 없으므로 기본 조회가 실패하고, `nn.Module.__getattr__`이 세 dict에서 찾아 준다. 클래스에 같은 이름의 property가 있으면 그쪽이 먼저이고, `parametrize`가 이를 이용한다.
-- 재대입은 방향에 따라 옮겨지거나 `TypeError`가 난다. 파라미터·서브모듈 이름에 다른 종류를 대입하면 막힌다.
+- 값이 `__dict__`에 없으므로 기본 조회가 실패하고 `nn.Module.__getattr__`이 세 dict에서 찾아 준다. 클래스에 같은 이름의 property가 있으면 그쪽이 먼저이다. `parametrize`가 이 순서를 이용한다.
+- 같은 이름에 다른 종류를 다시 대입하면 방향에 따라 저장소가 옮겨지거나 `TypeError`가 난다. 파라미터·서브모듈 이름에 다른 종류를 대입하면 막힌다.
 - 같은 구조를 50줄 남짓의 `MiniModule`로 다시 만들면 `named_parameters()`와 `torch.optim`이 그대로 동작한다.
-- 파라미터 조회는 213 ns, `Module` 대입은 1~2 µs이다. 대부분의 학습에서는 무시할 수 있지만 뜨거운 파이썬 루프에서는 드러난다.
+- 파라미터 조회는 213 ns, `Module` 대입은 1~2 µs이다. 대부분의 학습에서는 무시할 수 있지만 자주 도는 파이썬 루프에서는 드러난다.
 
 다음 글 [메타클래스와 `__init_subclass__`]({% post_url 2025-03-18-python-metaclass-registry %})에서는 클래스를 만드는 시점에 끼어드는 훅으로 모델 레지스트리를 만든다. 이 글 8장의 `_ParameterMeta.__instancecheck__`도 메타클래스의 한 쓰임이다. 등록된 파라미터가 `backward`에서 어떻게 기울기를 받는지는 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})에서 다룬다.
 

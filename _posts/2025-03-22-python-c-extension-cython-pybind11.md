@@ -87,7 +87,7 @@ _그림 1. 확장 함수 호출의 네 단계와 도구별 해당 코드. C API�
 
 ## 3. CPython C API로 직접 쓰기
 
-C API 판은 네 단계를 모두 직접 쓴다. 코드가 가장 길지만 무엇이 일어나는지 숨김없이 보인다.
+C API 판은 네 단계를 모두 직접 쓴다. 코드가 가장 길지만 무슨 일이 일어나는지 숨김없이 보인다.
 
 ```c
 // src/nms_capi.c
@@ -185,7 +185,7 @@ PyMODINIT_FUNC PyInit_nms_capi(void)
 - `PyObject_GetBuffer`로 얻은 버퍼는 모든 반환 경로에서 `PyBuffer_Release`로 돌려준다. 오류 경로 하나에서 빠뜨려도 원본 배열이 버퍼를 내보낸 상태로 남는다. NumPy는 그런 배열의 `resize`를 거부한다.
 - `PyBUF_FORMAT`을 요청해야 `view.format`이 채워진다. dtype 검사를 빼면 float64 배열을 float32로 읽는 버그가 조용히 생긴다.
 - `Py_BEGIN_ALLOW_THREADS`와 `Py_END_ALLOW_THREADS` 사이에서는 Python 객체를 만들거나 참조 카운트를 바꾸지 않는다. 결과 리스트는 GIL을 다시 잡은 뒤에 만든다.
-- `PyList_SET_ITEM`은 넘겨받은 참조를 "훔친다". `v`를 넣은 뒤 `Py_DECREF(v)`를 하면 리스트가 해제된 객체를 가리킨다. 반대로 `PyList_Append`는 참조를 훔치지 않으므로 넣은 뒤 `Py_DECREF`가 필요하다. 함수마다 이 규칙이 다르고 문서의 "Return value: New reference", "steals a reference" 표기를 확인해야 한다.
+- `PyList_SET_ITEM`은 넘겨받은 참조를 "훔친다". `v`를 넣은 뒤 `Py_DECREF(v)`를 하면 리스트가 해제된 객체를 가리킨다. 반대로 `PyList_Append`는 참조를 훔치지 않으므로 넣은 뒤 `Py_DECREF`가 필요하다. 이 규칙은 함수마다 다르다. 문서의 "Return value: New reference", "steals a reference" 표기를 확인해야 한다.
 
 ## 4. Cython
 
@@ -193,7 +193,7 @@ PyMODINIT_FUNC PyInit_nms_capi(void)
 
 Cython은 Python 문법 파일(.pyx)을 C 코드로 번역한다. 1장의 `nms_py.py`를 확장자만 `.pyx`로 바꿔 컴파일해도 동작한다. 이 판을 "Cython(타입 없음)"이라 부른다. 변수가 모두 Python 객체이므로 `min`, `-`, `boxes[j]` 같은 연산이 C API 호출(`PyNumber_Subtract`, `PyObject_GetItem` 등)로 바뀐다. 인터프리터의 바이트코드 해석 비용만 빠진다.
 
-`cython -a`(setuptools에서는 `cythonize(..., annotate=True)`)는 줄마다 생성된 C 코드가 Python C API를 얼마나 부르는지 점수로 매긴 HTML을 만든다. HTML에서 노란색이 진한 줄일수록 점수가 높다. 아래 그림은 HTML의 `score-N` 클래스를 읽어 막대로 다시 그린 것이다.
+`cython -a`(setuptools에서는 `cythonize(..., annotate=True)`)는 줄마다 생성된 C 코드가 Python C API를 얼마나 부르는지 점수로 매긴 HTML을 만든다. 노란색이 진한 줄일수록 점수가 높다. 아래 그림은 HTML의 `score-N` 클래스를 읽어 막대로 다시 그린 것이다.
 
 ![cython -a 줄별 점수 비교](/assets/img/posts/python-c-extension-cython-pybind11/cython-annotate.webp)
 _그림 2. `cython -a` 줄별 점수. 왼쪽은 Python 코드를 그대로 컴파일한 판으로 루프 본문 전체가 Python 객체 연산이다. 오른쪽은 타입을 선언한 판으로 `with nogil:` 아래 줄(14~31행)이 모두 0점이다. (출처: 직접 작성)_
@@ -262,7 +262,7 @@ def noop():
     pass
 ```
 
-- `const float[:, ::1]`은 typed memoryview이다. 함수에 들어올 때 버퍼 프로토콜로 버퍼를 얻고, 함수를 나갈 때 자동으로 해제한다. `::1`은 마지막 축이 연속이라는 선언이다. dtype이나 연속성이 다르면 진입 시점에 `ValueError`가 난다. `const`를 붙여야 읽기 전용 배열도 받는다.
+- `const float[:, ::1]`은 typed memoryview이다. 함수에 들어올 때 버퍼 프로토콜로 버퍼를 얻고 나갈 때 자동으로 해제한다. `::1`은 마지막 축이 연속이라는 선언이다. dtype이나 연속성이 다르면 진입 시점에 `ValueError`가 난다. `const`를 붙여야 읽기 전용 배열도 받는다.
 - 첫 줄의 지시어가 경계 검사(`boundscheck`)와 음수 인덱스 처리(`wraparound`)를 끈다. 켜 두면 인덱싱마다 비교 분기가 들어간다.
 - `with nogil:` 블록 안에서는 Python 객체를 쓸 수 없다. 컴파일러가 이를 검사하므로 C API의 `Py_BEGIN_ALLOW_THREADS` 구간보다 실수할 여지가 작다. 블록 안에서 `np.empty`를 부르면 컴파일 오류가 난다.
 - `min`, `max`는 인자가 C 타입이면 C 비교식으로 번역된다(그림 2의 25·26행이 0점).
@@ -335,7 +335,7 @@ PYBIND11_MODULE(nms_pb, m)
 ```
 
 - `py::array_t<float, c_style | forcecast>`는 인자로 들어온 객체를 float32 C 연속 배열로 받는다. 이미 맞는 배열이면 복사 없이 버퍼만 빌린다. `forcecast`가 있으면 float64 배열이나 리스트도 받아서 새 배열로 변환한다. 편하지만 조용히 복사가 일어난다(7장).
-- `py::gil_scoped_release`는 RAII 객체이다. 생성자에서 GIL을 놓고 소멸자에서 다시 잡는다. 예외가 나도 GIL이 복구된다. 비교 실험을 위해 GIL을 놓지 않는 `nms_hold_gil`도 같은 템플릿에서 만든다.
+- `py::gil_scoped_release`는 RAII 객체이다. 생성자에서 GIL을 놓고 소멸자에서 다시 잡는다. 예외가 나도 GIL이 복구된다. 비교 실험에 쓰려고 GIL을 놓지 않는 `nms_hold_gil`도 같은 템플릿에서 만든다.
 - C++ 예외(`std::invalid_argument`)는 pybind11이 Python 예외(`ValueError`)로 바꿔 준다. 오류 경로마다 `NULL`을 돌려주는 C API 방식보다 정리 코드가 적다. 메모리는 `std::vector`가 관리하므로 `free`가 없다.
 
 ## 6. 빌드와 정확성 확인
@@ -422,7 +422,7 @@ N= 3000 keep= 648 {'cython(무타입)': True, 'numpy': True, 'C API': True, 'Cyt
 
 ### 7.1 크기별 시간
 
-조건은 다음과 같다. CPU 1스레드(`torch.set_num_threads(1)`), IoU 임계값 0.5, 입력은 1장의 `make_boxes(N)`이다. 워밍업 1회 뒤 0.3초 이상, 최소 5회(최대 200회) 반복해 중앙값을 적는다. N=10000의 Python과 Cython(타입 없음)만 3회 반복했다. Python 판에는 미리 `tolist()`로 바꾼 리스트를 넣고 변환 시간은 빼었다. torchvision은 점수 정렬을 함수 안에서 하므로 그 시간이 포함된다.
+조건은 다음과 같다. CPU 1스레드(`torch.set_num_threads(1)`), IoU 임계값 0.5, 입력은 1장의 `make_boxes(N)`이다. 워밍업 1회 뒤 0.3초 이상, 최소 5회(최대 200회) 반복해 중앙값을 적는다. N=10000의 Python과 Cython(타입 없음)만 3회 반복했다. Python 판에는 미리 `tolist()`로 바꾼 리스트를 넣고 변환 시간은 뺐다. torchvision은 점수 정렬을 함수 안에서 하므로 그 시간이 포함된다.
 
 ```python
 # bench_size.py (발췌)
@@ -472,11 +472,11 @@ _그림 3. 상자 수에 따른 NMS 1회 시간(로그-로그). 세 확장은 Py
 
 표에서 읽을 수 있는 점은 다섯 가지이다.
 
-1. 세 확장 모두 Python보다 28배 이상 빠르다. 같은 알고리즘을 같은 순서로 도는데도 차이가 이만큼 나는 것은 Python 판의 비용 대부분이 연산 자체가 아니라 객체 생성·타입 검사·바이트코드 해석에 들어가기 때문이다.
+1. 세 확장 모두 Python보다 28배 이상 빠르다. 같은 알고리즘을 같은 순서로 도는데도 차이가 이만큼 난다. Python 판의 비용 대부분이 연산 자체가 아니라 객체 생성·타입 검사·바이트코드 해석에 들어가기 때문이다.
 2. Python 코드를 Cython으로 그대로 컴파일하면 3.6~4.8배 빨라진다. 바이트코드 해석만 없어지고 객체 연산은 남기 때문이다(그림 2 왼쪽).
 3. NumPy 반벡터화는 N이 커질수록 유리해진다. 안쪽 루프 길이가 길수록 NumPy 호출 한 번의 고정 비용이 묻힌다. N=10000에서는 메모리뷰 인덱싱으로 짠 Cython 판과 비슷하다.
-4. 같은 루프를 옮겼는데도 C API(4.68 ms) < pybind11(5.58 ms) < Cython(9.46 ms) 순서로 차이가 난다(N=3000). 7.2절에서 Cython 판의 원인을 좁힌다.
-5. torchvision은 N≥1000에서 가장 빠르다. `torchvision/csrc/ops/cpu/nms_kernel.cpp`를 보면 좌표를 x1·y1·x2·y2 네 개의 연속 배열로 따로 떼어 두고, 넓이와 IoU를 입력 dtype(여기서는 float32)으로 계산한다. 이 글의 세 구현은 `(N, 4)` 배열을 그대로 읽고 double로 계산한다. 반면 N=100에서는 0.039 ms로 C API의 20배 이상 걸린다. 텐서 연산 디스패치와 내부 정렬의 고정 비용 때문이다(7.3절).
+4. 같은 루프를 옮겼는데도 C API(4.68 ms) < pybind11(5.58 ms) < Cython(9.46 ms) 순서로 차이가 난다(N=3000). Cython 판이 느린 원인은 7.2절에서 좁힌다.
+5. torchvision은 N≥1000에서 가장 빠르다. `torchvision/csrc/ops/cpu/nms_kernel.cpp`를 보면 좌표를 x1·y1·x2·y2 네 개의 연속 배열로 따로 떼어 두고, 넓이와 IoU를 입력 dtype(여기서는 float32)으로 계산한다. 이 글의 세 구현은 `(N, 4)` 배열을 그대로 읽고 double로 계산한다. 하지만 N=100에서는 torchvision이 0.039 ms로 C API의 20배 이상 걸린다. 텐서 연산 디스패치와 내부 정렬의 고정 비용 때문이다(7.3절).
 
 N=100~300에서는 C API가 Python의 230배 정도인데 N≥1000에서는 57~80배로 줄어든다. Python 쪽 시간은 상자 쌍 수에 비례해 늘었으므로 C 쪽이 상대적으로 느려진 것이다. 이 글에서는 원인을 따로 측정하지 않았다.
 
@@ -576,7 +576,7 @@ nms(N=1) torchvision     34298.7
 ![호출 오버헤드](/assets/img/posts/python-c-extension-cython-pybind11/call-overhead.webp)
 _그림 4. 왼쪽은 인자 없는 함수 호출, 오른쪽은 N=1 NMS 호출 한 번의 시간이다. 오른쪽은 로그 축이다. (출처: 직접 작성)_
 
-`nms(N=1)`의 `noop` 대비 증가분은 인자 변환·버퍼 획득·결과 생성에 드는 비용이다(측정 1회 안에 `lambda` 호출 비용도 들어 있다).
+`nms(N=1)`이 `noop`보다 더 걸린 시간은 인자 변환·버퍼 획득·결과 생성에 드는 비용이다(측정 1회 안에 `lambda` 호출 비용도 들어 있다).
 
 | 구현 | `noop` (ns) | `nms(N=1)` (ns) | 고정 비용이 큰 곳 |
 |---|---:|---:|---|
@@ -588,10 +588,10 @@ _그림 4. 왼쪽은 인자 없는 함수 호출, 오른쪽은 N=1 NMS 호출 �
 | torchvision | - | 34299 | 디스패처, 텐서 생성·정렬 |
 
 - `noop`만 봐도 pybind11은 C API의 약 5배이다. pybind11 함수는 오버로드 목록을 순서대로 시도하는 범용 디스패처를 거친다. C API의 `METH_NOARGS`는 인자 처리 자체가 없다.
-- N=1에서는 Cython 판이 Python 판보다 5배 느리다. 결과 배열·넓이·억제 표시용 NumPy 배열을 호출마다 3개 만들고, 메모리뷰 4개를 초기화하기 때문이다. 상자가 몇 개 안 되는 입력을 수만 번 부르는 구조라면 확장으로 옮겨도 빨라지지 않는다.
+- N=1에서는 Cython 판이 Python 판보다 5배 느리다. 결과 배열·넓이·억제 표시용 NumPy 배열을 호출마다 3개 만들고, 메모리뷰 4개를 초기화하기 때문이다. 상자가 몇 개 안 되는 입력으로 수만 번 부르는 구조라면 확장으로 옮겨도 빨라지지 않는다.
 - torchvision은 34 µs이다. 7.1절 표에서 N=100일 때 39 µs였던 것과 거의 같다. 작은 N에서는 계산이 아니라 이 고정 비용이 시간을 정한다.
 
-경계를 넘는 비용은 호출 횟수에 비례한다. 작은 입력을 반복해서 넘기는 대신 묶어서 한 번에 넘기는 편이 유리하다. 예를 들어 이미지별 NMS를 부르는 대신 배치 전체를 넘기고 C 쪽에서 이미지 단위로 돈다.
+경계를 넘는 비용은 호출 횟수에 비례한다. 작은 입력을 반복해서 넘기는 대신 묶어서 한 번에 넘기는 편이 유리하다. 예를 들어 이미지마다 NMS를 부르는 대신 배치 전체를 넘기고 C 쪽에서 이미지 단위로 돈다.
 
 ### 7.4 GIL 해제 효과: 스레드 4개
 
@@ -650,7 +650,7 @@ pybind11           빌드   6.6 s (3번 중 최솟값, rc=0)
 | GIL 해제 | 매크로 쌍 | `with nogil:` (컴파일러가 검사) | `gil_scoped_release` (RAII) |
 | 잘못된 dtype 입력 | 직접 검사해야 함 | 진입 시 `ValueError` | `forcecast`면 조용히 변환·복사 |
 
-포인터 판의 배수 ×43은 7.2절 측정(6.199 ms)을 7.1절 Python 시간(266.9 ms)으로 나눈 값으로, 측정 실행이 달라 참고치이다. pybind11은 템플릿이 많은 헤더를 컴파일하므로 소스가 53줄이어도 C API의 2.7배가 걸렸다.
+포인터 판의 배수 ×43은 7.1절 Python 시간(266.9 ms)을 7.2절 측정(6.199 ms)으로 나눈 값이다. 두 시간을 잰 실행이 달라 참고치로만 본다. pybind11은 템플릿이 많은 헤더를 컴파일하므로 소스가 53줄이어도 C API의 2.7배가 걸렸다.
 
 ## 8. 함정과 체크리스트
 
@@ -675,7 +675,7 @@ float64 입력 Cython: ValueError: Buffer dtype mismatch, expected 'const float'
 float64 입력 pybind11: 통과, 결과 209개
 ```
 
-pybind11은 `forcecast` 때문에 float64 배열을 float32 새 배열로 변환해서 받는다. 결과는 맞지만 호출마다 복사가 일어나고, 함수 안에서 배열에 쓰는 함수였다면 원본에는 반영되지 않는다. 입력을 수정하는 함수나 큰 배열을 받는 함수에서는 `forcecast`를 빼서 dtype이 다르면 `TypeError`가 나게 하는 편이 안전하다.
+pybind11은 `forcecast` 때문에 float64 배열을 float32 새 배열로 변환해서 받는다. 결과는 맞지만 호출마다 복사가 일어나고, 배열에 값을 써넣는 함수였다면 원본에는 반영되지 않는다. 입력을 수정하는 함수나 큰 배열을 받는 함수에서는 `forcecast`를 빼서 dtype이 다르면 `TypeError`가 나게 하는 편이 안전하다.
 
 ### 8.2 체크리스트
 
@@ -684,8 +684,8 @@ pybind11은 `forcecast` 때문에 float64 배열을 float32 새 배열로 변환
 - Cython은 `cython -a`로 루프 안 줄이 0점인지 확인한다. 0점이어도 메모리뷰 2차원 인덱싱은 포인터보다 느릴 수 있다(7.2절).
 - 루프 구간에서 GIL을 놓는다. 놓는 구간에서는 Python 객체를 만들거나 참조 카운트를 바꾸지 않는다.
 - C API에서는 반환 경로마다 `PyBuffer_Release`와 `free`가 있는지, 각 함수가 참조를 훔치는지(`PyList_SET_ITEM`, `PyTuple_SET_ITEM`) 빌리는지 확인한다.
-- 작은 입력을 반복해 넘기는 구조면 호출 오버헤드가 이득을 지운다. 배치 단위로 한 번에 넘긴다.
-- Windows에서 setuptools가 새 Visual Studio를 못 찾으면 개발자 명령 프롬프트 환경에서 `DISTUTILS_USE_SDK=1`을 쓴다. Smart App Control이 켜진 PC에서는 새로 빌드한 .pyd를 처음 불러올 때 `DLL load failed ... 애플리케이션 제어 정책에서 이 파일을 차단했습니다`가 날 수 있다. 이 환경에서는 같은 실행을 다시 하면 통과했다.
+- 작은 입력을 반복해 넘기는 구조면 호출 오버헤드 때문에 이득이 사라진다. 배치 단위로 한 번에 넘긴다.
+- Windows에서 setuptools가 새 Visual Studio를 못 찾으면 개발자 명령 프롬프트 환경에서 `DISTUTILS_USE_SDK=1`을 쓴다. Smart App Control이 켜진 PC에서는 새로 빌드한 .pyd를 처음 불러올 때 `DLL load failed ... 애플리케이션 제어 정책에서 이 파일을 차단했습니다`가 날 수 있다. 이 환경에서는 그대로 다시 실행하면 통과했다.
 
 ## 9. 정리
 
@@ -694,7 +694,7 @@ pybind11은 `forcecast` 때문에 float64 배열을 float32 새 배열로 변환
 - 호출 한 번의 고정 비용은 C API < Cython < pybind11 순이다. N=1 NMS에서는 Cython·pybind11이 순수 Python보다도 느렸다.
 - GIL을 놓으면 스레드 4개가 거의 병렬로 돈다. 놓지 않으면 확장 모듈이어도 직렬이다.
 
-선택 기준을 정리하면 다음과 같다. Python 코드를 조금씩 고쳐 가며 빠르게 만들고 싶으면 Cython이 맞다. 기존 C++ 코드나 라이브러리를 Python에 노출하려면 pybind11이 맞다. 의존성 없이 호출 비용까지 최소로 하려면 C API를 쓴다. PyTorch 텐서를 직접 받는 연산이라면 `torch.utils.cpp_extension`이 pybind11 위에서 텐서 변환과 빌드를 대신해 준다. 다음 글 [C++/CUDA 커스텀 연산: torch.utils.cpp_extension]({% post_url 2026-03-27-pytorch-cpp-cuda-extension %})에서 이 NMS 같은 연산을 PyTorch 연산자로 등록하는 방법을 다룬다.
+Python 코드를 조금씩 고쳐 가며 빠르게 만들고 싶으면 Cython이 맞다. 기존 C++ 코드나 라이브러리를 Python에 노출하려면 pybind11이 맞다. 의존성 없이 호출 비용까지 최소로 하려면 C API를 쓴다. PyTorch 텐서를 직접 받는 연산이라면 `torch.utils.cpp_extension`이 pybind11 위에서 텐서 변환과 빌드를 대신해 준다. 다음 글 [C++/CUDA 커스텀 연산: torch.utils.cpp_extension]({% post_url 2026-03-27-pytorch-cpp-cuda-extension %})에서 이 NMS 같은 연산을 PyTorch 연산자로 등록하는 방법을 다룬다.
 
 ## 참고 자료
 

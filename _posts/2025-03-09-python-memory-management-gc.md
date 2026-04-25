@@ -105,9 +105,9 @@ None x1000 뒤  : 4294967295
 
 `sys.getrefcount()`는 인자로 넘기는 동안 생기는 임시 참조까지 세므로 실제보다 1 크게 나온다. 리스트에 같은 객체를 두 번 넣으면 2 늘어난다. 리스트는 원소마다 참조를 하나씩 들고 있기 때문이다.
 
-`None`, `True`, 작은 정수는 4294967295(32비트 부호 없는 정수의 최댓값)로 고정되어 있고, `None`을 1000번 참조해도 바뀌지 않는다. 이것이 Python 3.12의 [PEP 683](https://peps.python.org/pep-0683/)이 도입한 **immortal 객체**이다. 인터프리터 수명 동안 사라지지 않는 객체는 카운트 증감을 건너뛴다. 덕분에 여러 스레드나 인터프리터가 같은 객체를 공유해도 캐시 라인에 쓰기가 일어나지 않는다. 같은 스크립트를 3.14.3으로 돌리면 immortal 값이 3221225472로 나오고 `sys._is_immortal(None)`이 `True`를 돌려준다. 값 자체는 구현 세부이다. 파이썬 문서도 `sys.getrefcount()`의 반환값을 0이나 1인지 판별하는 용도 외에는 믿지 말라고 적는다.
+`None`, `True`, 작은 정수는 4294967295(32비트 부호 없는 정수의 최댓값)로 고정되어 있고, `None`을 1000번 참조해도 바뀌지 않는다. 모두 Python 3.12의 [PEP 683](https://peps.python.org/pep-0683/)이 도입한 **immortal 객체**이다. 인터프리터 수명 동안 사라지지 않는 객체는 카운트 증감을 건너뛴다. 덕분에 여러 스레드나 인터프리터가 같은 객체를 공유해도 캐시 라인에 쓰기가 일어나지 않는다. 같은 스크립트를 3.14.3으로 돌리면 immortal 값이 3221225472로 나오고 `sys._is_immortal(None)`이 `True`를 돌려준다. 값 자체는 구현 세부이다. 파이썬 문서도 `sys.getrefcount()`의 반환값은 0이나 1인지 판별하는 용도 외에는 믿지 말라고 한다.
 
-PyTorch 입장에서 중요한 점은 해제 시점이다. `torch.Tensor`도 파이썬 객체이고, 카운트가 0이 되는 순간 C++ 쪽 `TensorImpl`의 참조도 하나 줄어든다. storage를 아무도 참조하지 않게 되면 CUDA 메모리 블록이 캐싱 할당기로 돌아간다. 1장의 `del model`이 아무 효과가 없었던 이유는 카운트가 0이 되지 않았기 때문이다.
+PyTorch에서는 해제 시점이 중요하다. `torch.Tensor`도 파이썬 객체이고, 카운트가 0이 되는 순간 C++ 쪽 `TensorImpl`의 참조도 하나 줄어든다. storage를 아무도 참조하지 않게 되면 CUDA 메모리 블록이 캐싱 할당기로 돌아간다. 1장의 `del model`이 아무 효과가 없었던 이유는 카운트가 0이 되지 않았기 때문이다.
 
 ## 3. 순환 참조와 세대별 GC
 
@@ -215,15 +215,15 @@ print("수집 뒤 남은 count:", gc.get_count())
 | 3.13.12 | (2000, 10, 10) | 99 | 0세대 91, 1세대 8 |
 | 3.14.3 | (2000, 10, 0) | 99 | 1세대 99 |
 
-3.13.12에서는 첫 threshold가 2000으로 나와서 3.12보다 자동 수집이 3분의 1로 줄었다. 3.14.3은 셋째 값이 0이고 모든 수집이 1세대로 보고되었다. 3.14.0~3.14.4는 증분 GC(incremental GC)를 썼기 때문이다. 3.14 What's New에 따르면 이 GC는 young과 old 두 세대만 두고, 한 번 돌 때 young 세대 전체와 old 세대의 일부(increment)를 수집한다. 큰 힙에서 최대 정지 시간을 크게 줄이려는 설계였고, `gc.collect(1)`도 "1세대 수집" 대신 "한 increment 수집"을 뜻했다.
+3.13.12에서는 첫 threshold가 2000으로 나와서 3.12보다 자동 수집이 3분의 1로 줄었다. 3.14.3은 셋째 값이 0이고 모든 수집이 1세대로 보고되었다. 3.14.0~3.14.4는 증분 GC(incremental GC)를 썼기 때문이다. 3.14 What's New에 따르면 이 GC는 young과 old 두 세대만 두고, 한 번 돌 때 young 세대 전체와 old 세대의 일부(increment)를 수집한다. 큰 힙에서 최대 정지 시간을 크게 줄이려는 설계였다. `gc.collect(1)`도 "1세대 수집" 대신 "한 increment 수집"을 뜻했다.
 
 같은 문서는 3.14.5부터 이 GC를 되돌렸다고 적는다. 운영 환경에서 메모리 사용량이 크게 늘었다는 보고가 이어졌기 때문이다([cpython#142516](https://github.com/python/cpython/issues/142516)). 3.14.5 이상은 3.13의 세대별 GC를 다시 쓰고, `threshold2`와 1세대도 3.13 동작으로 돌아왔다. 이 글에서는 3.14.3만 돌려 봤고 3.14.5 이상은 확인하지 못했다. 버전 번호의 마지막 자리까지 확인해야 하는 드문 경우이다.
 
-학습 코드에서 이 차이가 의미하는 바는 하나이다. 자동 GC가 언제 돌지는 할당 횟수에 달려 있어서 예측할 수 없다. GPU 텐서는 파이썬 쪽 객체로는 수백 바이트짜리 작은 객체라서 GC를 앞당기지 못한다. 256 MiB 텐서를 순환에 넣어도 파이썬이 보기에는 객체 몇 개가 늘었을 뿐이다. 그래서 GPU 메모리를 확실히 돌려받아야 하는 지점에서는 `gc.collect()`를 직접 부른다.
+학습 코드에서는 자동 GC가 언제 돌지 예측할 수 없다. 할당 횟수에 달려 있기 때문이다. GPU 텐서는 파이썬 쪽 객체로는 수백 바이트짜리 작은 객체라서 GC를 앞당기지 못한다. 256 MiB 텐서를 순환에 넣어도 파이썬이 보기에는 객체 몇 개가 늘었을 뿐이다. 그래서 GPU 메모리를 확실히 돌려받아야 하는 지점에서는 `gc.collect()`를 직접 부른다.
 
 ## 4. `__del__`의 함정
 
-정리 코드를 `__del__`에 넣고 싶어지는 경우가 많다. 파일 핸들을 닫거나 공유 메모리를 해제하는 일이다. `__del__`에는 세 가지 함정이 있다.
+파일 핸들을 닫거나 공유 메모리를 해제하는 정리 코드는 `__del__`에 넣고 싶어지는 경우가 많다. 그런데 `__del__`에는 함정이 세 가지 있다.
 
 ```python
 # e3_del_pitfalls.py
@@ -297,9 +297,9 @@ collect 끝, 수거 2 gc.garbage = []
 
 **호출 시점을 모른다.** 순환에 속한 객체의 `__del__`은 `del x, y` 시점이 아니라 순환 GC가 돌 때 불렸다. 자동 GC가 켜져 있으면 그 시점은 3.2절처럼 할당 횟수가 정한다. 인터프리터 종료 시점에 살아 있는 객체의 `__del__`이 불린다는 보장도 없다. 파이썬 언어 레퍼런스(`object.__del__`)가 이 점을 명시한다.
 
-**부활(resurrection).** `__del__`이 `self`를 전역 리스트 같은 곳에 다시 넣으면 객체가 되살아난다. 실험에서 리스트를 비워 객체가 두 번째로 죽었지만 `__del__`은 다시 불리지 않았다. CPython은 객체마다 finalizer를 한 번만 부른다. 부활한 객체는 정리 코드가 이미 돈 상태로 계속 쓰이는 셈이다.
+**부활(resurrection).** `__del__`이 `self`를 전역 리스트 같은 곳에 다시 넣으면 객체가 되살아난다. 실험에서 리스트를 비워 객체가 두 번째로 죽었지만 `__del__`은 다시 불리지 않았다. CPython은 객체마다 finalizer를 한 번만 부른다. 부활한 객체는 정리 코드가 이미 돈 상태로 계속 쓰인다.
 
-순환 안의 `__del__`이 문제없이 불리고 `gc.garbage`가 빈 리스트로 남은 것은 Python 3.4의 [PEP 442](https://peps.python.org/pep-0442/) 덕분이다. 그 전에는 `__del__`을 가진 객체가 순환에 끼면 GC가 어떤 순서로 finalizer를 불러야 할지 몰라 수거를 포기했다. 그 객체들은 `gc.garbage`에 쌓였고 메모리는 영원히 해제되지 않았다. PEP 442는 순서를 정하지 않고 다음 순서로 수거한다.
+순환 안의 `__del__`이 문제없이 불리고 `gc.garbage`가 빈 리스트로 남은 것은 Python 3.4의 [PEP 442](https://peps.python.org/pep-0442/) 덕분이다. 그 전에는 `__del__`을 가진 객체가 순환에 끼면 GC가 어떤 순서로 finalizer를 불러야 할지 몰라 수거를 포기했다. 그 객체들은 `gc.garbage`에 쌓였고 메모리는 영원히 해제되지 않았다. PEP 442는 호출 순서를 정하지 않고 다음 단계를 거쳐 수거한다.
 
 1. 도달 불가능한 객체 집합의 finalizer를 모두 먼저 부른다.
 2. finalizer가 끝난 뒤 그 집합이 여전히 도달 불가능한지 다시 확인한다(부활 검사).
@@ -360,16 +360,16 @@ Leaky 살아 있나: True
   leaky released <__main__.Leaky object at 0x000002994CDCD1C0>
 ```
 
-`weakref.finalize(obj, func, *args)`는 `obj`가 죽을 때 `func(*args)`를 부르는 객체를 등록한다. `__del__`과 비교하면 장점이 네 가지이다.
+`weakref.finalize(obj, func, *args)`는 `obj`가 죽을 때 `func(*args)`를 부르는 객체를 등록한다. `__del__`과 비교하면 장점이 네 가지 있다.
 
 - 콜백이 `self`를 받지 않으므로 부활이 일어날 수 없다.
 - 순환 안에 있어도 일반 객체처럼 수거된다(3번).
 - `close()`처럼 명시적으로 불러도 콜백은 한 번만 실행되고, `alive`가 `False`로 바뀐다.
 - 기본값 `atexit=True`이므로 인터프리터 종료 때 아직 살아 있는 객체의 콜백도 부른다.
 
-4번이 유일한 함정이다. 콜백 인자에 `self`를 넣으면 finalize 레지스트리가 `self`를 강한 참조로 잡는다. 객체는 영원히 죽지 않는다. 실험에서 `gc.collect()` 뒤에도 살아 있었고, 출력 맨 끝의 `leaky released`는 인터프리터 종료 때 `atexit`이 부른 것이다. 같은 이유로 bound method(`self.cleanup`)나 `self`를 캡처한 람다를 콜백으로 넘기면 안 된다. [weakref 문서](https://docs.python.org/3/library/weakref.html#weakref.finalize)도 같은 주의를 적는다. 정리에 필요한 값(파일 핸들, 경로, 이름)만 인자로 넘긴다.
+4번이 유일한 함정이다. 콜백 인자에 `self`를 넣으면 finalize 레지스트리가 `self`를 강한 참조로 잡는다. 객체는 영원히 죽지 않는다. 실험에서 `gc.collect()` 뒤에도 살아 있었고, 출력 맨 끝의 `leaky released`는 인터프리터 종료 때 `atexit`이 부른 것이다. 같은 이유로 bound method(`self.cleanup`)나 `self`를 캡처한 람다를 콜백으로 넘기면 안 된다. [weakref 문서](https://docs.python.org/3/library/weakref.html#weakref.finalize)에도 같은 주의가 적혀 있다. 정리에 필요한 값(파일 핸들, 경로, 이름)만 인자로 넘긴다.
 
-캐시에는 `weakref.WeakValueDictionary`를 쓴다(2번). 이미 로드한 모델을 이름으로 찾는 레지스트리를 일반 dict로 만들면 레지스트리가 모델의 수명을 무한히 늘린다. 다만 텐서 자체는 약한 참조로 오래 들고 있기에 적합하지 않다. 텐서는 보통 다른 곳에서 금방 놓이므로 캐시가 거의 항상 비어 있게 된다.
+캐시에는 `weakref.WeakValueDictionary`를 쓴다(2번). 이미 로드한 모델을 이름으로 찾는 레지스트리를 일반 dict로 만들면 레지스트리가 모델의 수명을 무한히 늘린다. 다만 텐서 자체는 약한 참조로 오래 들고 있기에 적합하지 않다. 텐서는 보통 다른 곳의 참조가 금방 사라지므로 캐시가 거의 항상 비어 있게 된다.
 
 ## 6. PyTorch에서 텐서를 붙잡는 숨은 참조
 
@@ -444,7 +444,7 @@ backward가 없는 평가 루프에서는 결과가 다르다. 그래프가 acti
 
 ### 6.2 예외 traceback이 frame을 붙잡는다
 
-예외 객체는 `__traceback__`을 가지고, traceback은 예외가 지나온 frame을 가리킨다. frame은 그 함수의 지역 변수를 모두 들고 있다. 예외를 보관하는 동안 예외가 난 함수의 지역 텐서도 살아 있다는 뜻이다.
+예외 객체는 `__traceback__`을 가지고, traceback은 예외가 지나온 frame을 가리킨다. frame은 그 함수의 지역 변수를 모두 들고 있다. 예외를 보관하는 동안에는 예외가 난 함수의 지역 텐서도 살아 있게 된다.
 
 ```python
 # e6_traceback.py
@@ -511,15 +511,15 @@ saved=None 뒤  : 0 MiB
   except 밖 재시도: 512 MiB
 ```
 
-1번에서 `step()`은 이미 끝났지만 예외를 `saved`에 담아 둔 동안 512 MiB가 남았다. traceback에서 꺼낸 frame의 지역 변수 목록에 `big`이 그대로 있다. 파이썬은 `except ... as e:` 블록이 끝날 때 `e`를 자동으로 지운다. 언어 레퍼런스의 try 문 절이 이유를 밝힌다. 예외가 traceback을 거쳐 현재 frame과 순환 참조를 만들기 때문이다. 그런데 `saved = e`처럼 다른 이름에 옮기면 이 장치를 우회하게 된다. 로그에는 2번처럼 `traceback.format_exception()`으로 만든 문자열만 남긴다.
+1번에서 `step()`은 이미 끝났지만 예외를 `saved`에 담아 둔 동안 512 MiB가 남았다. traceback에서 꺼낸 frame의 지역 변수 목록에 `big`이 그대로 있다. 파이썬은 `except ... as e:` 블록이 끝날 때 `e`를 자동으로 지운다. 언어 레퍼런스의 try 문 절에 따르면 예외가 traceback을 거쳐 현재 frame과 순환 참조를 만들기 때문이다. 그런데 `saved = e`처럼 다른 이름에 옮기면 이 장치를 우회하게 된다. 로그에는 2번처럼 `traceback.format_exception()`으로 만든 문자열만 남긴다.
 
-3번이 OOM 복구 코드에서 실제로 일어나는 일이다. `except` 블록 안에서는 처리 중인 예외가 살아 있고, 실패한 함수의 지역 텐서도 살아 있다. 그 상태에서 배치를 줄여 다시 할당하면 1024 MiB가 필요하다. 메모리가 부족해서 실패했는데 복구 코드가 더 많은 메모리를 요구하는 셈이다. PyTorch FAQ도 OOM 복구 코드를 `except` 절 밖으로 옮기라고 권한다. `retry_outside()`처럼 플래그만 세우고 블록을 빠져나온 뒤 재시도하면 512 MiB만 쓴다.
+3번이 OOM 복구 코드에서 실제로 일어나는 일이다. `except` 블록 안에서는 처리 중인 예외와 실패한 함수의 지역 텐서가 모두 살아 있다. 그 상태에서 배치를 줄여 다시 할당하면 1024 MiB가 필요하다. 메모리가 부족해서 실패했는데 복구 코드가 더 많은 메모리를 요구한다. PyTorch FAQ도 OOM 복구 코드를 `except` 절 밖으로 옮기라고 권한다. `retry_outside()`처럼 플래그만 세우고 블록을 빠져나온 뒤 재시도하면 512 MiB만 쓴다.
 
-Jupyter와 디버거에도 같은 문제가 있다. 처리되지 않은 예외가 나면 인터프리터가 마지막 예외를 `sys.last_exc`(3.12 이상, 이전에는 `sys.last_value`·`sys.last_traceback`)에 남긴다. `%debug`나 `pdb.pm()`을 쓰는 동안에는 이 참조 덕분에 frame을 볼 수 있지만, 그 대가로 frame의 텐서도 잡혀 있다. 노트북에서 OOM이 난 셀을 고쳐 다시 돌려도 메모리가 부족하다면 이 참조를 의심한다.
+Jupyter와 디버거에도 같은 문제가 있다. 처리되지 않은 예외가 나면 인터프리터가 마지막 예외를 `sys.last_exc`(3.12 이상, 이전에는 `sys.last_value`·`sys.last_traceback`)에 남긴다. `%debug`나 `pdb.pm()`을 쓰는 동안에는 이 참조 덕분에 frame을 볼 수 있지만 그 대가로 frame의 텐서도 잡혀 있다. 노트북에서 OOM이 난 셀을 고쳐 다시 돌려도 메모리가 부족하다면 이 참조를 의심한다.
 
 ### 6.3 노트북의 `_`, `Out`
 
-IPython은 셀의 마지막 식 값을 출력 캐시에 남긴다. 직전 결과는 `_`, 그 전은 `__`·`___`에 담고, `Out[n]` dict에는 모든 결과를 실행 번호별로 담는다([IPython 문서: Output caching system](https://ipython.readthedocs.io/en/stable/interactive/reference.html#output-caching-system)). 셀 끝에 `model(x)`를 써서 출력을 확인했다면 그 텐서는 `Out`에 계속 남는다. 변수 이름을 `del`해도 메모리가 줄지 않는다. 공용 venv에 IPython이 없어서 이 경로는 직접 재현하지 않았다.
+IPython은 셀의 마지막 식 값을 출력 캐시에 남긴다. 직전 결과는 `_`, 그 전은 `__`·`___`에 담고, `Out[n]` dict에는 모든 결과를 실행 번호별로 담는다([IPython 문서: Output caching system](https://ipython.readthedocs.io/en/stable/interactive/reference.html#output-caching-system)). 셀 끝에 `model(x)`를 써서 출력을 확인했다면 그 텐서는 `Out`에 계속 남는다. 변수 이름을 `del`해도 메모리가 줄지 않는다. 실험에 쓴 venv에 IPython이 없어서 이 경로는 직접 재현하지 않았다.
 
 대처는 다음 중 하나이다.
 
@@ -595,16 +595,16 @@ for depth in range(6):
 ![gc.get_referrers로 거슬러 올라간 참조 사슬](/assets/img/posts/python-memory-management-gc/referrer-chain.webp)
 _그림 3. hook 클로저가 activation을 붙잡는 사슬. 그림에서는 함수와 __closure__ 튜플을 한 칸으로 묶었다. (출처: 직접 작성)_
 
-`model`이 살아 있는 한 이 텐서들은 해제되지 않는다. 해결책은 두 가지이다. `register_forward_hook`이 돌려준 `RemovableHandle`을 받아 두었다가 `handle.remove()`를 부른다. 또는 hook 안에서 `out.detach()`를 하고, 필요한 통계만 저장하고 버린다.
+`model`이 살아 있는 한 이 텐서들은 해제되지 않는다. 해결하려면 `register_forward_hook`이 돌려준 `RemovableHandle`을 받아 두었다가 `handle.remove()`를 부르거나, hook 안에서 `out.detach()`를 한 뒤 필요한 통계만 저장하고 버린다.
 
-`gc.get_referrers`를 쓸 때 주의할 점이 있다. 결과에는 탐색 코드 자신이 만든 리스트(`tensors`, `refs`)와 현재 frame, 모듈 전역 dict가 섞인다. 위 코드처럼 걸러 내지 않으면 사슬이 자기 자신을 가리킨다. 또 `gc.get_objects()`는 GC가 추적하는 컨테이너만 돌려주므로 클래스 인스턴스·리스트·dict에 담긴 텐서는 찾지만 C++ 쪽에만 있는 참조는 보지 못한다. 그래프의 saved tensor가 그 예이다. 이 방법은 무겁고 느리다. 디버깅에만 쓰고 학습 루프에 넣지 않는다.
+`gc.get_referrers`를 쓸 때 주의할 점이 있다. 결과에는 탐색 코드 자신이 만든 리스트(`tensors`, `refs`)와 현재 frame, 모듈 전역 dict가 섞인다. 위 코드처럼 걸러 내지 않으면 사슬이 자기 자신을 가리킨다. 또 `gc.get_objects()`는 GC가 추적하는 컨테이너만 돌려준다. 클래스 인스턴스·리스트·dict에 담긴 텐서는 찾지만 C++ 쪽에만 있는 참조는 보지 못한다. 그래프의 saved tensor가 그 예이다. 이 방법은 무겁고 느리다. 디버깅에만 쓰고 학습 루프에 넣지 않는다.
 
 ### 6.5 `del` → `gc.collect()` → `torch.cuda.empty_cache()`의 의미
 
 1장의 결과를 단계별로 다시 그리면 다음과 같다.
 
 ![정리 단계별 allocated, reserved, 드라이버 기준 사용량](/assets/img/posts/python-memory-management-gc/cleanup-order.webp)
-_그림 4. 1장 실험의 단계별 메모리. del은 순환 때문에 효과가 없고, gc.collect()가 텐서를 해제해 allocated를 줄이며, empty_cache()가 캐싱 할당기의 블록을 드라이버에 돌려준다. (출처: 직접 작성)_
+_그림 4. 1장 실험의 단계별 메모리. del은 순환 때문에 효과가 없다. gc.collect()가 텐서를 해제해 allocated를 줄이고 empty_cache()가 캐싱 할당기의 블록을 드라이버에 돌려준다. (출처: 직접 작성)_
 
 세 단계는 서로 다른 층을 정리한다.
 
@@ -614,9 +614,9 @@ _그림 4. 1장 실험의 단계별 메모리. del은 순환 때문에 효과가
 | `gc.collect()` | 순환 쓰레기. 그 안의 텐서 storage가 캐싱 할당기로 돌아감 | allocated 2066 → 17 MiB |
 | `torch.cuda.empty_cache()` | 캐싱 할당기가 들고 있던 빈 블록을 `cudaFree` | reserved 2702 → 42 MiB |
 
-순서가 중요하다. `empty_cache()`는 아무 텐서도 쓰지 않는 블록만 돌려준다. `gc.collect()` 전에 부르면 순환에 묶인 텐서의 블록은 아직 사용 중이므로 그대로 남는다. `torch/cuda/memory.py`의 `empty_cache` docstring도 이 함수가 PyTorch가 쓸 수 있는 메모리를 늘리지 않는다고 적는다. 같은 프로세스 안에서 다음 텐서를 만들 때는 캐싱 할당기가 빈 블록을 재사용하므로 `empty_cache()`가 필요 없다. 다른 프로세스와 GPU를 나눠 쓰거나 `nvidia-smi`의 숫자를 맞춰야 할 때만 의미가 있다.
+순서가 중요하다. `empty_cache()`는 아무 텐서도 쓰지 않는 블록만 돌려준다. `gc.collect()` 전에 부르면 순환에 묶인 텐서의 블록은 아직 사용 중이므로 그대로 남는다. `torch/cuda/memory.py`의 `empty_cache` docstring에도 이 함수는 PyTorch가 쓸 수 있는 메모리를 늘리지 않는다고 적혀 있다. 같은 프로세스 안에서 다음 텐서를 만들 때는 캐싱 할당기가 빈 블록을 재사용하므로 `empty_cache()`가 필요 없다. 다른 프로세스와 GPU를 나눠 쓰거나 `nvidia-smi`의 숫자를 맞춰야 할 때만 의미가 있다.
 
-드라이버 기준 사용량은 `torch.cuda.mem_get_info()`로 읽은 GPU 전체 free 메모리의 변화이다. 실험은 실험실 잠금을 잡고 돌렸지만 화면 출력 등 다른 프로세스의 변화가 섞일 수 있다. allocated·reserved와 34 MiB 차이가 나는 이유는 이 글에서 따로 확인하지 않았다.
+드라이버 기준 사용량은 `torch.cuda.mem_get_info()`로 읽은 GPU 전체 free 메모리의 변화이다. 다른 실험과 겹치지 않게 돌렸지만 화면 출력 등 다른 프로세스의 변화가 섞일 수 있다. allocated·reserved와 34 MiB 차이가 나는 이유는 이 글에서 따로 확인하지 않았다.
 
 ## 7. pymalloc arena: 객체를 지워도 RSS가 줄지 않는 이유
 
@@ -651,7 +651,7 @@ print(f"bytearray 삭제    : {rss():7.1f} MiB")
 bytearray 삭제    :    20.4 MiB
 ```
 
-dict 200만 개 중 1000개마다 하나만 남겼더니 객체의 99.9%를 지웠는데도 RSS는 464.8 MiB에서 449.6 MiB로 3%만 줄었다. 살아남은 2000개가 여러 arena에 고르게 흩어져 있어서 거의 모든 arena에 살아 있는 블록이 하나 이상 남았기 때문이다. 빈 블록은 파이썬이 다음 작은 객체에 재사용하지만 운영체제에는 돌려주지 않는다. 나머지를 모두 지우자 21.4 MiB로 돌아왔다. 400 MiB `bytearray`는 pymalloc을 거치지 않으므로 지우자마자 RSS가 내려갔다.
+dict 200만 개 중 1000개마다 하나만 남기고 객체의 99.9%를 지웠는데도 RSS는 464.8 MiB에서 449.6 MiB로 3%만 줄었다. 살아남은 2000개가 여러 arena에 고르게 흩어져 있어서 거의 모든 arena에 살아 있는 블록이 하나 이상 남았기 때문이다. 빈 블록은 파이썬이 다음 작은 객체에 재사용하지만 운영체제에는 돌려주지 않는다. 나머지를 모두 지우자 21.4 MiB로 돌아왔다. 400 MiB `bytearray`는 pymalloc을 거치지 않으므로 지우자마자 RSS가 내려갔다.
 
 DataLoader worker나 전처리 단계에서 작은 객체(파일 경로 문자열, 라벨 dict)를 대량으로 만들고 일부만 남기면 같은 현상이 생긴다. 메모리 누수처럼 보이지만 파이썬 안에서는 재사용되는 공간이다. 정말 운영체제에 돌려줘야 한다면 그 작업을 별도 프로세스에서 하고 프로세스를 끝낸다.
 
@@ -672,7 +672,7 @@ GPU 메모리가 `del` 뒤에도 남을 때 확인할 순서이다.
 
 - `__del__` 대신 명시적인 `close()`나 컨텍스트 매니저(`with`)를 1순위로 둔다. 안전망으로는 `weakref.finalize`를 쓴다.
 - finalize 콜백에는 `self`, bound method, `self`를 캡처한 람다를 넘기지 않는다.
-- `__del__`을 꼭 써야 한다면 예외가 조용히 사라진다는 것, 순환 안에서 호출 순서가 정해지지 않는다는 것을 전제로 짠다.
+- `__del__`을 꼭 써야 한다면 예외가 조용히 사라진다는 것과 순환 안에서 호출 순서가 정해지지 않는다는 것을 전제로 짠다.
 - `gc.disable()`로 GC를 끄는 최적화를 했다면 순환이 생기는 지점에서 `gc.collect()`를 직접 부른다.
 - 자동 GC 정책은 Python 버전에 따라 다르다(3.12의 700, 3.13의 2000, 3.14.0~3.14.4의 증분 GC). GC 동작에 기대는 코드라면 버전을 고정하고 확인한다.
 

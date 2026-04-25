@@ -10,9 +10,9 @@ description: "순수 파이썬 CPU 작업은 GIL 때문에 스레드를 늘려�
 > - **다루는 API**: `threading`, `concurrent.futures.ThreadPoolExecutor`, `sys.getswitchinterval`, `sys._is_gil_enabled`, `sys._is_immortal`, `PYTHON_GIL`, `torch.set_num_threads`
 {: .prompt-tip }
 
-> 전처리 함수가 느려서 `ThreadPoolExecutor(max_workers=8)`로 감쌌다. 작업 관리자에는 CPU 하나만 바쁘게 돌고, 걸린 시간은 스레드 1개일 때와 같다. 같은 스레드 풀에서 `time.sleep`으로 기다리는 작업은 8스레드로 8배 가까이 빨라진다. 둘의 차이는 GIL(Global Interpreter Lock)이 언제 잡히고 언제 풀리는지에 있다.
+> 전처리 함수가 느려서 `ThreadPoolExecutor(max_workers=8)`로 감쌌다. 작업 관리자를 보면 CPU 하나만 바쁘게 돈다. 걸린 시간도 스레드 1개일 때와 같다. 같은 스레드 풀에서 `time.sleep`으로 기다리는 작업은 8스레드로 8배 가까이 빨라진다. 둘의 차이는 GIL(Global Interpreter Lock)이 언제 잡히고 언제 풀리는지에 있다.
 
-이 글은 GIL이 보호하는 대상과 해제 시점을 CPython 소스로 확인하고, PEP 703의 free-threaded 빌드가 GIL 없이 같은 것을 지키는 방법을 정리한다. 실측은 CPython 3.14.3 일반 빌드와 free-threaded 빌드(실행 파일 `python3.14t`)로 했다. free-threaded 빌드는 3.13에서 실험 단계로 처음 배포되었고, PEP 779에 따라 3.14부터 공식 지원 단계(phase II)가 되었다. 3.13t도 구조는 같지만 이 글의 수치는 모두 3.14t 기준이다.
+이 글은 GIL이 무엇을 보호하고 언제 풀리는지 CPython 소스로 확인하고, PEP 703의 free-threaded 빌드가 GIL 없이 같은 것을 어떻게 지키는지 정리한다. 실측은 CPython 3.14.3 일반 빌드와 free-threaded 빌드(실행 파일 `python3.14t`)로 했다. free-threaded 빌드는 3.13에서 실험 단계로 처음 배포되었고, PEP 779에 따라 3.14부터 공식 지원 단계(phase II)가 되었다. 3.13t도 구조는 같지만 이 글의 수치는 모두 3.14t 기준이다.
 
 ## 1. 문제 재현: 스레드를 늘려도 시간이 그대로이다
 
@@ -38,7 +38,7 @@ def run(total, t):
         return time.perf_counter() - t0
 ```
 
-측정 조건은 다음과 같다. 한 번 실행마다 새 프로세스를 띄우고, 작업량 1/8로 워밍업한 뒤 한 번 잰다. 빌드와 스레드 수를 번갈아 돌리며 조건마다 7회 반복하고 중앙값을 적는다. 다른 작업의 배경 부하가 한 조건에 몰리지 않게 하려는 배치이다.
+측정 조건은 다음과 같다. 실행할 때마다 새 프로세스를 띄우고 작업량 1/8로 워밍업한 뒤 한 번 잰다. 다른 작업의 배경 부하가 한 조건에 몰리지 않도록 빌드와 스레드 수를 번갈아 돌린다. 조건마다 7회 반복하고 중앙값을 적는다.
 
 ```text
 build      T=1          T=2          T=4          T=8          T=16        
@@ -53,7 +53,7 @@ build      T=1          T=2          T=4          T=8          T=16
 
 ### 2.1 참조 카운트
 
-CPython 객체는 모두 `PyObject` 헤더로 시작한다. 일반 빌드의 헤더는 참조 카운트 `ob_refcnt`와 타입 포인터 `ob_type` 두 필드, 16바이트이다(`Include/object.h`). 객체를 변수에 담거나 함수 인자로 넘길 때마다 `Py_INCREF`가 참조 카운트를 1 올리고, 0이 되면 즉시 해제한다. 3.14 일반 빌드의 `Py_INCREF`는 다음과 같다(`Include/refcount.h`에서 64비트 경로만 발췌).
+CPython 객체는 모두 `PyObject` 헤더로 시작한다. 일반 빌드의 헤더는 참조 카운트 `ob_refcnt`와 타입 포인터 `ob_type` 두 필드로 되어 있고 크기는 16바이트이다(`Include/object.h`). 객체를 변수에 담거나 함수 인자로 넘길 때마다 `Py_INCREF`가 참조 카운트를 1 올린다. 카운트가 0이 된 객체는 즉시 해제된다. 3.14 일반 빌드의 `Py_INCREF`는 다음과 같다(`Include/refcount.h`에서 64비트 경로만 발췌).
 
 ```c
 PY_UINT32_T cur_refcnt = op->ob_refcnt;
@@ -64,7 +64,7 @@ if (cur_refcnt >= _Py_IMMORTAL_INITIAL_REFCNT) {
 op->ob_refcnt = cur_refcnt + 1;
 ```
 
-읽고 더하고 쓰는 평범한 메모리 연산이다. 원자적(atomic) 명령이 아니다. 두 스레드가 같은 객체의 참조 카운트를 동시에 올리면 하나가 사라질 수 있다. 카운트가 실제보다 작아지면 아직 쓰는 객체가 해제되고, 커지면 메모리가 새어 나간다. 모든 `Py_INCREF`를 원자 연산으로 바꾸면 단일 스레드 코드가 크게 느려진다. CPython은 그 대신 "한 순간에 바이트코드를 실행하는 스레드는 하나"라는 규칙을 택했다. 그 규칙을 강제하는 락이 GIL이다. 참조 카운트뿐 아니라 `list`·`dict` 내부 상태, 할당기 pymalloc, 타입 캐시 같은 인터프리터 전역 상태도 같은 가정 위에 있다.
+읽고 더하고 쓰는 평범한 메모리 연산이고 원자적(atomic) 명령이 아니다. 두 스레드가 같은 객체의 참조 카운트를 동시에 올리면 한쪽이 올린 값이 사라질 수 있다. 카운트가 실제보다 작아지면 아직 쓰는 객체가 해제되고, 커지면 메모리가 새어 나간다. 모든 `Py_INCREF`를 원자 연산으로 바꾸면 단일 스레드 코드가 크게 느려진다. CPython은 그 대신 "한 순간에 바이트코드를 실행하는 스레드는 하나"라는 규칙을 택했다. 그 규칙을 강제하는 락이 GIL이다. 참조 카운트뿐 아니라 `list`·`dict` 내부 상태, 할당기 pymalloc, 타입 캐시 같은 인터프리터 전역 상태도 이 규칙을 전제로 한다.
 
 ### 2.2 switch interval: GIL을 넘기는 방식
 
@@ -79,7 +79,7 @@ COND_TIMED_WAIT(gil->cond, gil->mutex, interval, timed_out);
    to ask the GIL-holding thread to drop it. */
 ```
 
-이 `interval`이 switch interval이다. 기본값은 5ms이고 `sys.getswitchinterval()`로 읽는다. 요청을 받은 스레드는 eval loop가 eval breaker를 확인하는 지점(루프 뒤로 점프, 함수 호출 등)에서 GIL을 내려놓는다. 4스레드가 CPU 작업을 나누면 그림 1 위쪽처럼 5ms 단위로 차례를 돌 뿐이다. 총 실행 시간은 1스레드와 같고, 넘겨주는 비용만 더해진다.
+이 `interval`이 switch interval이다. 기본값은 5ms이고 `sys.getswitchinterval()`로 읽는다. 요청을 받은 스레드는 eval loop가 eval breaker를 확인하는 지점(루프 뒤로 점프, 함수 호출 등)에서 GIL을 내려놓는다. 4스레드가 CPU 작업을 나눠 맡아도 그림 1 위쪽처럼 5ms 단위로 차례를 돌 뿐이다. 총 실행 시간은 1스레드와 같고 GIL을 넘겨주는 비용만 더해진다.
 
 ![GIL 빌드와 free-threaded 빌드의 스레드 타임라인](/assets/img/posts/python-gil-free-threading/gil-timeline.webp)
 _그림 1. GIL 빌드에서는 스레드가 switch interval마다 차례로 바이트코드를 실행한다. free-threaded 빌드에서는 네 스레드가 동시에 실행된다. (출처: 직접 작성, 개념도)_
@@ -116,9 +116,9 @@ spin=1 1.52 1.62
 
 (3.14t의 switchinterval=0.0005 결과도 1.52ms로 같아 `...`로 줄였다.)
 
-혼자 돌 때 1ms 잠은 1.52ms 걸린다. CPU 스레드가 하나 끼면 일반 빌드에서는 15.58ms로 늘어난다. 깨어난 스레드가 GIL을 다시 얻어야 다음 바이트코드를 실행할 수 있기 때문이다. switch interval을 0.5ms로 줄이면 1.52ms로 돌아오고, free-threaded 빌드에서는 처음부터 차이가 없다.
+혼자 돌 때는 1ms를 자고 깨는 데 1.52ms가 걸린다. CPU 스레드가 하나 끼면 일반 빌드에서는 15.58ms로 늘어난다. 깨어난 스레드가 GIL을 다시 얻어야 다음 바이트코드를 실행할 수 있기 때문이다. switch interval을 0.5ms로 줄이면 1.52ms로 돌아온다. free-threaded 빌드에서는 처음부터 차이가 없다.
 
-결과가 15.58ms라는 점은 5ms 간격만으로 설명되지 않는다. switch interval을 바꿔 가며 같은 실험을 반복했다(3.14, CPU 스레드 1개).
+15.58ms라는 결과는 5ms 간격만으로 설명되지 않는다. switch interval을 바꿔 가며 같은 실험을 반복했다(3.14, CPU 스레드 1개).
 
 ```text
 ## latency vs switchinterval (3.14, ms: median p95)
@@ -141,11 +141,11 @@ spin=1 1.52 1.62
 | 10 ms | 15.58 ms | 16.10 ms |
 | 20 ms | 31.09 ms | 31.82 ms |
 
-지연은 1ms 아래에서는 사라지고, 1~10ms에서는 약 15.6ms, 20ms에서는 약 31ms로 계단처럼 움직인다. Windows의 `PyCOND_TIMEDWAIT`(`Python/condvar.h`)는 마이크로초를 `(DWORD)(us/1000)`으로 바꿔 밀리초 단위 `SleepConditionVariableSRW`에 넘긴다. 1ms 미만은 0ms가 되어 바로 시간 초과로 처리되고, 1ms 이상은 Windows 기본 타이머 주기(약 15.6ms)의 배수로 올림되는 것으로 보인다. 타이머 주기 부분은 측정값에서 거꾸로 추정한 해석이다. Linux는 `pthread_cond_timedwait`을 쓰므로 계단 폭이 다를 것이다. 어느 OS든 "CPU 작업 스레드가 하나라도 GIL을 쥐고 있으면 I/O 스레드의 응답이 switch interval 이상 늦어진다"는 구조는 같다.
+지연은 switch interval이 1ms 미만이면 사라지고, 1~10ms에서는 약 15.6ms, 20ms에서는 약 31ms로 계단처럼 움직인다. Windows의 `PyCOND_TIMEDWAIT`(`Python/condvar.h`)는 마이크로초를 `(DWORD)(us/1000)`으로 바꿔 밀리초 단위 `SleepConditionVariableSRW`에 넘긴다. 1ms 미만은 0ms가 되어 바로 시간 초과로 처리되고, 1ms 이상은 Windows 기본 타이머 주기(약 15.6ms)의 배수로 올림되는 것으로 보인다. 타이머 주기 부분은 측정값에서 거꾸로 추정한 해석이다. Linux는 `pthread_cond_timedwait`을 쓰므로 계단 폭이 다를 것이다. 어느 OS든 "CPU 작업 스레드가 하나라도 GIL을 쥐고 있으면 I/O 스레드의 응답이 switch interval 이상 늦어진다"는 구조는 같다.
 
 ### 2.3 GIL을 놓는 지점
 
-GIL은 바이트코드를 실행할 때만 필요하다. 파이썬 객체를 건드리지 않는 C 코드는 GIL을 놓고 실행해도 된다. C API는 이를 위해 매크로 한 쌍을 준다(`Include/ceval.h`의 주석).
+GIL은 바이트코드를 실행할 때만 필요하다. 파이썬 객체를 건드리지 않는 C 코드는 GIL을 놓고 실행해도 된다. C API에는 이때 쓰는 매크로 한 쌍이 있다(`Include/ceval.h`의 주석).
 
 ```c
 Py_BEGIN_ALLOW_THREADS
@@ -205,7 +205,7 @@ sleep_io  T=1:0.654s(x1.00)  T=2:0.329s(x1.99)  T=4:0.164s(x3.99)  T=8:0.083s(x7
 
 같은 GIL 빌드에서 `time.sleep`은 8스레드로 7.92배, torch 행렬곱은 4.67배 빨라진다. 순수 파이썬 루프는 오히려 느려진다(0.85배). 행렬곱이 8배에 못 미치는 것은 스레드마다 인자 파싱·결과 텐서 생성처럼 GIL을 잡는 구간이 남고, 8코어가 메모리 대역폭을 나눠 쓰기 때문으로 보인다.
 
-이 실험에서 함정 하나를 만났다. 처음에는 `torch.set_num_threads(1)`을 메인 스레드에서만 불렀고, 행렬곱이 스레드 수와 상관없이 빨랐다. worker 스레드 안에서 행렬곱 한 번에 걸리는 시간을 직접 쟀다.
+이 실험에서 함정 하나를 만났다. 처음에는 `torch.set_num_threads(1)`을 메인 스레드에서만 불렀는데, 행렬곱이 스레드 수와 상관없이 빨랐다. worker 스레드 안에서 행렬곱 한 번에 걸리는 시간을 직접 쟀다.
 
 ```python
 # omp_check.py (발췌)
@@ -226,15 +226,15 @@ new thread              : 0.631 ms/matmul
 new thread + set_num(1) : 2.248 ms/matmul
 ```
 
-메인 스레드에서 1스레드로 묶은 행렬곱은 2.2ms이다. 새로 만든 파이썬 스레드에서는 0.63ms로, 다시 여러 코어를 쓴다. 이 빌드(Windows, MSVC OpenMP)에서는 OpenMP 스레드 수 설정이 그것을 호출한 스레드에만 적용되는 것으로 보인다. 파이썬 스레드마다 torch 연산을 돌린다면 스레드 안에서 `torch.set_num_threads`를 다시 불러야 코어를 과하게 나눠 쓰지(oversubscription) 않는다.
+메인 스레드에서 1스레드로 묶은 행렬곱은 2.2ms이다. 새로 만든 파이썬 스레드에서는 다시 여러 코어를 써서 0.63ms가 걸린다. 이 빌드(Windows, MSVC OpenMP)에서는 OpenMP 스레드 수 설정이 호출한 스레드에만 적용되는 것으로 보인다. 파이썬 스레드마다 torch 연산을 돌린다면 스레드 안에서 `torch.set_num_threads`를 다시 불러야 코어를 과하게 나눠 쓰지(oversubscription) 않는다.
 
 ## 3. PEP 703: GIL 없이 참조 카운트를 지키는 방법
 
-PEP 703(Making the Global Interpreter Lock Optional in CPython)은 GIL을 빼되 단일 스레드 성능을 크게 잃지 않는 설계를 제안했다. 동기로 든 사례에 PyTorch가 있다. PEP는 PyTorch에서 "Python is commonly used to orchestrate ~8 GPUs and ~64 CPU threads"라는 Zachary DeVito의 말을 인용한다. 핵심 장치는 다섯 가지이다.
+PEP 703(Making the Global Interpreter Lock Optional in CPython)은 GIL을 빼되 단일 스레드 성능을 크게 잃지 않는 설계를 제안했다. 동기로 든 사례에는 PyTorch도 있다. PEP는 PyTorch에서 "Python is commonly used to orchestrate ~8 GPUs and ~64 CPU threads"라는 Zachary DeVito의 말을 인용한다. 핵심 장치는 다섯 가지이다.
 
 ### 3.1 biased reference counting
 
-**biased reference counting**(BRC)은 객체를 만든 스레드를 그 객체의 소유자로 정하고, 소유 스레드의 카운트와 다른 스레드의 카운트를 따로 둔다. PEP 703에 따르면 2018년 Choi·Shull·Torrellas가 처음 제안한 기법이다. 대부분의 객체는 만든 스레드 안에서만 쓰인다는 관찰에 기댄다. 3.14t의 `PyObject` 헤더는 그래서 32바이트로 커졌다.
+**biased reference counting**(BRC)은 객체를 만든 스레드를 그 객체의 소유자로 정하고, 소유 스레드의 카운트와 다른 스레드의 카운트를 따로 둔다. PEP 703에 따르면 2018년 Choi·Shull·Torrellas가 처음 제안한 기법이다. 대부분의 객체는 만든 스레드 안에서만 쓰인다는 관찰에 기댄다. 소유 스레드 id와 두 갈래 카운트 등을 담느라 3.14t의 `PyObject` 헤더는 32바이트로 커졌다.
 
 ```c
 // Include/object.h, Py_GIL_DISABLED일 때
@@ -269,7 +269,7 @@ else {
 }
 ```
 
-소유 스레드는 `ob_ref_local`에 평범한 저장(relaxed store)을 한다. 다른 스레드만 `ob_ref_shared`에 원자적 덧셈(`lock xadd`)을 한다. 객체 크기가 늘어난 것은 파이썬에서도 보인다.
+소유 스레드는 `ob_ref_local`에 평범하게 저장한다(relaxed store). 다른 스레드만 `ob_ref_shared`에 원자적으로 더한다(`lock xadd`). 객체 크기가 늘어난 것은 파이썬에서도 확인할 수 있다.
 
 ```python
 # sizes.py
@@ -283,11 +283,11 @@ print(sys.version.split()[0], "gil" if sys._is_gil_enabled() else "nogil",
 3.14.3 nogil object() 32 int 10**30 56 [] 56
 ```
 
-`object()`는 16바이트에서 32바이트, 큰 정수는 40바이트에서 56바이트가 된다. 빈 리스트는 56바이트로 같다. 일반 빌드의 GC 대상 객체는 헤더 앞에 16바이트짜리 GC 연결 정보를 따로 붙이는데, free-threaded 빌드는 이 정보를 `ob_tid`·`ob_gc_bits` 자리에 넣기 때문으로 보인다(`ob_tid` 주석: "It is also used by the GC").
+`object()`는 16바이트에서 32바이트, 큰 정수는 40바이트에서 56바이트가 된다. 빈 리스트는 56바이트로 같다. 일반 빌드는 GC 대상 객체의 헤더 앞에 16바이트짜리 GC 연결 정보를 따로 붙이는데, free-threaded 빌드는 이 정보를 `ob_tid`·`ob_gc_bits` 자리에 넣기 때문으로 보인다(`ob_tid` 주석: "It is also used by the GC").
 
 ### 3.2 immortal 객체
 
-`None`, `True`, 작은 정수, 정적 타입 객체는 모든 스레드가 끊임없이 참조한다. 이들의 카운트를 원자적으로 올리면 그 캐시 라인 하나를 모든 코어가 두고 다툰다. PEP 683과 PEP 703은 이런 객체를 **immortal**로 표시하고 참조 카운트를 아예 바꾸지 않는다. free-threaded 빌드는 `ob_ref_local`을 `UINT32_MAX`로 두어 표시하고, 위 코드의 `new_local == 0` 분기가 그 경우이다.
+`None`, `True`, 작은 정수, 정적 타입 객체는 모든 스레드가 끊임없이 참조한다. 이 객체들의 카운트를 원자적으로 올리면 모든 코어가 캐시 라인 하나를 두고 다툰다. PEP 683과 PEP 703은 이런 객체를 **immortal**로 표시하고 참조 카운트를 아예 바꾸지 않는다. free-threaded 빌드는 `ob_ref_local`을 `UINT32_MAX`로 두어 immortal임을 표시한다. 위 코드의 `new_local == 0` 분기가 이 경우이다.
 
 ```python
 # envcheck.py (발췌)
@@ -315,7 +315,7 @@ getrefcount(object()) = 2
 
 ### 3.5 mimalloc과 QSBR
 
-일반 빌드의 할당기 pymalloc은 GIL을 전제로 한다. free-threaded 빌드는 스레드 안전한 범용 할당기 mimalloc으로 바꿨다. `list`·`dict`는 락 없이 읽는 경로(optimistic read)를 두기 때문에, 다른 스레드가 읽는 중일 수 있는 메모리를 바로 돌려줄 수 없다. 이런 메모리는 모든 스레드가 안전 지점을 지날 때까지 해제를 미룬다. 3.14 free-threading 문서는 이를 QSBR(quiescent state-based reclamation)이라 부르고, 메모리 사용이 늘어나는 원인 중 하나로 든다.
+일반 빌드의 할당기 pymalloc은 GIL을 전제로 한다. free-threaded 빌드는 이를 스레드 안전한 범용 할당기 mimalloc으로 바꿨다. `list`·`dict`는 락 없이 읽는 경로(optimistic read)를 두기 때문에, 다른 스레드가 읽는 중일 수 있는 메모리를 바로 돌려줄 수 없다. 이런 메모리는 모든 스레드가 안전 지점을 지날 때까지 해제를 미룬다. 3.14 free-threading 문서는 이를 QSBR(quiescent state-based reclamation)이라 부르고, 메모리 사용이 늘어나는 원인 중 하나로 든다.
 
 ## 4. 같은 벤치마크를 3.14t에서
 
@@ -362,13 +362,13 @@ _그림 3. 총 작업량을 고정한 순수 파이썬 루프. free-threaded 빌
 | 8 | 0.541 s | 0.094 s | 5.79배 | 0.573 s |
 | 16 | 0.549 s | **0.065 s** | **8.37배** | 0.572 s |
 
-8스레드에서 5.79배로 물리 코어 8개의 이상값(8배)에 못 미친다. 16스레드에서는 SMT(코어당 하드웨어 스레드 2개) 덕분에 8.37배까지 오른다. 이 실험은 스레드끼리 공유하는 객체가 거의 없는 경우이다. 공유가 생기면 결과가 달라진다(5.2절).
+8스레드에서는 5.79배로, 물리 코어 8개의 이론상 최대(8배)에 못 미친다. 16스레드에서는 SMT(코어당 하드웨어 스레드 2개) 덕분에 8.37배까지 오른다. 이 실험은 스레드끼리 공유하는 객체가 거의 없는 경우이다. 공유가 생기면 결과가 달라진다(5.2절).
 
 ## 5. 무엇이 비싸지는가
 
 ### 5.1 단일 스레드 오버헤드
 
-스레드를 하나만 쓰는 코드는 free-threaded 빌드에서 손해를 본다. 헤더가 커지고, 참조 카운트에 소유 스레드 확인이 붙고, `dict`·`list` 연산에 락이 붙는다. 3.14 free-threading HOWTO는 pyperformance 평균 오버헤드를 macOS aarch64 약 1%, x86-64 Linux 약 8%로 적는다. PEP 779는 phase II 조건으로 단일 스레드 성능 저하 15% 이내, 메모리 증가 20% 이내를 두었다.
+스레드를 하나만 쓰는 코드는 free-threaded 빌드에서 손해를 본다. 헤더가 커지고 참조 카운트에 소유 스레드 확인이 붙는다. `dict`·`list` 연산에는 락도 붙는다. 3.14 free-threading HOWTO는 pyperformance 평균 오버헤드를 macOS aarch64 약 1%, x86-64 Linux 약 8%로 적는다. PEP 779는 phase II 조건으로 단일 스레드 성능 저하 15% 이내, 메모리 증가 20% 이내를 두었다.
 
 여기서는 작은 함수 6개를 각각 7회 돌려 중앙값을 비교했다(ms, 단일 스레드).
 
@@ -393,9 +393,9 @@ def list_alloc(n=300_000):
 | 작은 리스트 생성 `list_alloc` | 52.6 | 28.9 | 0.55 | 33.6 |
 | 문자열 join `str_join` | 31.2 | 28.1 | 0.90 | 29.0 |
 
-정수 루프와 함수 호출은 4~8% 느리다. 인스턴스 속성 읽기·쓰기는 25% 느리다. 반대로 작은 리스트를 대량으로 만드는 `list_alloc`은 free-threaded 빌드가 45% 빠르다. 할당기가 pymalloc에서 mimalloc으로 바뀌고 GC 대상 객체마다 붙던 16바이트 머리 정보가 사라진 영향으로 보이지만, 이 실험만으로 원인을 나누지는 못했다. 마이크로벤치마크 6개는 pyperformance 평균을 대신하지 않는다. "워크로드에 따라 -45%부터 +25%까지 갈린다" 정도로 읽어야 한다.
+정수 루프와 함수 호출은 4~8% 느리다. 인스턴스 속성 읽기·쓰기는 25% 느리다. 반대로 작은 리스트를 대량으로 만드는 `list_alloc`은 free-threaded 빌드가 45% 빠르다. 할당기가 pymalloc에서 mimalloc으로 바뀌고 GC 대상 객체마다 붙던 16바이트 GC 연결 정보가 사라진 영향으로 보이지만, 이 실험만으로 어느 쪽 영향인지 가려내지는 못했다. 마이크로벤치마크 6개는 pyperformance 평균을 대신하지 못한다. "워크로드에 따라 -45%부터 +25%까지 갈린다" 정도로 읽어야 한다.
 
-`PYTHON_GIL=1`로 GIL을 켠 3.14t는 단일 스레드에서 3.14t와 비슷하다. GIL을 켜도 객체 헤더와 할당기는 free-threaded 빌드의 것을 그대로 쓰기 때문이다. GIL을 켜서 일반 빌드의 단일 스레드 성능을 되찾을 수는 없다.
+`PYTHON_GIL=1`로 GIL을 켠 3.14t는 단일 스레드에서 3.14t와 비슷하다. GIL을 켜도 객체 헤더와 할당기는 free-threaded 빌드의 것을 그대로 쓰기 때문이다. GIL을 켠다고 일반 빌드의 단일 스레드 성능이 돌아오지는 않는다.
 
 ### 5.2 같은 객체를 여러 스레드가 건드릴 때
 
@@ -439,7 +439,7 @@ _그림 4. 3.14t에서 8스레드가 같은 객체 하나를 갱신하면 1스�
 | 리스트 `append` | 76.7 ms | **25.8 ms** | 351.0 ms |
 | 속성 `+= 1` | 81.7 ms | **17.4 ms** | 950.3 ms |
 
-각자 객체를 쓰면 8스레드에서 2.8~4.2배 빨라진다. 같은 객체 하나를 쓰면 1스레드보다 4.6배(`append`)에서 11.6배(속성 갱신) 느려진다. 일반 빌드는 어느 경우든 1스레드와 비슷하다. 공유 객체 쪽 원인은 이렇게 해석한다. 소유하지 않은 스레드는 `ob_ref_shared`를 원자적으로 고치고, `list.append`는 그 리스트의 `ob_mutex`를 잡는다. 같은 캐시 라인을 8코어가 번갈아 독점하려 하므로 코어 사이에서 캐시 라인이 계속 오간다. 실제 병목이 참조 카운트와 락 중 어느 쪽인지는 이 실험으로 나누지 못했다.
+각자 객체를 쓰면 8스레드에서 2.8~4.2배 빨라진다. 같은 객체 하나를 쓰면 1스레드보다 4.6배(`append`)에서 11.6배(속성 갱신) 느려진다. 일반 빌드는 어느 경우든 1스레드와 비슷하다. free-threaded 빌드에서 공유 객체가 느린 것은 캐시 라인 경합 때문으로 보인다. 소유하지 않은 스레드는 `ob_ref_shared`를 원자적으로 고치고, `list.append`는 그 리스트의 `ob_mutex`를 잡는다. 같은 캐시 라인을 8코어가 번갈아 독점하려 하므로 코어 사이에서 캐시 라인이 계속 오간다. 실제 병목이 참조 카운트와 락 중 어느 쪽인지는 이 실험으로 가려내지 못했다.
 
 실전에서는 스레드마다 결과를 지역 리스트에 모은 뒤 마지막에 합치거나, `queue.Queue`처럼 경합을 전제로 만든 자료 구조를 쓴다. 이 습관은 GIL 빌드에서도 손해가 없다.
 
@@ -469,7 +469,7 @@ dis.dis(inc)
               RETURN_VALUE
 ```
 
-`LOAD_ATTR`와 `STORE_ATTR` 사이에 다른 스레드가 끼면 갱신 하나가 사라진다. 8스레드가 100만 번씩 더해 보았다.
+`LOAD_ATTR`와 `STORE_ATTR` 사이에 다른 스레드가 끼어들면 갱신 하나가 사라진다. 8스레드가 100만 번씩 더해 보았다.
 
 ```python
 # race.py (발췌)
@@ -489,19 +489,19 @@ gil=False no lock: expected=8,000,000 got=1,852,313
 gil=False lock   : expected=8,000,000 got=8,000,000
 ```
 
-free-threaded 빌드에서는 800만 번 중 185만 번만 남았다. 일반 빌드는 이번 실행에서 정확한 값을 냈다. 그렇다고 GIL 빌드가 이 코드를 보호한다는 뜻은 아니다. CPython eval loop는 GIL 양보 요청을 함수 진입·루프 뒤로 점프 같은 지점에서만 확인하므로, `LOAD_ATTR`와 `STORE_ATTR` 사이에서 스레드가 바뀌는 일이 드물 뿐이다. 언제 양보하는지는 CPython 구현의 세부이고 언어가 보장하지 않는다. GIL 빌드에서 우연히 맞던 코드가 free-threaded 빌드에서 바로 틀리기 시작한다. 공유 상태를 바꾸는 코드에는 두 빌드 모두 `threading.Lock`이 필요하다.
+free-threaded 빌드에서는 800만 번 중 185만 번만 남았다. 일반 빌드는 이번 실행에서 정확한 값을 냈다. 그렇다고 GIL 빌드가 이 코드를 보호한다는 뜻은 아니다. CPython eval loop는 GIL 양보 요청을 함수 진입·루프 뒤로 점프 같은 지점에서만 확인하므로, `LOAD_ATTR`와 `STORE_ATTR` 사이에서 스레드가 바뀌는 일이 드물 뿐이다. 언제 양보하는지는 CPython의 구현 세부 사항이고 언어가 보장하지 않는다. GIL 빌드에서 우연히 맞던 코드가 free-threaded 빌드에서 바로 틀리기 시작한다. 공유 상태를 바꾸는 코드에는 두 빌드 모두 `threading.Lock`이 필요하다.
 
 ## 6. PyTorch와의 관계
 
 ### 6.1 학습 루프는 원래 GIL을 크게 타지 않는다
 
-2.3절에서 본 대로 torch 연산은 커널을 실행하는 동안 GIL을 놓는다. GPU 학습 루프에서 파이썬 스레드가 하는 일은 커널을 큐에 넣고 다음 줄로 가는 것이다. 이 시간에도 GIL은 필요하지만, 메인 스레드 하나만 돌면 다툴 상대가 없다. 그래서 단일 프로세스 학습 루프를 free-threaded 빌드로 옮겨도 빨라질 부분이 거의 없다. 오히려 5.1절의 단일 스레드 오버헤드만 생길 수 있다.
+2.3절에서 본 대로 torch 연산은 커널을 실행하는 동안 GIL을 놓는다. GPU 학습 루프에서 파이썬 스레드가 하는 일은 커널을 큐에 넣고 다음 줄로 가는 것이다. 이때도 GIL은 필요하지만, 메인 스레드 하나만 돌면 다툴 상대가 없다. 그래서 단일 프로세스 학습 루프를 free-threaded 빌드로 옮겨도 빨라질 부분이 거의 없다. 오히려 5.1절의 단일 스레드 오버헤드만 생길 수 있다.
 
 ### 6.2 수혜가 큰 곳
 
-GIL이 실제로 병목이 되는 곳은 파이썬 코드를 여러 갈래로 동시에 돌려야 하는 쪽이다.
+GIL은 파이썬 코드를 여러 갈래로 동시에 돌려야 할 때 실제로 병목이 된다.
 
-- **데이터 전처리**: 이미지 디코딩 후 파이썬으로 짠 증강·토크나이즈·샘플 조립. 지금은 `DataLoader(num_workers=N)`이 프로세스를 띄워 GIL을 피한다. 프로세스는 데이터셋을 pickle로 넘기고 공유 메모리로 텐서를 돌려받는 비용이 있다([다음 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})). free-threaded 빌드라면 같은 일을 스레드로 하며 메모리를 그대로 공유할 수 있다.
+- **데이터 전처리**: 이미지 디코딩 후 파이썬으로 짠 증강·토크나이즈·샘플 조립. 지금은 `DataLoader(num_workers=N)`이 프로세스를 띄워 GIL을 피한다. 대신 데이터셋을 pickle로 넘기고 공유 메모리로 텐서를 돌려받는 비용이 든다([다음 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})). free-threaded 빌드라면 같은 일을 스레드로 하면서 메모리를 그대로 공유할 수 있다.
 - **추론 서버**: 요청마다 파이썬 전·후처리를 하고 모델을 호출하는 서버. GIL 빌드에서는 전처리 스레드끼리 GIL을 두고 다퉈 2.2절의 꼬리 지연(tail latency)이 생긴다.
 - **여러 GPU를 한 프로세스에서 다루는 코드**: PEP 703이 인용한 "~8 GPUs and ~64 CPU threads" 상황이다. GPU마다 파이썬 스레드를 두면 커널을 큐에 넣는 파이썬 코드가 GIL을 두고 다툰다.
 
@@ -516,7 +516,7 @@ PyTorch 쪽 지원은 아직 바뀌는 중이다. 공식 자료에서 확인한 
 
 C 확장 쪽에서는 `torch/csrc/Module.cpp`가 free-threaded 빌드에서 `PyUnstable_Module_SetGIL(module, Py_MOD_GIL_NOT_USED)`를 호출한다. 이 표시가 있어야 4장에서 본 "GIL 자동 재활성화"가 일어나지 않는다. `torch._dynamo`의 C 모듈들도 같은 호출을 한다.
 
-이 글의 실험 환경은 공용 venv의 torch 버전(2.11.0, Python 3.12)을 고정해 두었다. 그래서 3.14t에 torch를 설치해 학습·DataLoader를 스레드로 돌리는 실험은 하지 못했다. 위의 지원 현황은 측정이 아니라 공식 문서 인용이다.
+이 글의 torch 실험은 버전(2.11.0, Python 3.12)을 고정해 둔 공용 venv에서 했다. 그래서 3.14t에 torch를 설치해 학습·DataLoader를 스레드로 돌리는 실험은 하지 못했다. 위의 지원 현황은 측정하지 않고 공식 문서에서 인용했다.
 
 ## 7. 함정과 체크리스트
 
@@ -531,10 +531,10 @@ C 확장 쪽에서는 `torch/csrc/Module.cpp`가 free-threaded 빌드에서 `PyU
 ## 8. 정리
 
 - GIL은 참조 카운트와 인터프리터 내부 상태를 지키려고 "한 순간에 바이트코드를 실행하는 스레드는 하나"를 강제한다. 순수 파이썬 CPU 작업은 스레드를 16개로 늘려도 0.54~0.58초로 그대로였다.
-- GIL은 switch interval(기본 5ms)마다 넘겨지고, I/O·`time.sleep`·torch 커널처럼 `Py_BEGIN_ALLOW_THREADS`나 `gil_scoped_release` 안의 C 코드는 GIL 없이 돈다.
+- GIL은 switch interval(기본 5ms)마다 다른 스레드로 넘어간다. I/O·`time.sleep`·torch 커널처럼 `Py_BEGIN_ALLOW_THREADS`나 `gil_scoped_release` 안의 C 코드는 GIL 없이 돈다.
 - PEP 703의 free-threaded 빌드는 biased reference counting, immortal 객체, deferred reference counting, 객체별 락, mimalloc으로 GIL을 대신한다. 같은 루프가 8스레드 5.79배, 16스레드 8.37배 빨라졌다.
 - 대가는 단일 스레드 오버헤드(이 환경의 마이크로벤치마크 기준 -45%~+25%), 객체 크기 증가(`object()` 16 → 32바이트), 공유 객체 경합(최대 11.6배 느려짐)이다. 경쟁 조건은 오히려 더 쉽게 드러난다.
-- PyTorch 학습 루프는 커널이 원래 GIL을 놓기 때문에 영향이 작다. 수혜는 전처리·추론 서버·다중 GPU 제어처럼 파이썬 코드가 여러 갈래로 도는 곳에 있다.
+- PyTorch 학습 루프는 커널이 원래 GIL을 놓기 때문에 영향이 작다. 이득을 보는 쪽은 전처리·추론 서버·다중 GPU 제어처럼 파이썬 코드가 여러 갈래로 도는 곳이다.
 
 GIL을 피하는 기존 방법은 프로세스를 여러 개 띄우는 것이다. 다음 글 [multiprocessing의 fork·spawn·forkserver]({% post_url 2025-03-06-python-multiprocessing-start-methods %})에서 프로세스를 만드는 세 가지 방식과 DataLoader worker가 멈추는 이유를 다룬다.
 
