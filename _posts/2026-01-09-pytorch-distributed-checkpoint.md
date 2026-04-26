@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] 분산 체크포인트(torch.distributed.checkpoint): rank 수가 바뀌어도 복원하기"
 date: 2026-01-09 22:03:00 +0900
+last_modified_at: 2026-04-26 20:05:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, checkpoint, dcp, fsdp2, dtensor, resharding, gloo]
 math: true

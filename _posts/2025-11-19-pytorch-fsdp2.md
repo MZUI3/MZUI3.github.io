@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] FSDP와 FSDP2(fully_shard): 층 단위 all-gather와 DTensor 샤딩"
 date: 2025-11-19 21:45:00 +0900
+last_modified_at: 2026-04-26 20:05:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, fsdp, fsdp2, fully-shard, dtensor, zero, mixed-precision, gloo]
 math: true

@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] DeepSpeed, FSDP, Accelerate 비교: 무엇을 언제 쓰나"
 date: 2025-12-11 19:42:00 +0900
+last_modified_at: 2026-04-26 20:05:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, deepspeed, fsdp, fsdp2, accelerate, zero, data-parallel]
 description: "DeepSpeed, FSDP, Accelerate는 같은 층위의 도구가 아니다. Accelerate는 실행·설정 래퍼이고, FSDP는 PyTorch 내장 샤딩이며, DeepSpeed는 ZeRO·offload·자체 엔진을 가진 별도 라이브러리이다. 같은 학습 루프를 세 방식으로 바꾸고 Accelerate를 Gloo로 실제 실행해 백엔드가 어떻게 골라지는지 소스와 함께 확인한다."

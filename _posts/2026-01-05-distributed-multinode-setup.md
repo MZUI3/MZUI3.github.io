@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] 멀티노드 학습 환경 구성: MASTER_ADDR, rendezvous, SLURM 연동"
 date: 2026-01-05 20:20:00 +0900
+last_modified_at: 2026-04-26 20:05:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, torchrun, rendezvous, multi-node, slurm, elastic, gloo]
 description: "서버 2대로 학습을 늘릴 때 torchrun에 어떤 값을 넣어야 하는지 정리한다. 한 컴퓨터에서 torchrun 두 개를 노드 2대처럼 띄워 static rendezvous와 c10d rendezvous가 rank와 MASTER_ADDR을 정하는 방식을 확인하고, 연결 실패 증상, SLURM sbatch 스크립트, 노드 장애 뒤 elastic 재시작까지 다룬다."

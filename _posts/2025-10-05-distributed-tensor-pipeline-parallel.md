@@ -1,6 +1,7 @@
 ---
 title: "[Distributed] Tensor Parallel과 Pipeline Parallel: Megatron-LM 방식 이해하기"
 date: 2025-10-05 13:15:00 +0900
+last_modified_at: 2026-04-26 20:05:00 +0900
 categories: [PyTorch, Distributed]
 tags: [pytorch, distributed, tensor-parallel, pipeline-parallel, megatron-lm, dtensor, device-mesh, gpipe]
 description: "한 층이 GPU 한 장에 안 들어가거나 층이 너무 많을 때 모델 자체를 나누는 Tensor Parallel과 Pipeline Parallel을 Megatron-LM의 분할 규칙, GPipe·1F1B 스케줄, Gloo 2·4프로세스 실습으로 정리한다."
