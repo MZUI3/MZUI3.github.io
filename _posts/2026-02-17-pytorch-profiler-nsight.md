@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] PyTorch Profiler와 Nsight Systems: GPU 병목 찾기"
 date: 2026-02-17 21:52:00 +0900
+last_modified_at: 2026-05-03 20:59:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, profiler, cuda, nsight-systems, nvtx, performance, torch-compile, dataloader]
 description: "torch.profiler의 schedule·key_averages·chrome trace로 GPU가 노는 구간을 찾고, 병목 3가지를 넣은 학습 루프를 한 단계씩 고쳐 step 시간을 135ms에서 34.5ms로 줄인다. Nsight Systems는 NVTX와 nsys 명령을 문서 기준으로 정리한다."

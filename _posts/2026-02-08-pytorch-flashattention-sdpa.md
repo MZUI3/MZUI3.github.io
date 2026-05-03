@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] FlashAttention과 scaled_dot_product_attention: online softmax 원리와 백엔드 선택"
 date: 2026-02-08 16:01:00 +0900
+last_modified_at: 2026-05-03 20:59:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, flashattention, attention, sdpa, cuda, memory, flexattention, online-softmax]
 description: "attention 메모리가 시퀀스 길이의 제곱으로 늘지 않게 하는 online softmax와 타일링을 직접 구현해 확인하고, F.scaled_dot_product_attention이 FLASH·EFFICIENT·cuDNN·MATH 백엔드 가운데 무엇을 고르는지 RTX 3060에서 측정한다."

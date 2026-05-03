@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] CUDA Graphs: 커널 실행 오버헤드 줄이기"
 date: 2026-02-04 23:50:00 +0900
+last_modified_at: 2026-05-03 20:59:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, cuda, cuda-graphs, launch-overhead, torch-compile, reduce-overhead, performance, gpu]
 description: "작은 커널이 많아 GPU가 CPU의 launch를 기다리는 상황을 재현하고, torch.cuda.graph와 make_graphed_callables로 커널 묶음을 한 번에 띄운다. 정적 입력·출력, 동기화·동적 shape·난수 제약, 학습 스텝 전체 캡처, torch.compile reduce-overhead의 cudagraph trees를 실험으로 확인한다."

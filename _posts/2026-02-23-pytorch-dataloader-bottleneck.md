@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] DataLoader 병목 해결: prefetch, persistent workers, WebDataset·FFCV"
 date: 2026-02-23 22:08:00 +0900
+last_modified_at: 2026-05-03 20:59:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, dataloader, num-workers, persistent-workers, prefetch-factor, webdataset, ffcv, nvjpeg, data-pipeline]
 description: "GPU가 데이터를 기다리는지 처리량 분리 측정과 프로파일러로 판단하고, worker 구조와 인자, Windows spawn의 worker 시작 비용, 디코딩 비용 줄이기, WebDataset tar 샤드, GPU prefetcher 결합을 합성 JPEG 3000장으로 측정한다."
