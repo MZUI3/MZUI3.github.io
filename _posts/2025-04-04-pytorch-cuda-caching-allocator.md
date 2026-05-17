@@ -115,7 +115,7 @@ for _ in range(10):
 [캐싱 끔] 행렬곱 20개 큐잉:  418.52 ms, 이어진 synchronize:    0.05 ms, 합  418.56 ms
 ```
 
-워밍업 20회 뒤 200회를 반복해 중앙값을 구했고, 시간은 CPU 쪽 `time.perf_counter`로 쟀다. 할당과 해제는 GPU 커널이 아니라 호스트에서 일어나는 작업이기 때문이다. 결과를 표로 정리한다.
+`empty`+`del`은 워밍업 20회 뒤 200회, 행렬곱은 워밍업 3회 뒤 10회를 반복해 중앙값을 구했고, 시간은 CPU 쪽 `time.perf_counter`로 쟀다. 할당과 해제는 GPU 커널이 아니라 호스트에서 일어나는 작업이기 때문이다. 결과를 표로 정리한다.
 
 | 작업 | 캐싱 켬 | 캐싱 끔 | 배율 |
 |---|---|---|---|
@@ -127,7 +127,7 @@ for _ in range(10):
 
 두 가지를 읽을 수 있다.
 
-첫째, 캐시에서 블록을 꺼내고 돌려주는 데는 크기와 상관없이 약 3 μs가 든다. `cudaMalloc`·`cudaFree`는 작은 크기에서도 약 0.27 ms가 들었고, 크기에 비례해 늘어 512 MiB에서는 15 ms를 넘었다.
+첫째, 캐시에서 블록을 꺼내고 돌려주는 데는 크기와 상관없이 약 3 μs가 든다. `cudaMalloc`·`cudaFree`는 작은 크기에서도 약 0.27 ms가 들었고, 크기가 커지면 늘어 512 MiB에서는 15 ms를 넘었다.
 
 둘째, 캐싱을 끄면 비동기 실행이 깨진다. 캐싱을 켰을 때 4096×4096 행렬곱 20개는 0.82 ms 만에 큐에 들어갔고, CPU는 `synchronize()`에서 GPU가 끝나기를 377 ms 기다렸다. 캐싱을 끄자 큐에 넣는 데 418 ms가 걸렸고, `synchronize()`는 0.05 ms 만에 끝났다. `C = A @ B`를 반복할 때마다 이전 `C`가 해제되는데, 이때 부르는 `cudaFree`가 앞선 GPU 작업이 끝날 때까지 CPU를 붙잡았다고 해석할 수 있다. CPU가 GPU보다 앞서 커널을 쌓아 두는 구조가 무너지면 데이터 로딩·커널 발행과 GPU 연산이 겹치지 못한다. 비동기 실행 자체는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 글에서 다룬다.
 
@@ -279,7 +279,7 @@ A4 60MiB 추가                allocated     90.0 | reserved    100.0 | max_allo
 
 30 MiB와 60 MiB는 새 `cudaMalloc` 없이 100 MiB 세그먼트 하나를 쪼개 썼다. reserved와 `nvidia-smi`는 100 MiB 그대로이다. 남은 10 MiB 블록은 `inactive`(비어 있는 캐시 블록) 상태이다. 이 실험의 `smi` 열이 시작부터 810 MiB인 것은 다른 프로그램이 쓰는 몫 때문이다. 증가량만 의미가 있다.
 
-`malloc` 전체 흐름을 그림 2에 정리한다. `cudaMalloc`이 실패해도 바로 OOM을 내지 않고 캐시를 비우며 두 번 더 시도한다. 이 재시도 횟수는 `memory_stats()`의 `num_alloc_retries`로 셀 수 있다.
+`malloc` 전체 흐름을 그림 2에 정리한다. `cudaMalloc`이 실패해도 바로 OOM을 내지 않고 캐시를 비우며 최대 두 번 더 시도한다. `memory_stats()`의 `num_alloc_retries`는 이 가운데 마지막 재시도의 횟수이다.
 
 ```mermaid
 flowchart TD
@@ -362,7 +362,7 @@ num_device_free                                 0
 - `active_bytes`는 allocated에 "해제됐지만 다른 스트림 작업이 끝나기를 기다리는 블록"을 더한 값이다. 여기서는 allocated와 같다.
 - `inactive_split_bytes`(1.41 MiB)는 쪼개진 세그먼트 안의 빈 블록이다. small 세그먼트 2 MiB에서 0.59 MiB를 쓰고 남은 부분이다. 같은 세그먼트에 사용 중인 블록이 있어서 `empty_cache()`로도 돌려줄 수 없다.
 - `num_device_alloc`·`num_device_free`는 실제 `cudaMalloc`·`cudaFree` 호출 횟수이다. 이 값이 학습 중 계속 늘면 할당기가 캐시를 재사용하지 못하고 있다는 신호이다.
-- `num_alloc_retries`는 그림 2의 재시도 경로를 탄 횟수이다. 0이 아니면 메모리가 빠듯하거나 단편화가 있다.
+- `num_alloc_retries`는 그림 2의 마지막 재시도까지 간 횟수이다. 0이 아니면 메모리가 빠듯하거나 단편화가 있다.
 
 `memory_summary()`는 같은 통계를 표로 보여 준다.
 
@@ -531,7 +531,7 @@ _그림 3. 스냅샷의 trace에서 다시 그린 allocated와 reserved. 첫 ite
 - 시작값 288 MiB는 가중치(약 256 MiB)와 입력 `x`·`y`(32 MiB)이다.
 - forward에서 활성값이 쌓이고, backward에서 gradient(약 256 MiB)가 생기면서 활성값이 풀린다.
 - `opt.step()`에서 첫 iteration에만 Adam의 `exp_avg`·`exp_avg_sq`(512 MiB)가 생긴다. 계단 꼭대기가 1345.6 MiB(max_allocated)이다. Adam 상태가 이미 있는 2·3번째 iteration에도 같은 높이까지 올라가므로, 꼭대기를 만든 것은 `step()` 안의 임시 텐서로 보인다(CUDA에서 Adam의 기본 구현은 여러 텐서를 묶어 처리하는 foreach 경로이다).
-- `zero_grad(set_to_none=True)`가 gradient를 지우면 allocated가 833 MiB로 내려간다. 이 값은 가중치·Adam 상태·입력의 합이다.
+- `zero_grad(set_to_none=True)`가 gradient를 지우면 allocated가 833 MiB로 내려간다. 이 값은 가중치·Adam 상태·입력에 cuBLAS workspace(6.1절)와 아직 살아 있는 `loss`가 붙든 메모리 등을 더한 것이다.
 - reserved는 첫 iteration에서 1468 MiB까지 늘고 그 뒤로는 변하지 않는다. 2·3번째 iteration은 `segment_alloc` 없이 캐시만으로 돌았다. 25개 `segment_alloc`은 모두 첫 iteration에 있다.
 
 학습 메모리를 줄이려면 max_allocated의 꼭대기를 낮춰야 한다. reserved를 `empty_cache()`로 줄여도 다음 iteration에 다시 늘어난다.

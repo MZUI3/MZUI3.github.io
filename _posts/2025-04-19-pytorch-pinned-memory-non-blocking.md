@@ -129,7 +129,7 @@ _그림 2. 네 조합 중 pinned + non_blocking=True만 CPU가 0.1 ms 안에 돌
 
 결과를 조합별로 읽으면 다음과 같다.
 
-- **pageable + `non_blocking=True`**: GPU가 바쁠 때 CPU 반환이 93.0 ms이다. 앞에 쌓인 행렬곱 약 97 ms가 끝나고 복사까지 마칠 때까지 CPU가 기다렸다. CUDA 문서의 "드라이버가 스트림과 동기화한 뒤 staging한다"는 설명과 맞다. `non_blocking=True`를 붙여도 pageable 원본에서는 얻는 것이 없다.
+- **pageable + `non_blocking=True`**: GPU가 바쁠 때 CPU 반환이 93.0 ms이다. 앞에 쌓인 행렬곱 4개가 끝나고 복사까지 마칠 때까지 CPU가 기다렸다. CUDA 문서의 "드라이버가 스트림과 동기화한 뒤 staging한다"는 설명과 맞다. `non_blocking=True`를 붙여도 pageable 원본에서는 얻는 것이 없다.
 - **pinned + `non_blocking=False`**: 원본이 pinned여도 `memcpy_and_sync`의 `cudaStreamSynchronize` 때문에 91.5 ms를 기다린다. 복사 자체는 pageable보다 약 2 ms 빠르다(GPU idle에서 20.6 ms 대 22.5 ms).
 - **pinned + `non_blocking=True`**: CPU 반환이 0.07~0.09 ms이다. 복사 완료 시각은 다른 조합과 같다. 복사가 빨라진 것이 아니라 그 시간 동안 CPU가 다른 일을 할 수 있게 된 것이다.
 
@@ -469,7 +469,7 @@ _그림 3. pinned와 pageable의 차이는 256 KiB~4 MiB 구간에서 가장 크
 
 ## 9. 정리
 
-- `non_blocking=True`가 CPU를 놓아주는 것은 원본(H2D) 또는 대상(D2H)이 pinned 메모리일 때뿐이다. pageable 원본이면 CUDA 드라이버가 staging memcpy 동안 CPU를 붙잡는다. 이 환경에서 pageable + `non_blocking=True`는 앞선 커널 약 97 ms까지 기다렸다.
+- `non_blocking=True`가 CPU를 놓아주는 것은 원본(H2D) 또는 대상(D2H)이 pinned 메모리일 때뿐이다. pageable 원본이면 CUDA 드라이버가 staging memcpy 동안 CPU를 붙잡는다. 이 환경에서 pageable + `non_blocking=True`는 앞선 커널(행렬곱 4개)까지 기다렸다.
 - `non_blocking=False`는 `cudaMemcpyAsync` 뒤에 `cudaStreamSynchronize`를 붙인 것이다. 원본이 pinned여도 현재 스트림에 쌓인 일 전체를 기다린다.
 - `.to("cpu", non_blocking=True)`는 pinned 출력을 만들어 진짜 비동기가 된다. 이벤트로 기다리기 전에 읽으면 틀린 값이 나온다.
 - 큰 전송의 대역폭 차이는 4~11%이고, 256 KiB~4 MiB에서 차이가 가장 크다. 학습 루프에서 얻는 이득은 주로 CPU가 묶이지 않는 데서 나온다(작은 CNN에서 24.2 → 34.8 batch/s).

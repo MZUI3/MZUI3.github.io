@@ -479,7 +479,7 @@ torch.bfloat16  NHWC cudnn=True :   2.038 ms  (출력 NHWC)
 torch.bfloat16  NHWC cudnn=False:   2.068 ms  (출력 NHWC)
 ```
 
-FP32·FP16 NHWC에서 cuDNN BatchNorm은 자체 커널보다 18~29배 느리다. BF16은 `cudnn=True`여도 처음부터 자체 커널로 가므로 차이가 없다. 이것은 이 버전 조합에서 관찰한 성능 문제이다. 다른 GPU나 cuDNN 버전에서도 같은지는 이 환경에서 확인하지 못했다. 다만 PyTorch 2.11 소스가 channels_last 학습에만 persistent 모드를 고르는 것은 버전과 무관한 사실이므로, channels_last로 바꾼 뒤 학습이 느려지면 BatchNorm부터 프로파일링해 볼 만하다.
+FP32·FP16 NHWC에서 cuDNN BatchNorm은 자체 커널보다 18~29배 느리다. BF16은 `cudnn=True`여도 처음부터 자체 커널로 가므로 차이가 없다. 이것은 이 버전 조합에서 관찰한 성능 문제이다. 다른 GPU나 cuDNN 버전에서도 같은지는 이 환경에서 확인하지 못했다. 다만 PyTorch 2.11 소스가 channels_last 학습에만 persistent 모드를 고르는 것은 GPU·cuDNN 버전과 무관한 사실이므로, channels_last로 바꾼 뒤 학습이 느려지면 BatchNorm부터 프로파일링해 볼 만하다.
 
 ### 5.5 BatchNorm만 cuDNN을 끄고 다시 재기
 
