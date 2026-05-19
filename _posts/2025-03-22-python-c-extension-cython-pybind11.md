@@ -48,7 +48,7 @@ def noop():
     pass
 ```
 
-`noop`은 6장에서 함수 호출 자체의 비용을 잴 때 쓴다. 입력 데이터는 객체 `N/10`개 주변에 상자 `N`개를 흩뿌려 만든다. 한 객체에 상자 10개 정도가 겹치므로 실제 검출기 출력과 비슷하게 상자가 많이 지워진다.
+`noop`은 7.3절에서 함수 호출 자체의 비용을 잴 때 쓴다. 입력 데이터는 객체 `N/10`개 주변에 상자 `N`개를 흩뿌려 만든다. 한 객체에 상자 10개 정도가 겹치므로 실제 검출기 출력과 비슷하게 상자가 많이 지워진다.
 
 ```python
 # common.py (발췌)
@@ -83,7 +83,7 @@ _그림 1. 확장 함수 호출의 네 단계와 도구별 해당 코드. C API�
 3. GIL을 풀고 계산: 루프가 Python 객체를 건드리지 않으면 GIL을 놓을 수 있다. 그동안 다른 Python 스레드가 돈다.
 4. 결과 객체 만들기: C 배열을 Python 리스트나 NumPy 배열로 돌려준다.
 
-큰 입력에서는 3단계가 시간을 거의 다 쓴다. 작은 입력에서는 ①②④의 고정 비용이 드러난다. 6장에서 이 고정 비용을 따로 잰다.
+큰 입력에서는 3단계가 시간을 거의 다 쓴다. 작은 입력에서는 ①②④의 고정 비용이 드러난다. 7.3절에서 이 고정 비용을 따로 잰다.
 
 ## 3. CPython C API로 직접 쓰기
 
@@ -334,7 +334,7 @@ PYBIND11_MODULE(nms_pb, m)
 }
 ```
 
-- `py::array_t<float, c_style | forcecast>`는 인자로 들어온 객체를 float32 C 연속 배열로 받는다. 이미 맞는 배열이면 복사 없이 버퍼만 빌린다. `forcecast`가 있으면 float64 배열이나 리스트도 받아서 새 배열로 변환한다. 편하지만 조용히 복사가 일어난다(7장).
+- `py::array_t<float, c_style | forcecast>`는 인자로 들어온 객체를 float32 C 연속 배열로 받는다. 이미 맞는 배열이면 복사 없이 버퍼만 빌린다. `forcecast`가 있으면 float64 배열이나 리스트도 받아서 새 배열로 변환한다. 편하지만 조용히 복사가 일어난다(8.1절).
 - `py::gil_scoped_release`는 RAII 객체이다. 생성자에서 GIL을 놓고 소멸자에서 다시 잡는다. 예외가 나도 GIL이 복구된다. 비교 실험에 쓰려고 GIL을 놓지 않는 `nms_hold_gil`도 같은 템플릿에서 만든다.
 - C++ 예외(`std::invalid_argument`)는 pybind11이 Python 예외(`ValueError`)로 바꿔 준다. 오류 경로마다 `NULL`을 돌려주는 C API 방식보다 정리 코드가 적다. 메모리는 `std::vector`가 관리하므로 `free`가 없다.
 
@@ -691,7 +691,7 @@ pybind11은 `forcecast` 때문에 float64 배열을 float32 새 배열로 변환
 
 - 같은 NMS 루프를 옮기면 세 방식 모두 Python보다 28~240배 빠르다. 이 예제에서는 C API가 가장 빠르고 pybind11이 그다음이며, Cython은 메모리뷰 인덱싱 대신 포인터를 쓰면 둘에 가까워진다.
 - 코드량은 Cython(31줄)이 가장 적고 C API(76줄)가 가장 많다. C API는 참조 카운트와 버퍼 해제를 모든 경로에서 직접 챙겨야 한다.
-- 호출 한 번의 고정 비용은 C API < Cython < pybind11 순이다. N=1 NMS에서는 Cython·pybind11이 순수 Python보다도 느렸다.
+- 빈 함수(`noop`) 호출 비용은 C API < Cython < pybind11 순이다. N=1 NMS에서는 Cython·pybind11이 순수 Python보다도 느렸다.
 - GIL을 놓으면 스레드 4개가 거의 병렬로 돈다. 놓지 않으면 확장 모듈이어도 직렬이다.
 
 Python 코드를 조금씩 고쳐 가며 빠르게 만들고 싶으면 Cython이 맞다. 기존 C++ 코드나 라이브러리를 Python에 노출하려면 pybind11이 맞다. 의존성 없이 호출 비용까지 최소로 하려면 C API를 쓴다. PyTorch 텐서를 직접 받는 연산이라면 `torch.utils.cpp_extension`이 pybind11 위에서 텐서 변환과 빌드를 대신해 준다. 다음 글 [C++/CUDA 커스텀 연산: torch.utils.cpp_extension]({% post_url 2026-03-27-pytorch-cpp-cuda-extension %})에서 이 NMS 같은 연산을 PyTorch 연산자로 등록하는 방법을 다룬다.

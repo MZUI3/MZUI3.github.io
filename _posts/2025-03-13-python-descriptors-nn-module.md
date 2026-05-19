@@ -234,7 +234,7 @@ super().__setattr__("_non_persistent_buffers_set", set())
 super().__setattr__("_modules", {})
 ```
 
-여기서 `self._parameters = {}`가 아닌 `super().__setattr__(...)`을 쓴다. 소스 주석에는 `Module.__setattr__`의 부가 처리 비용을 피하려는 것이라고 적혀 있다. 아직 `_parameters`가 없는 상태에서 `Module.__setattr__`을 부르면 그 안의 `self.__dict__.get("_parameters")`가 `None`이 되는 문제도 있다. 그래서 하위 클래스에서 `super().__init__()`보다 먼저 서브모듈을 대입하면 오류가 난다(6장).
+여기서 `self._parameters = {}`가 아닌 `super().__setattr__(...)`을 쓴다. 소스 주석에는 `Module.__setattr__`의 부가 처리 비용을 피하려는 것이라고 적혀 있다. 아직 `_modules`가 없는 상태에서 `Module.__setattr__`을 부르면 그 안의 `self.__dict__.get("_modules")`가 `None`이 되는 문제도 있다. 그래서 하위 클래스에서 `super().__init__()`보다 먼저 서브모듈을 대입하면 오류가 난다(6장).
 
 ### 4.2 분기 구조
 
@@ -416,7 +416,7 @@ def __getattr__(self, name: str) -> Union[Tensor, "Module"]:
 
 저장 위치를 종류별로 나눠 두었기 때문에 순회도 간단하다. `named_parameters()`는 각 모듈의 `_parameters.items()`만 모으면 되고, `named_modules()`는 `_modules`만 따라 재귀하면 된다. 실제로 `_named_members`는 `named_modules()`로 모듈을 돌면서 `get_members_fn(module)`로 각 dict를 읽고, 이미 본 텐서는 `memo` 집합으로 거른다. 같은 파라미터를 두 모듈이 공유해도(weight tying) 한 번만 나오는 이유가 이 `memo`이다.
 
-`__dict__`에 값이 없어도 `dir(lin)`에 `weight`가 보이는 것은 `Module.__dir__`이 `_parameters`, `_modules`, `_buffers`의 키를 합쳐서 돌려주기 때문이다. IDE 자동 완성과 `hasattr`이 정상으로 동작하는 것도 이 덕분이다.
+`__dict__`에 값이 없어도 `dir(lin)`에 `weight`가 보이는 것은 `Module.__dir__`이 `_parameters`, `_modules`, `_buffers`의 키를 합쳐서 돌려주기 때문이다. IDE 자동 완성이 정상으로 동작하는 것도 이 덕분이다. `hasattr`은 `getattr`을 불러 보는 함수이므로 `__getattr__` 덕분에 정상으로 동작한다.
 
 ### 5.1 디스크립터는 `_parameters`보다 먼저이다
 
@@ -868,7 +868,7 @@ isinstance(p, nn.Parameter)         22.7 ns  (sd 3.1)
 - 파이썬은 `obj.name`을 데이터 디스크립터 → 인스턴스 `__dict__` → 비데이터 디스크립터·클래스 속성 → `__getattr__` 순서로 찾는다. 함수, `property`, `classmethod`는 모두 디스크립터이다.
 - `nn.Module.__setattr__`은 `isinstance`로 `Parameter`·`Module`·`Buffer`를 골라 `_parameters`·`_modules`·`_buffers`에 넣는다. 나머지는 `__dict__`로 간다. `list`가 빠지는 이유가 이것이다.
 - 값이 `__dict__`에 없으므로 기본 조회가 실패하고 `nn.Module.__getattr__`이 세 dict에서 찾아 준다. 클래스에 같은 이름의 property가 있으면 그쪽이 먼저이다. `parametrize`가 이 순서를 이용한다.
-- 같은 이름에 다른 종류를 다시 대입하면 방향에 따라 저장소가 옮겨지거나 `TypeError`가 난다. 파라미터·서브모듈 이름에 다른 종류를 대입하면 막힌다.
+- 같은 이름에 다른 종류를 다시 대입하면 방향에 따라 저장소가 옮겨지거나 `TypeError`가 난다. 파라미터 이름에 일반 텐서나 `Module`을, 서브모듈 이름에 일반 텐서를 대입하면 막힌다.
 - 같은 구조를 50줄 남짓의 `MiniModule`로 다시 만들면 `named_parameters()`와 `torch.optim`이 그대로 동작한다.
 - 파라미터 조회는 213 ns, `Module` 대입은 1~2 µs이다. 대부분의 학습에서는 무시할 수 있지만 자주 도는 파이썬 루프에서는 드러난다.
 

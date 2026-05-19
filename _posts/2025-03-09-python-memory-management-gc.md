@@ -438,7 +438,7 @@ _그림 2. no_grad 없는 평가 루프에서 loss를 텐서째 쌓으면 스텝
 
 결과는 예상과 달랐다. 학습 루프에서는 loss를 텐서째 쌓아도 `memory_allocated()`가 늘지 않았다. `loss.backward()`가 `retain_graph=False`일 때 그래프가 저장한 activation(saved tensor)을 해제하기 때문이다. 리스트는 `grad_fn` 노드 객체만 붙잡고, 큰 텐서는 붙잡지 않는다. 20스텝 동안 0.0 MiB로 출력된 것은 스칼라 텐서 20개(각 4바이트, 할당 단위 512바이트)가 소수점 첫째 자리 아래로 묻혔기 때문이다.
 
-backward가 없는 평가 루프에서는 결과가 다르다. 그래프가 activation을 쥔 채 남아 스텝마다 64 MiB씩 늘었다. 각 `Linear` 출력과 `GELU`가 backward용으로 저장한 텐서(1024 × 2048 × 4바이트 = 8 MiB)가 쌓인 양이다. 20스텝에 1.28 GiB가 되었고 검증 데이터셋을 다 돌면 OOM이 난다. `.detach()`나 `.item()`으로 보관하면 0 MiB였다. [PyTorch FAQ](https://docs.pytorch.org/docs/stable/notes/faq.html)는 `total_loss += loss`처럼 루프 바깥으로 그래프를 넘기는 패턴을 대표적인 메모리 누수로 든다. 학습 루프에서는 누수 폭이 작아서 눈에 띄지 않을 뿐 객체 수는 계속 늘어난다.
+backward가 없는 평가 루프에서는 결과가 다르다. 그래프가 activation을 쥔 채 남아 스텝마다 64 MiB씩 늘었다. 각 `Linear` 출력과 `GELU`가 backward용으로 저장한 텐서(1024 × 2048 × 4바이트 = 8 MiB)가 쌓인 양이다. 20스텝에 1.25 GiB가 되었고 검증 데이터셋을 다 돌면 OOM이 난다. `.detach()`나 `.item()`으로 보관하면 0 MiB였다. [PyTorch FAQ](https://docs.pytorch.org/docs/stable/notes/faq.html)는 `total_loss += loss`처럼 루프 바깥으로 그래프를 넘기는 패턴을 대표적인 메모리 누수로 든다. 학습 루프에서는 누수 폭이 작아서 눈에 띄지 않을 뿐 객체 수는 계속 늘어난다.
 
 `.item()`은 GPU→CPU 복사와 동기화를 일으킨다. 매 스텝 부르면 비동기 실행이 끊긴다([CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 스텝마다 `.detach()`로 GPU에 모아 두고 로그를 찍을 때만 한 번에 `.item()`이나 `.cpu()`를 부르면 두 문제를 모두 피한다. 평가 루프에는 처음부터 `torch.no_grad()`나 `torch.inference_mode()`를 씌운다.
 

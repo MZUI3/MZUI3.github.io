@@ -66,7 +66,7 @@ RuntimeError:
 RuntimeError: DataLoader worker (pid(s) 42628, 44904) exited unexpectedly
 ```
 
-traceback을 아래에서 위로 읽으면 순서가 보인다. worker 프로세스가 `spawn_main` → `_fixup_main_from_path` → `runpy.run_path`로 `no_guard.py`를 처음부터 다시 실행했다. 그러다 7번째 줄 `for (x,) in loader`에 도달해 worker 안에서 또 worker를 만들려 했다. `_check_not_importing_main()`이 이를 막고 `RuntimeError`를 던졌다. worker 둘이 이렇게 죽자 메인 프로세스는 데이터를 기다리다 `exited unexpectedly`를 냈다.
+traceback을 위에서 아래로 읽으면 순서가 보인다. worker 프로세스가 `spawn_main` → `_fixup_main_from_path` → `runpy.run_path`로 `no_guard.py`를 처음부터 다시 실행했다. 그러다 7번째 줄 `for (x,) in loader`에 도달해 worker 안에서 또 worker를 만들려 했다. `_check_not_importing_main()`이 이를 막고 `RuntimeError`를 던졌다. worker 둘이 이렇게 죽자 메인 프로세스는 데이터를 기다리다 `exited unexpectedly`를 냈다.
 
 ### 1.2 메인 모듈은 worker마다 다시 실행된다
 
@@ -453,7 +453,7 @@ worker USS에서 기준선 350 MB를 빼면 데이터셋이 worker 하나에 더
 
 pickle 크기는 반대로 리스트가 더 작다. pickle은 작은 정수를 가변 길이로 줄여 쓰기 때문이다. 전송 크기만 보고 메모리를 추정하면 틀린다. 받는 쪽은 바이트를 다시 파이썬 객체 500만 개로 되살린다.
 
-이 결과는 spawn에서 잰 것이다. spawn은 데이터셋 전체를 worker마다 pickle로 복사하므로 처음부터 worker 수만큼 메모리를 더 쓴다. 2.2절의 COW 붕괴와는 증상이 다르다. fork에서는 처음에는 공유되다가 리스트를 읽는 동안 점점 복사되고, spawn에서는 시작할 때 한꺼번에 복사된다. 어느 쪽이든 파이썬 객체 리스트는 numpy 배열보다 몇 배 무겁다. 첫 배치 시간이 6.1절보다 3~4초 긴 것은 메인 프로세스가 데이터셋을 pickle하고 worker가 이를 되살리는 시간이 더해졌기 때문으로 보인다.
+이 결과는 spawn에서 잰 것이다. spawn은 데이터셋 전체를 worker마다 pickle로 복사하므로 처음부터 worker 수만큼 메모리를 더 쓴다. 2.2절의 COW 붕괴와는 증상이 다르다. fork에서는 처음에는 공유되다가 리스트를 읽는 동안 점점 복사되고, spawn에서는 시작할 때 한꺼번에 복사된다. 어느 쪽이든 파이썬 객체 리스트는 numpy 배열보다 몇 배 무겁다. 첫 배치 시간이 6.1절보다 3~5초 긴 것은 메인 프로세스가 데이터셋을 pickle하고 worker가 이를 되살리는 시간이 더해졌기 때문으로 보인다.
 
 데이터셋이 수 GB를 넘으면 spawn에서 worker마다 복사하는 방식 자체가 맞지 않는다. 이럴 때는 데이터셋에 파일 경로만 두고 worker가 `np.load(path, mmap_mode="r")`로 열게 한다. 메모리 맵은 운영체제 페이지 캐시를 프로세스끼리 공유하므로 시작 방식과 관계없이 데이터가 한 번만 메모리에 올라간다.
 
