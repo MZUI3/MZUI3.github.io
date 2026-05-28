@@ -11,7 +11,7 @@ description: "서버 2대로 학습을 늘릴 때 torchrun에 어떤 값을 넣�
 > - **다루는 API**: `torchrun --nnodes --node-rank --master-addr --rdzv-backend --rdzv-endpoint`, `RANK`·`LOCAL_RANK`·`GROUP_RANK`, `TCPStore`, `GLOO_SOCKET_IFNAME`, `srun`·`scontrol`
 {: .prompt-tip }
 
-> GPU 8장 서버 한 대에서 잘 돌던 `torchrun --nproc-per-node 8 train.py`를 서버 두 대로 늘리려 한다. 두 서버에서 같은 명령을 치면 각자 rank 0~7을 가진 학습이 두 개 따로 돈다. `--nnodes 2`를 붙이면 이번에는 둘 다 아무 출력 없이 10분을 기다리다 timeout으로 죽는다. 어느 값이 어디로 가야 두 프로세스 묶음이 하나의 작업이 되는지, 연결이 안 될 때 무엇부터 봐야 하는지가 이 글의 질문이다.
+> GPU 8장 서버 한 대에서 잘 돌던 `torchrun --nproc-per-node 8 train.py`를 서버 두 대로 늘리려 한다. 두 서버에서 같은 명령을 치면 각자 rank 0~7을 가진 학습이 두 개 따로 돈다. `--nnodes 2`를 붙이면 이번에는 둘 다 아무 출력 없이 10분을 기다리다 timeout으로 죽는다. 이 글에서는 어느 값이 어디로 가야 두 프로세스 묶음이 하나의 작업이 되는지, 연결이 안 될 때 무엇부터 봐야 하는지를 다룬다.
 
 ## 1. 용어: node, rank, local_rank, group_rank, master
 
@@ -51,7 +51,7 @@ worker_env = {
 }
 ```
 
-`RANK`를 계산하는 곳은 같은 폴더 `api.py`의 `SimpleElasticAgent._assign_worker_ranks`이다. 각 agent가 자기 `(role, group_rank, local_world_size)`를 store에 쓰고, group rank 0 agent가 전부 읽어 앞 노드들의 worker 수를 누적해 기준 rank를 나눠 준다. 노드마다 worker 수가 같으면 결과는 그림 1의 식과 같다.
+`RANK`를 계산하는 곳은 같은 폴더 `api.py`의 `SimpleElasticAgent._assign_worker_ranks`이다. 각 agent가 자기 `(role, group_rank, local_world_size)`를 store에 쓴다. group rank 0 agent는 이 값을 전부 읽고, 앞 노드들의 worker 수를 누적해 기준 rank를 나눠 준다. 노드마다 worker 수가 같으면 결과는 그림 1의 식과 같다.
 
 ## 2. rendezvous 두 가지: static과 c10d
 
@@ -68,7 +68,7 @@ torchrun --nnodes 2 --node-rank 1 --nproc-per-node 8 \
          --master-addr 10.0.0.1 --master-port 29500 train.py
 ```
 
-`torch/distributed/elastic/rendezvous/static_tcp_rendezvous.py`의 `StaticTCPRendezvous.next_rendezvous`는 짧다. `--node-rank`가 0인 agent가 `MASTER_ADDR:MASTER_PORT`에 `TCPStore` 서버를 열고(`is_master = self.rank == 0`), 나머지는 클라이언트로 붙는다. group rank는 `--node-rank` 값을 그대로 쓴다. worker가 받는 `MASTER_ADDR`도 `--master-addr` 문자열 그대로이다. `use_agent_store`가 `True`라서 worker는 새 store를 만들지 않고 agent가 연 store에 클라이언트로 붙는다. 그래서 static 방식에서 방화벽에 열어야 할 rendezvous 포트는 `--master-port` 하나이다(집합 통신 자체가 쓰는 포트는 별도이다. 4장에서 다룬다).
+`torch/distributed/elastic/rendezvous/static_tcp_rendezvous.py`의 `StaticTCPRendezvous.next_rendezvous`는 짧다. `--node-rank`가 0인 agent가 `MASTER_ADDR:MASTER_PORT`에 `TCPStore` 서버를 열고(`is_master = self.rank == 0`), 나머지는 클라이언트로 붙는다. group rank는 `--node-rank` 값을 그대로 쓴다. worker가 받는 `MASTER_ADDR`도 `--master-addr` 문자열 그대로이다. `use_agent_store`가 `True`라서 worker는 새 store를 만들지 않고 agent가 연 store에 클라이언트로 붙는다. 그래서 static 방식에서 방화벽에 열어야 할 rendezvous 포트는 `--master-port` 하나이다(집합 통신 자체가 쓰는 포트는 별도이며 4장에서 다룬다).
 
 ### 2.2 c10d: 도착한 노드에 번호를 나눠 준다
 
@@ -79,14 +79,14 @@ torchrun --nnodes 2 --nproc-per-node 8 \
          train.py
 ```
 
-`--node-rank`가 없다. `dynamic_rendezvous.py`의 `DynamicRendezvousHandler`가 `--rdzv-endpoint`의 store에 참가자 목록을 쓰고, 최소 노드 수가 모이면 `last_call_timeout`(기본 30초)만큼 더 기다린 뒤 라운드를 닫으며 group rank를 정한다. endpoint store는 `c10d_rendezvous_backend.py`의 `_create_tcp_store`가 만든다. endpoint 호스트가 자기 주소와 같은 노드(`_matches_machine_hostname`)가 서버를 먼저 시도하고, 실패하면 클라이언트로 붙는다.
+`--node-rank`가 없다. `dynamic_rendezvous.py`의 `DynamicRendezvousHandler`가 `--rdzv-endpoint`의 store에 참가자 목록을 쓴다. 최소 노드 수가 모이면 `last_call_timeout`(기본 30초)만큼 더 기다린 뒤 라운드를 닫으며 group rank를 정한다. endpoint store는 `c10d_rendezvous_backend.py`의 `_create_tcp_store`가 만든다. endpoint 호스트가 자기 주소와 같은 노드(`_matches_machine_hostname`)가 먼저 서버를 열어 보고, 실패하면 클라이언트로 붙는다.
 
-worker가 받는 `MASTER_ADDR`는 endpoint가 아니다. `rendezvous/api.py`의 `RendezvousStoreInfo.build`를 보면 group rank 0 노드가 `local_addr or socket.getfqdn()`을 주소로 쓰고, 포트는 `get_free_port()`로 새로 고른다. 3장 실습에서 이 차이가 그대로 출력에 나온다.
+worker가 받는 `MASTER_ADDR`는 endpoint가 아니다. `rendezvous/api.py`의 `RendezvousStoreInfo.build`를 보면 group rank 0 노드가 `local_addr or socket.getfqdn()`을 주소로 쓰고, 포트는 `get_free_port()`로 새로 고른다. 이 차이는 3장 실습 출력에 그대로 나온다.
 
 ![static과 c10d rendezvous 비교](/assets/img/posts/distributed-multinode-setup/static-vs-c10d.webp)
 _그림 2. static은 사람이 정한 node-rank와 master 주소를 그대로 쓰고, c10d는 endpoint store에서 라운드를 열어 rank를 배정하고 rank 0 노드의 FQDN과 빈 포트를 MASTER_ADDR·MASTER_PORT로 넘긴다. (출처: PyTorch 소스를 바탕으로 직접 작성)_
 
-두 방식을 표로 정리하면 다음과 같다.
+두 방식을 항목별로 비교한 표이다.
 
 | 항목 | static (`--rdzv-backend static`) | c10d (`--rdzv-backend c10d`) |
 |---|---|---|
@@ -99,11 +99,11 @@ _그림 2. static은 사람이 정한 node-rank와 master 주소를 그대로 �
 
 ## 3. 실습: 한 컴퓨터에서 노드 2대 흉내 내기
 
-이 환경에는 서버가 한 대뿐이다. 그래서 torchrun 두 개를 동시에 띄우고 둘 다 `127.0.0.1`로 서로를 찾게 해서 노드 2대를 흉내 냈다. 각 torchrun은 worker 2개를 띄운다. 통신은 CPU 텐서와 Gloo로 했다. 측정이 아니라 동작 확인 실험이고 로컬 루프백 포트만 썼다.
+이 환경에는 서버가 한 대뿐이라 torchrun 두 개를 동시에 띄우고 둘 다 `127.0.0.1`로 서로를 찾게 해서 노드 2대를 흉내 냈다. 각 torchrun은 worker 2개를 띄운다. 통신은 CPU 텐서와 Gloo로 했다. 측정이 아니라 동작 확인 실험이고 로컬 루프백 포트만 썼다.
 
 ### 3.1 worker 스크립트
 
-worker는 받은 환경 변수를 모아 rank 0이 출력하고, rank 합을 `all_reduce`로 더해 네 프로세스가 실제로 한 그룹인지 확인한다.
+각 worker가 받은 환경 변수는 한데 모아 rank 0이 출력한다. 또 rank를 `all_reduce`로 더해 네 프로세스가 실제로 한 그룹인지 확인한다.
 
 ```python
 # worker.py
@@ -200,7 +200,7 @@ agent만 고치면 worker의 `init_process_group`에서 같은 오류가 다시 
 [driver] exit codes = [0, 0], elapsed = 20.7s
 ```
 
-`--node-rank 1`로 띄운 쪽의 worker가 rank 2·3을 받았고, `LOCAL_RANK`는 노드마다 0부터 다시 센다. 네 worker 모두 `MASTER_ADDR`로 `--master-addr` 값 `127.0.0.1:29534`를 받았다. `--rdzv-id`를 주지 않아 `run_id`는 기본값 `none`이다. `all_reduce` 합이 6이므로 두 torchrun의 worker 4개가 한 프로세스 그룹으로 묶였다.
+`--node-rank 1`로 띄운 쪽의 worker가 rank 2·3을 받았고, `LOCAL_RANK`는 노드마다 0부터 다시 센다. 네 worker 모두 `MASTER_ADDR`로 `--master-addr` 값 `127.0.0.1:29534`를 받았다. `--rdzv-id`를 주지 않아 `run_id`는 기본값 `none`이다. `all_reduce` 합이 6이므로 두 torchrun의 worker 4개가 한 프로세스 그룹으로 묶인 것이 확인된다.
 
 ### 3.4 c10d rendezvous 결과
 
@@ -220,7 +220,7 @@ rank 배치는 같지만 `MASTER_ADDR:MASTER_PORT`가 달라졌다. 주소는 en
 - 호스트 이름이 다른 노드에서 해석되지 않거나 엉뚱한 인터페이스 주소로 풀리면 worker가 rank 0에 붙지 못한다.
 - 포트가 실행마다 바뀌므로 방화벽에서 `--rdzv-endpoint` 포트 하나만 열어서는 부족하다.
 
-호스트 이름 대신 주소를 직접 정하려면 `--local-addr`를 준다. `--local-addr 127.0.0.1`을 넣고 다시 띄운 결과이다.
+호스트 이름 대신 주소를 직접 정하려면 `--local-addr`를 준다. 다음은 `--local-addr 127.0.0.1`을 넣고 다시 띄운 결과이다.
 
 ```text
 [node0] rank=0 local_rank=0 group_rank=0 world=4 local_world=2 master=127.0.0.1:49303 run_id=job34b pid=40084
@@ -258,7 +258,7 @@ rank 배치는 같지만 `MASTER_ADDR:MASTER_PORT`가 달라졌다. 주소는 en
 [driver] exit codes = [1, 1], elapsed = 27.5s
 ```
 
-늦게 뜬 쪽의 오류는 "address already in use"가 아니라 `UnicodeDecodeError`이다. 한국어 Windows가 돌려준 소켓 오류 메시지(CP949)를 UTF-8로 해석하다 실패한 것으로, 시리즈 25편에서도 같은 증상을 봤다. 리눅스에서는 `EADDRINUSE`가 담긴 `DistNetworkError`가 나온다. 먼저 뜬 쪽은 포트가 틀린 경우와 똑같이 `1/2 clients joined`로 끝난다. 같은 포트에 남아 있는 이전 실행의 좀비 프로세스도 같은 증상을 만든다.
+늦게 뜬 쪽의 오류는 "address already in use"가 아니라 `UnicodeDecodeError`이다. 한국어 Windows가 돌려준 소켓 오류 메시지(CP949)를 UTF-8로 해석하다 실패해서 나온다. 시리즈 25편에서도 같은 증상을 봤다. 리눅스에서는 `EADDRINUSE`가 담긴 `DistNetworkError`가 나온다. 먼저 뜬 쪽은 포트가 틀린 경우와 똑같이 `1/2 clients joined`로 끝난다. 같은 포트에 남아 있는 이전 실행의 좀비 프로세스도 같은 증상을 만든다.
 
 ## 4. 네트워크 확인 목록
 
@@ -266,7 +266,7 @@ rank 배치는 같지만 `MASTER_ADDR:MASTER_PORT`가 달라졌다. 주소는 en
 
 ### 4.1 이름 해석과 인터페이스
 
-c10d 방식은 rank 0 노드의 `socket.getfqdn()`을 다른 노드에 알려 준다. 이 이름이 어떤 주소로 풀리는지 먼저 본다. 이 컴퓨터에서 확인한 결과이다(사설 주소는 첫 옥텟만 남겼다).
+c10d 방식은 rank 0 노드의 `socket.getfqdn()`을 다른 노드에 알려 준다. 이 이름이 어떤 주소로 풀리는지 먼저 본다. 아래는 이 컴퓨터에서 확인한 결과이다(사설 주소는 첫 옥텟만 남겼다).
 
 ```python
 # netcheck.py 발췌
@@ -328,7 +328,7 @@ NCCL 쪽 변수의 의미는 NVIDIA NCCL 사용자 가이드의 "Environment Var
 
 ## 5. SLURM과 연동하기
 
-이 환경에는 SLURM이 없다. 아래 스크립트는 SLURM 문서와 PyTorch 공식 예제(`pytorch/examples`의 `distributed/ddp-tutorial-series/slurm/sbatch_run.sh`)의 구성을 따라 쓴 것이고, 실행해 보지 않았다.
+이 환경에는 SLURM이 없다. 아래 스크립트는 SLURM 문서와 PyTorch 공식 예제(`pytorch/examples`의 `distributed/ddp-tutorial-series/slurm/sbatch_run.sh`)의 구성을 따라 썼고, 실행해 보지는 않았다.
 
 ### 5.1 SLURM 변수와 torchrun 변수
 
@@ -406,17 +406,17 @@ torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
 dist.init_process_group("nccl")
 ```
 
-이 방식은 agent가 없다. 그래서 worker가 죽었을 때 다시 띄우는 기능(`--max-restarts`)이 없고, 재시도는 SLURM의 `--requeue`나 작업 재제출로 한다. 대신 SLURM의 CPU·GPU 바인딩(`--gpu-bind`, `--cpu-bind`)이 프로세스 단위로 그대로 적용된다. 어느 쪽을 쓸지는 클러스터 운영 정책을 따른다. 공식 튜토리얼("Multinode Training")은 방식 A를 쓴다.
+이 방식에는 agent가 없어서 worker가 죽었을 때 다시 띄우는 기능(`--max-restarts`)도 없다. 재시도는 SLURM의 `--requeue`나 작업 재제출로 한다. 대신 SLURM의 CPU·GPU 바인딩(`--gpu-bind`, `--cpu-bind`)이 프로세스 단위로 그대로 적용된다. 어느 쪽을 쓸지는 클러스터 운영 정책을 따른다. 공식 튜토리얼("Multinode Training")은 방식 A를 쓴다.
 
 ## 6. 공유 파일시스템과 노드 장애
 
 ### 6.1 체크포인트는 모든 노드가 보는 곳에
 
-멀티노드에서 노드 하나가 죽고 새 노드가 들어오면 새 노드는 이전 노드의 로컬 디스크를 볼 수 없다. 그래서 체크포인트는 NFS·Lustre·오브젝트 스토리지처럼 모든 노드가 같은 경로로 읽는 곳에 둔다. 저장은 rank 0만 하고, 임시 파일에 쓴 뒤 `os.replace`로 바꿔 반쯤 쓴 파일이 남지 않게 한다. 모델이 커서 rank마다 조각을 저장하는 경우, 그리고 복원할 때 rank 수가 달라지는 경우는 [분산 체크포인트 글]({% post_url 2026-01-09-pytorch-distributed-checkpoint %})에서 다룬다. 로그·데이터 캐시처럼 노드마다 따로 써도 되는 파일은 로컬 디스크에 두고, 파일 이름에 `RANK`나 노드 이름을 넣어 겹치지 않게 한다.
+멀티노드에서 노드 하나가 죽고 새 노드가 들어오면 새 노드는 이전 노드의 로컬 디스크를 볼 수 없다. 그래서 체크포인트는 NFS·Lustre·오브젝트 스토리지처럼 모든 노드가 같은 경로로 읽는 곳에 둔다. 저장은 rank 0만 하고, 임시 파일에 쓴 뒤 `os.replace`로 바꿔 반쯤 쓴 파일이 남지 않게 한다. 모델이 커서 rank마다 조각을 저장하는 경우와 복원할 때 rank 수가 달라지는 경우는 [분산 체크포인트 글]({% post_url 2026-01-09-pytorch-distributed-checkpoint %})에서 다룬다. 로그·데이터 캐시처럼 노드마다 따로 써도 되는 파일은 로컬 디스크에 두고, 파일 이름에 `RANK`나 노드 이름을 넣어 겹치지 않게 한다.
 
 ### 6.2 elastic 재시작 실험
 
-c10d rendezvous에 `--nnodes 1:2 --max-restarts 3`을 주면 노드 하나가 빠져도 남은 노드만으로 새 라운드를 열 수 있다. 확인용 worker는 1초마다 `all_reduce` 한 번을 하고, rank 0이 공유 폴더(실험에서는 같은 컴퓨터의 폴더)에 현재 step을 저장한다. 시작할 때 이 파일이 있으면 다음 step부터 이어 간다.
+c10d rendezvous에 `--nnodes 1:2 --max-restarts 3`을 주면 노드 하나가 빠져도 남은 노드만으로 새 라운드를 열 수 있다. 확인용 worker는 1초마다 `all_reduce`를 한 번씩 하고, rank 0이 공유 폴더(실험에서는 같은 컴퓨터의 폴더)에 현재 step을 저장한다. 시작할 때 이 파일이 있으면 다음 step부터 이어 간다.
 
 ```python
 # worker_elastic.py 발췌 (import 줄은 줄였다)
@@ -480,7 +480,7 @@ c10d backend의 rendezvous 상태는 endpoint 호스트의 agent 프로세스 �
 [node0] RuntimeError: [enforce fail at ...\gloo\transport\uv\address.cc:27] sizeof(impl_) == bytes.size(). 136 vs 408
 ```
 
-c10d 방식의 기본값에서는 group rank 0 agent가 띄운 공유 `TCPStore` 서버를 재시작 라운드에서도 그대로 쓴다(`dynamic_rendezvous.py`가 `_bootstrap_store_info`를 한 번만 만든다). worker 쪽 `rendezvous.py`의 `_create_c10d_store`에는 "We create a new TCPStore for every retry so no need to add prefix for each attempt"라는 주석이 붙어 있다. 공유 store를 다시 쓰면 이 가정이 맞지 않아 이전 라운드의 Gloo 주소 키가 남는 것으로 보인다. 이 해석은 소스를 읽고 세운 추정이고, 키를 직접 덤프해 확인하지는 못했다.
+c10d 방식의 기본값에서는 group rank 0 agent가 띄운 공유 `TCPStore` 서버를 재시작 라운드에서도 그대로 쓴다(`dynamic_rendezvous.py`가 `_bootstrap_store_info`를 한 번만 만든다). worker 쪽 `rendezvous.py`의 `_create_c10d_store`에는 "We create a new TCPStore for every retry so no need to add prefix for each attempt"라는 주석이 붙어 있다. 공유 store를 다시 쓰면 이 가정이 맞지 않아 이전 라운드의 Gloo 주소 키가 남는 것으로 보인다. 이 해석은 소스를 읽고 세운 추정이다. 키를 직접 덤프해 확인하지는 못했다.
 
 **시도 3: `TORCH_DISABLE_SHARE_RDZV_TCP_STORE=1`을 주고 같은 실험을 했다.** 이 변수를 주면 `use_agent_store`가 `False`가 되고, 라운드마다 worker rank 0이 새 `TCPStore`를 연다. 재시작이 끝까지 성공했다(agent 로그는 필요한 줄만 남기고 빌드 경로는 `...`로 줄였다).
 
@@ -510,7 +510,7 @@ c10d 방식의 기본값에서는 group rank 0 agent가 띄운 공유 `TCPStore`
 [driver] exit codes = [0, 1], elapsed = 84.7s
 ```
 
-이 출력에서 읽을 점은 다섯 가지이다.
+이 출력에서 볼 것은 다섯 가지이다.
 
 - 먼저 뜬 node0이 endpoint store를 잡았지만, group rank 0은 node1이 받았다(`global_ranks=[0, 1]`). endpoint store를 가진 노드와 rank 0 노드는 다를 수 있다.
 - `step=10` 줄은 kill 직후에도 찍혔다. 드라이버의 kill 로그와 worker 출력이 서로 다른 파이프로 들어와 순서가 약간 섞인 것이다.
@@ -521,7 +521,7 @@ c10d 방식의 기본값에서는 group rank 0 agent가 띄운 공유 `TCPStore`
 ![elastic 재시작 타임라인](/assets/img/posts/distributed-multinode-setup/elastic-timeline.webp)
 _그림 3. 시도 3의 타임라인이다. node1을 죽인 뒤 node0의 worker가 Gloo timeout으로 실패하고, agent가 노드 1개짜리 라운드를 새로 열어 world=2로 체크포인트부터 이어 간다. 시각은 agent 로그에서 읽었다. (출처: 직접 작성)_
 
-이 실험으로 elastic 학습의 조건이 드러난다. 학습 코드는 `RANK`와 `WORLD_SIZE`가 재시작마다 바뀐다고 가정해야 한다. 데이터 분할(`DistributedSampler`의 `num_replicas`), 전체 batch 크기, 학습률 스케일이 world size에 묶여 있다면 재시작 뒤 값이 달라진다. 체크포인트는 rank 0의 로컬 디스크가 아니라 남은 노드가 읽을 수 있는 곳에 있어야 한다. 이 두 조건을 못 지키는 학습이라면 `--nnodes`를 고정값으로 두고 노드 장애는 작업 재제출로 처리하는 편이 단순하다.
+이 실험에서 elastic 학습에 필요한 조건이 드러난다. 학습 코드는 `RANK`와 `WORLD_SIZE`가 재시작마다 바뀐다고 가정해야 한다. 데이터 분할(`DistributedSampler`의 `num_replicas`), 전체 batch 크기, 학습률 스케일이 world size에 묶여 있다면 재시작 뒤 값이 달라진다. 체크포인트는 rank 0의 로컬 디스크가 아니라 남은 노드가 읽을 수 있는 곳에 있어야 한다. 이 두 조건을 못 지키는 학습이라면 `--nnodes`를 고정값으로 두고 노드 장애는 작업 재제출로 처리하는 편이 단순하다.
 
 시리즈 25편은 같은 elastic 재시작을 venv의 `python.exe`(런처 실행 파일) 아래에서 시도했고 성공하지 못했다. 이번 실험은 런처가 없는 Python 실행 파일로 돌렸다. 성공한 조건이 `TORCH_DISABLE_SHARE_RDZV_TCP_STORE=1` 하나인지, 실행 파일 차이도 영향을 줬는지는 이 실험만으로 가리지 못했다.
 
