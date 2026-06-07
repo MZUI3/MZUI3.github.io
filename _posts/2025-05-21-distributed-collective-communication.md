@@ -12,11 +12,11 @@ math: true
 > - **다루는 API**: `torch.distributed.init_process_group`, `broadcast`, `reduce`, `all_reduce`, `gather`, `all_gather`, `scatter`, `reduce_scatter_tensor`, `all_to_all_single`, `isend`/`recv`, `Work.wait`
 {: .prompt-tip }
 
-> DDP 문서에는 "gradient를 all-reduce한다"고 적혀 있고, ZeRO 논문에는 "reduce-scatter 뒤 all-gather"라고 적혀 있고, FSDP 소스에는 `all_gather_into_tensor`와 `reduce_scatter_tensor`가 번갈아 나온다. 셋 다 GPU끼리 텐서를 주고받는 일인데 이름이 제각각이다. GPU를 8장에서 64장으로 늘려도 all-reduce 한 번에 GPU 하나가 보내는 데이터 양이 거의 그대로라는 말도 있다. 통신 연산 하나하나가 무엇을 하는지, 그 말이 왜 맞는지를 직접 돌려 보고 확인한다.
+> DDP 문서에는 "gradient를 all-reduce한다"고 적혀 있고, ZeRO 논문에는 "reduce-scatter 뒤 all-gather"라고 적혀 있다. FSDP 소스에는 `all_gather_into_tensor`와 `reduce_scatter_tensor`가 번갈아 나온다. 셋 다 GPU끼리 텐서를 주고받는 일인데 이름이 제각각이다. GPU를 8장에서 64장으로 늘려도 all-reduce 한 번에 GPU 하나가 보내는 데이터 양이 거의 그대로라는 말도 있다. 통신 연산 하나하나가 무엇을 하는지, 그 말이 왜 맞는지를 직접 돌려 보고 확인한다.
 
-[앞 글]({% post_url 2025-05-17-pytorch-dataparallel-internals %})은 DataParallel이 프로세스 하나 안에서 스레드로 GPU를 돌리다 막히는 이유를 다뤘다. DistributedDataParallel(DDP)부터는 GPU마다 프로세스를 하나씩 띄우고, 프로세스끼리 집합 통신(collective communication)으로 텐서를 맞춘다. 이 글은 그 통신 연산을 정리한다. 먼저 프로세스 그룹을 만드는 법을 보고, 연산 8개를 실제로 실행해 rank별 결과를 출력한다. 다음으로 all-reduce = reduce-scatter + all-gather 항등식을 확인하고, Ring all-reduce의 통신량을 유도한다. 마지막으로 send/recv로 Ring all-reduce를 직접 만들어 `dist.all_reduce`와 결과와 시간을 비교한다.
+[앞 글]({% post_url 2025-05-17-pytorch-dataparallel-internals %})은 DataParallel이 프로세스 하나 안에서 스레드로 GPU를 돌리다 막히는 이유를 다뤘다. DistributedDataParallel(DDP)부터는 GPU마다 프로세스를 하나씩 띄우고, 프로세스끼리 집합 통신(collective communication)으로 텐서를 맞춘다. 이 글은 그 통신 연산을 정리한다. 먼저 프로세스 그룹을 만드는 법을 보고, 연산 8개를 실제로 실행해 rank별 결과를 출력한다. 다음으로 all-reduce = reduce-scatter + all-gather 항등식을 확인하고, Ring all-reduce의 통신량을 유도한다. 마지막으로 send/recv로 Ring all-reduce를 직접 만들고 결과와 시간을 `dist.all_reduce`와 비교한다.
 
-이 환경은 Windows이고 GPU가 1장이라 NCCL을 쓸 수 없다. 실험은 모두 Gloo 백엔드와 CPU 텐서로 돌렸다. 연산의 의미와 알고리즘은 백엔드와 상관없이 같다. NCCL의 실제 대역폭은 공식 자료를 인용한다.
+실험 환경은 Windows이고 GPU가 1장이라 NCCL을 쓸 수 없다. 실험은 모두 Gloo 백엔드와 CPU 텐서로 돌렸다. 연산의 의미와 알고리즘은 백엔드와 상관없이 같다. NCCL의 실제 대역폭은 공식 자료를 인용한다.
 
 ## 1. 프로세스 그룹: rank, world_size, 초기화
 
@@ -76,9 +76,9 @@ tcp   rank 1/2 backend=gloo sum=1.0
 
 세 방식 모두 rank 0의 0과 rank 1의 1을 더해 1.0을 얻었다. 출력 순서가 rank 순서와 다른 것은 두 프로세스가 동시에 `print`하기 때문이다. 아래 실험은 rank 순서대로 찍으려고 `barrier`로 차례를 맞춘다.
 
-`file://`은 공유 파일 시스템만 있으면 되므로 포트를 열기 어려운 환경에서 쓴다. 같은 파일을 두 번째 실행에 재사용하면 이전 실행의 기록과 섞일 수 있다. 실행마다 새 경로를 쓴다.
+`file://`은 공유 파일 시스템만 있으면 되므로 포트를 열기 어려운 환경에서 쓴다. 같은 파일을 두 번째 실행에 재사용하면 이전 실행의 기록과 섞일 수 있으니 실행마다 새 경로를 쓴다.
 
-Windows에서 Gloo를 쓰면 표준 오류에 `[c10d] The client socket has failed to connect to [HomePC]:29561 (system error: 10049 ...)` 경고가 몇 줄 찍혔다(포트 번호는 실행마다 정한 값). 컴퓨터 이름으로 먼저 연결을 시도하다 실패하고 다시 연결하는 것으로 보이며, 결과에는 영향이 없었다. 글의 출력은 표준 출력만 실었다.
+Windows에서 Gloo를 쓰면 표준 오류에 `[c10d] The client socket has failed to connect to [HomePC]:29561 (system error: 10049 ...)` 경고가 몇 줄 찍혔다(포트 번호는 실행마다 정한 값). 컴퓨터 이름으로 먼저 연결을 시도하다 실패하고 다시 연결하는 것으로 보인다. 결과에는 영향이 없었다. 글의 출력은 표준 출력만 실었다.
 
 ## 2. 집합 통신 8가지
 
@@ -212,14 +212,14 @@ backend=gloo, world_size=4
 출력을 연산별로 읽으면 아래와 같다.
 
 - broadcast는 rank 0의 `[10, 20, 30, 40]`을 나머지 rank의 텐서에 덮어썼다. 받는 쪽 텐서는 같은 크기·dtype으로 미리 만들어 둬야 한다.
-- reduce와 all_reduce는 rank별 값 1, 2, 3, 4의 합 10을 만들었다. reduce는 rank 0만 10을 가졌다. 나머지 rank의 텐서에는 9, 7, 4 같은 중간 합이 남았다(6장에서 다룬다).
+- reduce와 all_reduce는 rank별 값 1, 2, 3, 4의 합 10을 만들었다. reduce에서는 rank 0에만 10이 들어갔다. 나머지 rank의 텐서에는 9, 7, 4 같은 중간 합이 남았다(6장에서 다룬다).
 - gather는 rank 0에만 목록이 생겼다. rank 0이 아닌 rank는 `gather_list=None`을 넘긴다.
 - reduce_scatter는 길이 8짜리 텐서 4개를 원소별로 더한 뒤(`[600, 604, ..., 628]`) 2개씩 잘라 rank 순서대로 나눴다. rank 0은 0번째 조각 `[600, 604]`, rank 3은 마지막 조각 `[624, 628]`을 받았다.
 - all_to_all은 4×4 행렬의 전치와 같다. rank i가 가진 i행이 연산 뒤에는 i열이 된다.
 
 `dist.all_gather`처럼 텐서 목록을 받는 함수와 `dist.all_gather_into_tensor`처럼 큰 텐서 하나를 받는 함수가 짝으로 있다. 목록 버전은 rank마다 크기가 달라도 되지만 결과를 이어 붙이려면 복사가 한 번 더 든다. 연속된 텐서 하나를 쓰는 버전(`all_gather_into_tensor`, `reduce_scatter_tensor`, `all_to_all_single`)은 백엔드가 버퍼에 바로 쓴다. FSDP 같은 라이브러리는 연속 버전을 쓴다.
 
-백엔드마다 지원하는 연산이 다르다. PyTorch 문서의 백엔드 표는 Gloo CPU에서 `all_to_all`을 지원하지 않는다고 적는다. 이 환경에서 확인해 보니 목록 버전과 텐서 버전의 결과가 달랐다.
+백엔드마다 지원하는 연산이 다르다. PyTorch 문서의 백엔드 표에는 Gloo CPU에서 `all_to_all`을 지원하지 않는다고 나온다. 이 환경에서 확인해 보니 목록 버전과 텐서 버전의 결과가 달랐다.
 
 ```python
 # gloo_support.py (일부)
@@ -251,7 +251,7 @@ PyTorch 2.11의 Gloo는 `all_to_all_single`만 구현하고 목록 버전 `all_t
 
 $$\text{all\_reduce}(x) = \text{all\_gather}\big(\text{reduce\_scatter}(x)\big)$$
 
-이 항등식은 ZeRO와 FSDP를 이해하는 출발점이다. DDP는 gradient를 all-reduce해서 모든 rank가 gradient 전체를 가진다. ZeRO-2는 같은 통신을 둘로 나눠 그 사이에 optimizer step을 끼운다. reduce-scatter로 gradient의 자기 조각만 받고, 자기 조각의 파라미터만 갱신한 뒤, 갱신된 파라미터를 all-gather한다. 통신량은 DDP와 같은데 각 rank가 gradient와 optimizer 상태를 1/N만 들고 있으면 된다. 자세한 내용은 [ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})과 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서 다룬다.
+ZeRO와 FSDP를 이해하려면 이 항등식부터 알아야 한다. DDP는 gradient를 all-reduce해서 모든 rank가 gradient 전체를 가진다. ZeRO-2는 같은 통신을 둘로 나눠 그 사이에 optimizer step을 끼운다. reduce-scatter로 gradient의 자기 조각만 받고, 자기 조각의 파라미터만 갱신한 뒤, 갱신된 파라미터를 all-gather한다. 통신량은 DDP와 같은데 각 rank가 gradient와 optimizer 상태를 1/N만 들고 있으면 된다. 자세한 내용은 [ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})과 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서 다룬다.
 
 항등식을 무작위 텐서로 확인했다. 같은 스크립트에서 4장에서 만들 Ring all-reduce(`ring_all_reduce`)도 같이 비교했다.
 
@@ -308,12 +308,12 @@ all-reduce를 가장 단순하게 만들면 reduce로 rank 0에 모은 뒤 broad
 
 ### 4.2 알고리즘
 
-Ring all-reduce는 rank를 원형으로 잇고 각 rank가 오른쪽 이웃에게만 보내고 왼쪽 이웃에게서만 받는다. 텐서는 N개의 chunk로 나눈다. 알고리즘은 두 단계이다.
+Ring all-reduce는 rank를 원형으로 잇는다. 각 rank는 오른쪽 이웃에게만 보내고 왼쪽 이웃에게서만 받는다. 텐서는 N개의 chunk로 나눈다. 알고리즘은 두 단계이다.
 
-1. reduce-scatter 단계(N-1번): 매 단계 각 rank는 chunk 하나를 오른쪽으로 보내고, 왼쪽에서 받은 chunk를 자기 것에 더한다. 보내는 chunk 번호는 rank마다 하나씩 어긋나 있어서 모든 링크가 동시에 일한다. N-1번 뒤 rank r은 chunk (r+1) mod N의 완전한 합을 가진다.
+1. reduce-scatter 단계(N-1번): 단계마다 각 rank는 chunk 하나를 오른쪽으로 보내고 왼쪽에서 받은 chunk를 자기 것에 더한다. 보내는 chunk 번호는 rank마다 하나씩 어긋나 있어서 모든 링크가 동시에 일한다. N-1번 뒤 rank r은 chunk (r+1) mod N의 완전한 합을 가진다.
 2. all-gather 단계(N-1번): 완성된 chunk를 같은 방향으로 돌린다. 이번에는 더하지 않고 덮어쓴다. N-1번 뒤 모든 rank가 모든 chunk의 합을 가진다.
 
-3장의 항등식이 알고리즘 안에 그대로 들어 있다. 앞 단계가 reduce-scatter이고 뒤 단계가 all-gather이다. Gloo 라이브러리의 `gloo::allreduce`(`gloo/allreduce.cc`)도 이 구조이다. 알고리즘을 지정하지 않으면(`UNSPECIFIED`) `RING` 경로로 가고, 코드 주석은 입력을 프로세스 수만큼의 chunk로 나눠 reduce-scatter 루프와 all-gather 루프를 돈다고 설명한다. chunk는 다시 작은 segment로 나눠 파이프라인으로 보낸다. PyTorch 쪽 `ProcessGroupGloo.cpp`에서는 CPU 텐서의 all-reduce가 `AsyncAllreduceWork`로 들어간다. 이 클래스가 Gloo의 어느 알고리즘을 부르는지는 소스에서 끝까지 확인하지 못했다.
+3장의 항등식이 알고리즘 안에 그대로 들어 있다. 앞 단계가 reduce-scatter이고 뒤 단계가 all-gather이다. Gloo 라이브러리의 `gloo::allreduce`(`gloo/allreduce.cc`)도 이 구조이다. 알고리즘을 지정하지 않으면(`UNSPECIFIED`) `RING` 경로로 간다. 코드 주석에는 입력을 프로세스 수만큼의 chunk로 나눠 reduce-scatter 루프와 all-gather 루프를 돈다고 적혀 있다. chunk는 다시 작은 segment로 나눠 파이프라인으로 보낸다. PyTorch 쪽 `ProcessGroupGloo.cpp`에서는 CPU 텐서의 all-reduce가 `AsyncAllreduceWork`로 들어간다. 이 클래스가 Gloo의 어느 알고리즘을 부르는지는 소스에서 끝까지 확인하지 못했다.
 
 send/recv로 구현하면 아래와 같다. `dist.isend`로 보내기를 걸어 두고 `dist.recv`로 받는다. 모든 rank가 `send`부터 부르면 받는 쪽이 아무도 없어 막힐 수 있으므로 보내기는 비동기로 건다.
 
@@ -411,7 +411,7 @@ $$D_{\text{ring}} = 2(N-1)\cdot\frac{M}{N} = 2\,\frac{N-1}{N}\,M$$
 
 $$N=2$$이면 $$M$$, $$N=8$$이면 $$1.75M$$, $$N$$이 커지면 $$2M$$에 다가간다. GPU 수가 늘어도 rank 하나가 보내는 양은 $$2M$$을 넘지 않는다. 모든 rank가 동시에 보내고 받으므로, 링크 하나의 대역폭을 $$B$$라 할 때 대역폭 항은 $$2\frac{N-1}{N}\frac{M}{B}$$이다. 4.1의 단순한 방법은 rank 0 링크 하나로 $$2(N-1)M$$을 보내야 했으니 $$N$$배쯤 차이가 난다.
 
-이 값은 하한이기도 하다. 최종 합의 원소 하나를 만들려면 N개 rank의 값이 어딘가에 모여 $$N-1$$번 더해져야 하고, 결과는 다시 N개 rank에 퍼져야 한다. nccl-tests의 `PERFORMANCE.md`는 이 논리로 all-reduce의 최소 시간이 $$t = \frac{S}{B}\cdot\frac{2(n-1)}{n}$$이라 적고, 이것이 ring·tree 같은 알고리즘 종류와 상관없이 점대점 통신을 쓰는 한 성립한다고 설명한다. Horovod 논문(Sergeev & Del Balso, 2018)은 ring-allreduce가 Patarasuk와 Yuan의 2009년 논문에 기반하며, 그 논문이 이 알고리즘을 대역폭 최적이라고 보였다고 소개한다. 딥러닝에 이 알고리즘을 들여온 것은 2017년 Baidu의 글이었다고 같은 논문이 적는다.
+이 값은 하한이기도 하다. 최종 합의 원소 하나를 만들려면 N개 rank의 값이 어딘가에 모여 $$N-1$$번 더해져야 하고, 결과는 다시 N개 rank에 퍼져야 한다. nccl-tests의 `PERFORMANCE.md`는 이 논리로 all-reduce의 최소 시간이 $$t = \frac{S}{B}\cdot\frac{2(n-1)}{n}$$이라고 적는다. 점대점 통신을 쓰는 한 ring·tree 같은 알고리즘 종류와 상관없이 성립한다는 설명도 있다. Horovod 논문(Sergeev & Del Balso, 2018)은 ring-allreduce가 Patarasuk와 Yuan의 2009년 논문에 기반하며, 그 논문에서 이 알고리즘이 대역폭 최적임을 보였다고 소개한다. Horovod 논문에 따르면 딥러닝에 이 알고리즘을 들여온 것은 2017년 Baidu의 글이었다.
 
 같은 방식으로 세면 다른 연산의 rank당 통신량도 나온다. nccl-tests가 버스 대역폭(busbw)을 계산할 때 곱하는 계수가 이 비율이다.
 
@@ -423,7 +423,7 @@ $$N=2$$이면 $$M$$, $$N=8$$이면 $$1.75M$$, $$N$$이 커지면 $$2M$$에 다�
 | all_to_all | $$\frac{N-1}{N}M$$ | $$(n-1)/n$$ |
 | broadcast, reduce | root가 $$M$$ | $$1$$ |
 
-all_reduce가 reduce_scatter와 all_gather를 더한 값이라는 것이 표에서도 보인다.
+표에서도 all_reduce는 reduce_scatter와 all_gather를 더한 값이다.
 
 ### 4.4 지연: Ring과 Tree
 
@@ -431,9 +431,9 @@ all_reduce가 reduce_scatter와 all_gather를 더한 값이라는 것이 표에�
 
 $$T_{\text{ring}} \approx 2(N-1)\,\alpha + 2\,\frac{N-1}{N}\,M\beta$$
 
-대역폭 항은 N에 거의 무관하지만 지연 항은 단계 수 $$2(N-1)$$에 비례한다. 텐서가 크면 대역폭 항이 지배하고 텐서가 작거나 N이 크면 지연 항이 지배한다. 수천 GPU에서 작은 텐서를 all-reduce하면 ring은 단계 수 때문에 느려진다.
+대역폭 항은 N과 거의 무관하지만 지연 항은 단계 수 $$2(N-1)$$에 비례한다. 텐서가 크면 대역폭 항이, 텐서가 작거나 N이 크면 지연 항이 시간을 좌우한다. 수천 GPU에서 작은 텐서를 all-reduce하면 ring은 단계 수 때문에 느려진다.
 
-Tree 알고리즘은 이진 트리를 따라 위로 reduce하고 아래로 broadcast한다. 단계 수가 $$O(\log N)$$이라 지연 항이 작다. 단순한 이진 트리는 잎 노드가 절반이라 잎의 링크가 보내기만 하고 받지 않는 등 대역폭을 다 쓰지 못한다. NCCL 2.4는 이를 double binary tree로 풀었다. NVIDIA 블로그에 따르면 두 번째 트리를 첫 번째 트리의 잎과 내부 노드를 바꿔 만들어, 각 rank가 한 트리에서는 내부 노드이고 다른 트리에서는 잎이 되게 한다. 데이터를 절반씩 두 트리에 실으면 rank당 주고받는 양이 ring과 비슷해진다. 같은 글은 ring의 지연이 GPU 수에 선형으로 늘어난다고 지적하고, Summit 슈퍼컴퓨터의 최대 24,576 GPU에서 double binary tree가 ring보다 지연을 최대 180배 줄였다고 보고한다.
+Tree 알고리즘은 이진 트리를 따라 위로 reduce하고 아래로 broadcast한다. 단계 수가 $$O(\log N)$$이라 지연 항이 작다. 단순한 이진 트리는 잎 노드가 절반이라 잎의 링크가 보내기만 하고 받지 않는 등 대역폭을 다 쓰지 못한다. NCCL 2.4는 이를 double binary tree로 풀었다. NVIDIA 블로그에 따르면 두 번째 트리는 첫 번째 트리의 잎과 내부 노드를 바꿔 만든다. 그러면 각 rank가 한 트리에서는 내부 노드이고 다른 트리에서는 잎이 된다. 데이터를 절반씩 두 트리에 실으면 rank당 주고받는 양이 ring과 비슷해진다. 같은 글은 ring의 지연이 GPU 수에 선형으로 늘어난다고 지적한다. Summit 슈퍼컴퓨터의 최대 24,576 GPU에서 double binary tree가 ring보다 지연을 최대 180배 줄였다고 보고한다.
 
 | 알고리즘 | 단계 수(지연 항) | rank당 보내는 양 | 맞는 경우 |
 |---|---|---|---|
@@ -505,9 +505,9 @@ median of 20 (ms): all_reduce 16MB=112.9, compute=66.3, sync then compute=173.1,
 
 호출 직후 `is_completed()`는 `False`였고 `wait()` 뒤에는 `True`였다. `get_future()`가 돌려준 future의 결과는 텐서 목록이고, 두 rank의 1을 더한 2가 들어 있었다.
 
-시간은 20번 반복의 중앙값이다(워밍업 3번, 잠금 모드). 통신 112.9 ms와 계산 66.3 ms를 차례로 하면 173.1 ms가 걸렸다. 비동기로 겹치면 123.9 ms였다. 겹친 시간은 둘 중 긴 통신 시간(112.9 ms)에 가깝다. 계산 시간 대부분이 통신 뒤에 숨었다. 완전히 숨지 않은 11 ms는 Gloo의 통신 스레드와 행렬곱 스레드가 같은 CPU 코어를 나눠 쓰기 때문으로 보인다. GPU에서는 통신(NCCL 커널)과 계산이 다른 CUDA 스트림에서 돌기 때문에 사정이 다르다.
+시간은 20번 반복의 중앙값이다(워밍업 3번, 다른 실험 없이 단독 실행). 통신 112.9 ms와 계산 66.3 ms를 차례로 하면 173.1 ms가 걸렸다. 비동기로 겹치면 123.9 ms였다. 겹쳤을 때 걸린 시간은 둘 중 긴 통신 시간(112.9 ms)에 가깝다. 계산 시간 대부분이 통신 뒤에 숨었다. 완전히 숨지 않은 11 ms는 Gloo의 통신 스레드와 행렬곱 스레드가 같은 CPU 코어를 나눠 쓰기 때문으로 보인다. GPU에서는 통신(NCCL 커널)과 계산이 다른 CUDA 스트림에서 돌기 때문에 사정이 다르다.
 
-PyTorch 문서는 `Work.wait()`의 의미가 장치마다 다르다고 적는다. CPU 텐서에서는 통신이 끝날 때까지 프로세스를 막는다. CUDA 텐서(NCCL)에서는 현재 CUDA 스트림이 통신 완료를 기다리게 만들 뿐 CPU는 막지 않는다. 그래서 NCCL에서 `wait()`가 바로 돌아와도 결과가 준비됐다는 뜻이 아니다. 같은 스트림의 다음 커널이 통신 뒤에 실행된다는 뜻이다. 이 순서 보장은 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서 다룬 `wait_stream`과 같은 구조이다. 동기 모드(`async_op=False`)에서도 CUDA는 함수가 돌아온 시점에 커널이 끝났다는 보장이 없다. 시간을 잴 때는 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})처럼 `torch.cuda.synchronize()`를 넣는다.
+PyTorch 문서에 따르면 `Work.wait()`의 의미는 장치마다 다르다. CPU 텐서에서는 통신이 끝날 때까지 프로세스를 막는다. CUDA 텐서(NCCL)에서는 현재 CUDA 스트림이 통신 완료를 기다리게 할 뿐 CPU는 막지 않는다. 그래서 NCCL에서 `wait()`가 바로 돌아와도 결과가 준비됐다는 뜻은 아니고, 같은 스트림의 다음 커널이 통신 뒤에 실행된다는 뜻이다. 이 순서 보장은 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서 다룬 `wait_stream`과 같은 구조이다. 동기 모드(`async_op=False`)에서도 CUDA는 함수가 돌아온 시점에 커널이 끝났다는 보장이 없다. 시간을 잴 때는 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})처럼 `torch.cuda.synchronize()`를 넣는다.
 
 DDP가 backward 도중에 gradient bucket마다 비동기 all-reduce를 걸고, 마지막에 모든 `Work`를 기다리는 것이 이 겹치기이다. [DDP 동작 원리 글]({% post_url 2025-05-26-pytorch-ddp-internals %})에서 다룬다.
 
@@ -542,7 +542,7 @@ def worker(rank, world, port, out, hires):
         # ... 결과 저장
 ```
 
-측정 조건: 잠금 모드, 크기마다 워밍업 3번, 4 MB 이하 30번·그 이상 10번 반복. 매 반복 전 `barrier`로 출발을 맞추고, 각 반복에서 가장 느린 rank의 시간을 썼다. 표의 값은 중앙값이고 괄호는 사분위 범위이다. busbw는 nccl-tests 정의대로 $$S/t \cdot 2(N-1)/N$$으로 계산했다.
+다른 실험 없이 단독으로 실행했고, 크기마다 워밍업을 3번 한 뒤 4 MB 이하는 30번, 그보다 크면 10번 반복했다. 매 반복 전 `barrier`로 출발을 맞추고 각 반복에서 가장 느린 rank의 시간을 썼다. 표의 값은 중앙값이고 괄호는 사분위 범위이다. busbw는 nccl-tests 정의대로 $$S/t \cdot 2(N-1)/N$$으로 계산했다.
 
 ```text
 n=2 size=   0.0039MB  all_reduce=    0.400ms [0.34-0.57]  busbw= 0.010GB/s  my_ring=    0.356ms [0.33-0.40]
@@ -578,13 +578,13 @@ _그림 3. Gloo CPU all-reduce의 크기별 시간(왼쪽)과 busbw(오른쪽). 
 | 16 MB | 126.1 ms | **55.4 ms** | 65.2 ms | 71.3 ms |
 | 64 MB | 504.6 ms | **183.9 ms** | 234.2 ms | 214.2 ms |
 
-읽을 수 있는 것은 세 가지이다.
+여기서 세 가지를 읽을 수 있다.
 
 1. 작은 텐서는 크기와 상관없이 고정 비용이 든다. 4 KB와 256 KB의 시간이 N=2에서 약 0.4 ms, N=4에서 약 1.6~1.7 ms로 거의 같다. N=4가 약 4배인 것은 4.4의 지연 항 $$2(N-1)\alpha$$가 2단계에서 6단계로 늘어나는 것과 방향이 맞는다. 이 구간의 busbw는 0.01 GB/s 아래로, 대역폭을 거의 쓰지 못한다.
 2. 512 KB~1 MB 근처에서 N=2의 시간이 0.6 ms에서 14.9 ms로 뛰었다. 직접 만든 ring도 같은 곳에서 뛰었으므로 Gloo 알고리즘 문제는 아니다. 처음에는 [asyncio 추론 서버 글]({% post_url 2025-03-20-python-asyncio-inference-server %})에서 확인한 Windows 타이머 해상도 15.6 ms를 의심했다. `winmm.timeBeginPeriod(1)`로 해상도를 1 ms로 올려 다시 재도 1 MB에서 10.2 ms, 16 MB에서 116.1 ms로 비슷했다. 타이머 탓은 아니다. 크기가 커지면 Windows TCP 루프백의 동작(소켓 버퍼, 확인 응답 지연)이 바뀌는 것으로 추정하지만 원인을 확인하지 못했다.
 3. 이론과 달리 busbw가 N에 따라 일정하지 않다. 64 MB에서 N=2는 0.13 GB/s, N=4는 0.43 GB/s였다. 같은 컴퓨터의 프로세스들은 메모리와 CPU를 나눠 쓰므로 독립 링크라는 가정이 깨진다. 16 MB 이상 N=2에서는 직접 만든 ring이 Gloo보다 2~3배 빨랐다. 직접 만든 ring은 chunk를 한 번에 보내고, Gloo의 ring은 chunk를 작은 segment로 쪼개 보낸다. segment마다 생기는 루프백 지연이 쌓였을 가능성이 있지만 Gloo 내부를 계측하지는 않았다.
 
-정리하면 이 측정은 지연 구간과 대역폭 구간이 나뉜다는 것만 보여 준다. 대역폭 숫자 자체는 Windows 루프백의 특성이고, 실제 클러스터 성능의 근거로 쓸 수 없다. GPU 클러스터의 NCCL all-reduce는 NVLink·InfiniBand 대역폭에 가까운 busbw를 목표로 하고, nccl-tests는 이 값을 링크 속도와 비교하라고 안내한다. 이 환경에는 GPU가 1장뿐이라 NCCL 수치를 직접 재지 못했다.
+이 측정은 지연 구간과 대역폭 구간이 나뉜다는 것만 보여 준다. 대역폭 숫자 자체는 Windows 루프백의 특성이고, 실제 클러스터 성능의 근거로 쓸 수 없다. GPU 클러스터의 NCCL all-reduce는 NVLink·InfiniBand 대역폭에 가까운 busbw를 목표로 하고, nccl-tests는 이 값을 링크 속도와 비교하라고 안내한다. 이 환경에는 GPU가 1장뿐이라 NCCL 수치를 직접 재지 못했다.
 
 ## 7. 함정과 체크리스트
 
@@ -599,7 +599,7 @@ reduce trial 0 rank 3: [4.0, 4.0, 5.0, 5.0]
 ...(trial 1, 2도 같은 값이라 줄였다)
 ```
 
-문서는 `tensor`가 입력이자 출력이고 함수가 제자리에서 동작하며, dst만 최종 결과를 받는다고 적는다. dst가 아닌 rank의 값은 백엔드가 계산 버퍼로 쓰고 남은 부분합으로 보인다. 원래 값이 다시 필요하면 `reduce` 전에 `clone()`한다.
+문서에는 `tensor`가 입력이자 출력이고 함수가 제자리에서 동작하며, dst만 최종 결과를 받는다고 적혀 있다. dst가 아닌 rank의 값은 백엔드가 계산 버퍼로 쓰고 남은 부분합으로 보인다. 원래 값이 다시 필요하면 `reduce` 전에 `clone()`한다.
 
 **제자리 연산이다.** `all_reduce`, `broadcast`, `reduce`는 입력 텐서를 덮어쓴다. 로그용 지표를 all-reduce하면 그 rank의 원래 값이 사라진다. `async_op=True`로 건 통신의 텐서는 `wait()` 전에 읽거나 쓰지 않는다. 통신 도중에 값이 바뀌면 결과가 깨진다.
 
@@ -609,7 +609,7 @@ reduce trial 0 rank 3: [4.0, 4.0, 5.0, 5.0]
 
 **결과는 비트 단위로 같지 않을 수 있다.** 3장에서 직접 만든 ring과 Gloo의 결과가 2.38e-07만큼 달랐다. 더하는 순서가 다르기 때문이다. rank 수나 알고리즘을 바꾼 실행끼리 `torch.equal`로 비교하지 않는다.
 
-**작은 텐서를 여러 번 보내지 않는다.** 6장에서 256 KB 이하 텐서는 크기와 거의 상관없이 한 번에 N=2에서 약 0.4 ms, N=4에서 약 1.6 ms가 걸렸다. 파라미터마다 따로 all-reduce하면 이 고정 비용이 파라미터 수만큼 쌓인다. DDP가 gradient를 25 MB bucket으로 묶어 보내는 이유이다.
+**작은 텐서를 여러 번 보내지 않는다.** 6장에서 256 KB 이하 텐서는 크기와 거의 상관없이 한 번에 N=2에서 약 0.4 ms, N=4에서 약 1.6 ms가 걸렸다. 파라미터마다 따로 all-reduce하면 이 고정 비용이 파라미터 수만큼 쌓인다. DDP가 gradient를 25 MB bucket으로 묶어 보내는 것은 이 때문이다.
 
 체크리스트:
 
@@ -625,10 +625,10 @@ reduce trial 0 rank 3: [4.0, 4.0, 5.0, 5.0]
 
 - 프로세스 그룹은 `init_process_group`이 만들고, `env://`·`tcp://`·`file://`은 서로를 찾는 방법(store)만 다르다. 텐서는 store가 아니라 백엔드 연결로 오간다.
 - 집합 통신 8가지 중 학습에서 자주 쓰는 것은 broadcast(DDP 시작), all-reduce(DDP gradient), reduce-scatter와 all-gather(ZeRO·FSDP), all-to-all(MoE)이다.
-- all-reduce는 reduce-scatter 뒤 all-gather와 같다. 이 항등식을 두 단계로 나눠 쓰는 것이 ZeRO와 FSDP이다.
+- all-reduce는 reduce-scatter 뒤 all-gather와 같다. ZeRO와 FSDP는 이 항등식을 두 단계로 나눠 쓴다.
 - Ring all-reduce에서 rank 하나가 보내는 양은 $$2\frac{N-1}{N}M$$이고 $$2M$$을 넘지 않는다. 대신 단계 수 $$2(N-1)$$만큼 지연이 쌓인다. 노드가 많고 텐서가 작으면 tree가 유리하다.
-- `async_op=True`는 `Work`를 돌려주고, CPU에서 `wait()`는 프로세스를 막고 CUDA에서는 스트림만 막는다. 이 환경에서 16 MB all-reduce와 행렬곱을 겹치면 173.1 ms가 123.9 ms가 됐다.
-- send/recv로 만든 20줄 남짓한 ring이 `dist.all_reduce`와 같은 결과를 냈다. Windows 루프백 Gloo에서는 작은 텐서의 고정 비용(약 0.4~1.6 ms)과 1 MB 근처의 지연 급증이 보였고, 대역폭 숫자는 실제 클러스터와 비교할 수 없다.
+- `async_op=True`는 `Work`를 돌려준다. `wait()`는 CPU에서 프로세스를 막고 CUDA에서는 스트림만 막는다. 이 환경에서 16 MB all-reduce와 행렬곱을 겹치니 173.1 ms가 123.9 ms로 줄었다.
+- send/recv로 만든 20줄 남짓한 ring이 `dist.all_reduce`와 같은 결과를 냈다. Windows 루프백 Gloo에서는 작은 텐서의 고정 비용(약 0.4~1.6 ms)과 1 MB 근처의 지연 급증이 보였다. 대역폭 숫자는 실제 클러스터와 비교할 수 없다.
 
 다음 글 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})는 DDP가 gradient를 bucket으로 묶어 backward 도중에 비동기 all-reduce를 거는 구조를 다룬다. reduce-scatter와 all-gather를 쓰는 메모리 절약 방식은 [ZeRO Stage 1·2·3]({% post_url 2025-09-03-distributed-zero-stages %})에서 이어진다.
 

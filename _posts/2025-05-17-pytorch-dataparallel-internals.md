@@ -14,11 +14,11 @@ math: true
 
 > GPU 2장짜리 서버에서 `model = nn.DataParallel(model)` 한 줄을 넣었다. 학습은 돌아가는데 epoch 시간은 1.3배 남짓 줄었고, `nvidia-smi`를 보면 GPU 0만 메모리가 가득 차고 GPU 1은 절반쯤 비어 있다. 배치를 키우면 GPU 0에서 먼저 OOM이 난다. 한 줄로 끝나는 API가 왜 이런 모양으로 동작하는지 소스를 따라가 본다.
 
-PyTorch 문서는 단일 노드에서도 `DataParallel` 대신 `DistributedDataParallel`을 쓰라고 권한다. 이 글은 그 권고의 근거를 `torch/nn/parallel/` 소스와 실험으로 확인한다. 실험 환경에는 GPU가 1장뿐이다. 그래서 `device_ids=[0, 0]`처럼 같은 장치 번호를 여러 번 넣어, 연산 능력은 그대로 두고 DP의 소프트웨어 경로만 돌린다. 장치 간 전송 대역폭과 실제 2장 확장 효율은 이 환경에서 재지 못했다. 그 부분은 공식 문서와 소스를 근거로 설명한다.
+PyTorch 문서는 단일 노드에서도 `DataParallel` 대신 `DistributedDataParallel`을 쓰라고 권한다. 이 글은 그 권고의 근거를 `torch/nn/parallel/` 소스와 실험으로 확인한다. 실험 환경에는 GPU가 1장뿐이다. 그래서 `device_ids=[0, 0]`처럼 같은 장치 번호를 여러 번 넣어 연산 능력은 그대로 둔 채 DP의 소프트웨어 경로만 돌린다. 장치 간 전송 대역폭과 실제 2장 확장 효율은 이 환경에서 재지 못했다. 그 부분은 공식 문서와 소스를 근거로 설명한다.
 
 ## 1. 문제 재현: 복제본을 늘리면 시간이 늘어난다
 
-GPU 1장에서 `DataParallel(net, [0, 0])`은 오류 없이 돈다(PyTorch 2.11 기준). 같은 GPU 위에 복제본 두 개를 만들고 스레드 두 개로 각자 절반 배치를 처리한다. 전체 연산량은 같으므로, `plain`과의 차이는 DP가 더한 비용이다.
+GPU 1장에서 `DataParallel(net, [0, 0])`은 오류 없이 돈다(PyTorch 2.11 기준). 같은 GPU 위에 복제본 두 개를 만들고 스레드 두 개로 각자 절반 배치를 처리한다. 전체 연산량은 같으므로 `plain`과의 차이는 DP가 더한 비용이다.
 
 모델은 두 종류를 쓴다. `wide`는 큰 층 몇 개로 연산이 무겁고, `deep`은 작은 층 101개로 모듈 수가 많다.
 
@@ -63,7 +63,7 @@ DP[0,0,0,0]    109.36 ms  (sd 14.29)
 
 측정 조건은 FP32, 배치 512, 워밍업 10회 뒤 30회의 중앙값이다. forward, loss, backward까지 재고 optimizer step은 넣지 않았다.
 
-`DP[0]`은 `plain`과 거의 같다. 장치가 하나면 DP가 복제를 건너뛰기 때문이다(2장에서 소스로 확인한다). 복제본이 둘이 되면 `wide`는 30%, `deep`은 2.4배 느려진다. 복제본 4개에서 `deep`은 4.5배이다. 같은 일을 나눠 했을 뿐인데 작은 층이 많은 모델일수록 비용이 크게 늘었다.
+`DP[0]`은 `plain`과 거의 같다. 장치가 하나면 DP가 복제를 건너뛰기 때문이다(2장에서 소스로 확인한다). 복제본이 둘이 되면 `wide`는 30%, `deep`은 2.4배 느려진다. 복제본이 4개면 `deep`은 4.5배 느려진다. 같은 일을 나눠 했을 뿐인데 작은 층이 많은 모델일수록 비용이 크게 늘었다.
 
 실제 GPU 2장이면 연산이 둘로 나뉘어 이 오버헤드를 일부 상쇄한다. 그래도 오버헤드 자체는 사라지지 않는다. 도입부의 "1.3배 남짓"은 이 두 효과가 겹친 결과로 읽어야 한다.
 
@@ -99,7 +99,7 @@ return self.gather(outputs, self.output_device)
 - 버퍼(BatchNorm의 `running_mean` 등)는 `detach=True`로 따로 복사한다. 버퍼에는 그래디언트가 흐르지 않는다.
 - `network.modules()`의 모듈마다 `module._replicate_for_data_parallel()`로 얕은 사본을 만들고, 자식 모듈·파라미터·버퍼 속성을 복사본으로 다시 연결한다. 이 부분은 파이썬 for 루프이며 모듈 수 × 장치 수만큼 돈다.
 
-복제본의 파라미터는 `nn.Parameter`가 아니다. 소스 주석은 "parameters in replicas are no longer leaves"라고 적고, `setattr`로 일반 텐서 속성을 붙인다. 이 텐서들의 `grad_fn`은 `BroadcastBackward`이다. 그래서 복제본에서 계산한 그래디언트가 autograd 그래프를 따라 원본 파라미터로 돌아간다.
+복제본의 파라미터는 `nn.Parameter`가 아니다. 소스 주석에 "parameters in replicas are no longer leaves"라고 적혀 있고, 코드는 `setattr`로 일반 텐서 속성을 붙인다. 이 텐서의 `grad_fn`은 `BroadcastBackward`이다. 그래서 복제본에서 계산한 그래디언트가 autograd 그래프를 따라 원본 파라미터로 돌아간다.
 
 ### 2.3 parallel_apply: threading.Thread
 
@@ -109,7 +109,7 @@ return self.gather(outputs, self.output_device)
 - `torch.accelerator.device_index(device)`와 해당 장치의 현재 stream으로 들어가 `module(*input, **kwargs)`를 부른다.
 - 결과나 예외(`ExceptionWrapper`)를 `threading.Lock`으로 보호한 딕셔너리에 넣는다.
 
-메인 스레드는 모든 스레드를 `join`한 뒤 결과를 모은다. 모든 복제본이 한 프로세스, 한 인터프리터 안에서 돈다. 파이썬 코드가 실행되는 동안에는 GIL을 하나씩 돌려 써야 한다.
+메인 스레드는 모든 스레드를 `join`한 뒤 결과를 모은다. 모든 복제본이 한 프로세스, 한 인터프리터 안에서 돈다. 파이썬 코드를 실행하는 동안에는 스레드들이 GIL을 번갈아 잡아야 한다.
 
 ### 2.4 backward: Broadcast의 역함수가 GPU 0으로 합친다
 
@@ -130,7 +130,7 @@ _그림 1. DP 한 step. 입력·파라미터는 GPU 0에서 나가고, 출력·l
 
 ## 3. 내부 들여다보기
 
-2장의 설명을 직접 출력해 확인한다. forward 안에서 장치, 배치 크기, 스레드 이름을 찍는 모듈을 `DataParallel(net, [0, 0])`로 감싼다. forward를 셀 때마다 1씩 늘리는 `calls` 속성도 둔다.
+2장의 설명을 직접 출력해 확인한다. forward 안에서 장치, 배치 크기, 스레드 이름을 찍는 모듈을 `DataParallel(net, [0, 0])`로 감싼다. forward가 불릴 때마다 1씩 늘어나는 `calls` 속성도 둔다.
 
 ```python
 # exp1_structure.py (import 생략)
@@ -198,7 +198,7 @@ net.fc1.weight.grad is None? False
 출력에서 확인되는 사실은 다섯 가지이다.
 
 - forward는 `_worker`라는 이름의 스레드 두 개에서 배치 4개씩 실행된다. forward를 부를 때마다 스레드 번호가 늘어난다. 스레드를 매번 새로 만든다는 뜻이다.
-- `net.calls`는 0이다. `self.calls += 1`은 복제본 객체에 일어났고, 복제본은 forward가 끝나면 버려진다. `DataParallel` 문서의 경고 그대로이다.
+- `net.calls`는 0이다. `self.calls += 1`은 복제본 객체에서 실행됐고, 복제본은 forward가 끝나면 버려진다. `DataParallel` 문서가 경고하는 그대로이다.
 - 복제본의 가중치는 `Tensor`이고 leaf가 아니며 `grad_fn`이 `BroadcastBackward`이다. 그래서 `.parameters()`로는 하나도 보이지 않는다.
 - replica0의 가중치는 원본과 저장소를 공유한다. `comm.broadcast_coalesced`는 원본이 있는 장치에서 복사하지 않는다. 문서는 이 성질 덕분에 `device[0]` 복제본의 in-place 버퍼 갱신(BatchNorm)이 원본에 남는다고 설명한다.
 - backward 그래프는 `GatherBackward` → `BroadcastBackward` 순으로 이어진다. 원본 `fc1.weight.grad`가 채워졌다.
@@ -244,12 +244,12 @@ deep/[0, 0]/serial           scatter=  0.08  replicate=  6.57  parallel_apply= 1
 deep/[0, 0, 0, 0]/thread     scatter=  0.08  replicate= 11.26  parallel_apply= 17.29  gather=  0.21  loss=  0.09  backward= 52.38  total= 81.31 ms
 ```
 
-여기서 `[0]`은 `replicate`를 직접 부른 값이다. `DataParallel`은 장치가 하나면 이 단계를 건너뛴다. 실험실 GPU를 다른 세션과 나눠 쓰므로 같은 설정도 실행마다 10~20% 흔들린다. `deep/[0, 0]`은 1장 실행에서 57.6 ms, 이 실행에서 47.0 ms였다.
+여기서 `[0]`은 `replicate`를 직접 부른 값이다. `DataParallel`은 장치가 하나면 이 단계를 건너뛴다. GPU를 다른 작업과 나눠 쓰므로 같은 설정도 실행마다 10~20% 흔들린다. `deep/[0, 0]`은 1장 실행에서 57.6 ms, 이 실행에서 47.0 ms였다.
 
 ![단계별 시간 누적 막대](/assets/img/posts/pytorch-dataparallel-internals/dp-stage-time.webp)
 _그림 2. 복제본 수에 따른 단계별 시간. `deep`에서는 replicate가 3.9 ms에서 11.3 ms로, backward가 15.5 ms에서 52.4 ms로 늘어난다. (출처: 직접 작성)_
 
-표로 다시 정리하면 다음과 같다.
+표로 다시 정리했다.
 
 | 모델 | 단계 | 복제본 1 | 복제본 2 | 복제본 4 |
 | --- | --- | ---: | ---: | ---: |
@@ -264,9 +264,9 @@ _그림 2. 복제본 수에 따른 단계별 시간. `deep`에서는 replicate�
 
 - scatter·gather·loss는 0.1~0.2 ms로 작다. 같은 GPU 안 복사이기 때문이다. 실제로 GPU가 다르면 이 단계가 장치 간 전송이 된다(5.4절).
 - replicate는 파라미터 크기보다 모듈 수에 비례한다. 파라미터가 10배 많은 `wide`(16.8M)는 0.5 ms인데, 모듈이 202개인 `deep`(1.65M)은 3.9~11.3 ms이다. 2.2절의 파이썬 for 루프 비용이다.
-- `deep`의 forward와 backward는 복제본 수에 거의 비례해 늘어난다. 층 하나의 연산이 작아 GPU가 커널을 기다리는 쪽이 아니라 CPU가 커널을 내는 쪽이 병목이다. 복제본이 늘면 내야 할 커널 수가 그만큼 늘어난다.
+- `deep`의 forward와 backward는 복제본 수에 거의 비례해 늘어난다. 층 하나의 연산이 작아 GPU가 아니라 커널을 내는 CPU 쪽이 병목이다. 복제본이 늘면 내야 할 커널 수가 그만큼 늘어난다.
 
-실제 GPU가 여러 장이면 forward·backward의 커널 실행 자체는 장치별로 병렬이 된다. 커널을 내는 CPU 쪽 작업은 한 프로세스에 모인다. `deep` 같은 모델에서 GPU를 늘려도 빨라지지 않는 이유가 이것이다.
+실제 GPU가 여러 장이면 forward·backward의 커널 실행 자체는 장치별로 병렬이 되지만 커널을 내는 CPU 쪽 작업은 한 프로세스에 모인다. `deep` 같은 모델이 GPU를 늘려도 빨라지지 않는 것은 이 때문이다.
 
 ## 5. 느린 이유 다섯 가지
 
@@ -311,7 +311,7 @@ big   1개=  38.95 ms  순서대로 2개=  81.86 ms  parallel_apply 2개=  43.83
 | tiny: Linear(32) 300개, 배치 8 | 7.50 | 8.24 | 0.91배 |
 | big: Linear(1024) 4개, 배치 512 | 81.86 | 43.83 | **1.87배** |
 
-큰 행렬곱은 스레드 두 개가 거의 완전히 겹친다. 연산 시간 대부분을 GIL 밖의 C++ 커널에서 보내기 때문이다. 작은 연산 300개는 스레드를 써도 빨라지지 않고 오히려 약 10% 느려졌다. 시간 대부분이 GIL을 쥔 파이썬 코드이고, 스레드 생성과 GIL 전환 비용이 더해졌다.
+큰 행렬곱은 스레드 두 개가 거의 완전히 겹친다. 연산 시간 대부분을 GIL 밖의 C++ 커널에서 보내기 때문이다. 작은 연산 300개는 스레드를 써도 빨라지지 않고 오히려 약 10% 느려졌다. 시간 대부분을 GIL을 쥔 채 파이썬 코드를 실행하는 데 쓰고, 여기에 스레드 생성과 GIL 전환 비용이 더해졌다.
 
 GPU 모듈에서는 파이썬 스레드가 하는 일이 커널을 큐에 넣는 것뿐이다. 커널이 크면 GPU가 바쁘고 CPU는 여유가 있어 GIL이 문제되지 않는다. 커널이 작으면 `tiny`와 같은 상황이 된다. 4장의 `deep`에서 스레드 버전(11.1 ms)이 순차 버전(16.4 ms)보다 빨랐던 것은 디스패치 일부가 GIL 밖에서 겹쳤기 때문으로 보인다. 그래도 복제본 1개(8.1 ms)보다는 느렸다.
 
@@ -319,11 +319,11 @@ GPU 모듈에서는 파이썬 스레드가 하는 일이 커널을 큐에 넣는
 
 `replicate`는 forward마다 불린다. 파라미터를 장치마다 복사하고, 모듈 객체를 모듈 수 × 장치 수만큼 새로 만든다. 4장의 `deep`에서 복제본 4개의 replicate는 11.3 ms로, 복제본 1개의 forward 전체(8.1 ms)보다 길었다.
 
-파라미터 복사량도 매 step 생긴다. 파라미터가 $$P$$개(FP32)이고 GPU가 $$N$$장이면 forward 때 $$4P(N-1)$$바이트를 GPU 0에서 내보내고, backward 때 같은 양의 grad를 GPU 0으로 모은다. 1억 파라미터 모델을 GPU 4장에서 돌리면 step마다 1.2 GB씩 두 번 오간다(계산값). DDP는 프로세스마다 모델을 한 번만 만들고 step마다 grad all-reduce만 한다. all-reduce의 통신량은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})에서 다룬다.
+파라미터 복사도 매 step 일어난다. 파라미터가 $$P$$개(FP32)이고 GPU가 $$N$$장이면 forward 때 $$4P(N-1)$$바이트를 GPU 0에서 내보내고, backward 때 같은 양의 grad를 GPU 0으로 모은다. 1억 파라미터 모델을 GPU 4장에서 돌리면 step마다 1.2 GB씩 두 번 오간다(계산값). DDP는 프로세스마다 모델을 한 번만 만들고 step마다 grad all-reduce만 한다. all-reduce의 통신량은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})에서 다룬다.
 
 ### 5.3 GPU 0 쏠림
 
-그림 1에서 GPU 0에만 있는 것을 모으면 다음과 같다.
+그림 1에서 GPU 0에만 있는 것을 표로 모았다.
 
 | 항목 | GPU 0 | GPU 1 이후 |
 | --- | --- | --- |
@@ -334,9 +334,9 @@ GPU 모듈에서는 파이썬 스레드가 하는 일이 커널을 큐에 넣는
 | loss와 출력 grad | 있다 | 자기 몫만 |
 | grad 합산 버퍼 | 있다 | 없다 |
 
-Adam이면 optimizer 상태가 파라미터의 2배이다. 원본 파라미터와 grad까지 합치면 GPU 0은 다른 GPU보다 파라미터 3~4배분을 더 갖는다. 출력이 큰 모델에서는 gather가 더 크다. 배치 16, 길이 1024, 어휘 50257인 언어 모델의 FP32 logits는 $$16 \times 1024 \times 50257 \times 4$$ 바이트로 약 3.07 GiB이다(계산값). DP는 이 전체를 GPU 0에 모으고, backward 때 같은 크기의 grad도 GPU 0에 만든다.
+Adam이면 optimizer 상태가 파라미터의 2배이다. 원본 파라미터와 grad까지 합치면 GPU 0은 다른 GPU보다 파라미터 크기의 3~4배만큼을 더 갖는다. 출력이 큰 모델에서는 gather가 더 크다. 배치 16, 길이 1024, 어휘 50257인 언어 모델의 FP32 logits는 $$16 \times 1024 \times 50257 \times 4$$ 바이트로 약 3.07 GiB이다(계산값). DP는 이 전체를 GPU 0에 모으고, backward 때 같은 크기의 grad도 GPU 0에 만든다.
 
-계산 시간도 쏠린다. loss 계산, grad 합산, optimizer step은 GPU 0만 한다. 그동안 다른 GPU는 논다. 이 환경에는 GPU가 1장뿐이라 장치별 메모리 차이를 실측하지 못했다. 위 표는 소스에서 각 텐서가 놓이는 장치를 따라 정리한 것이다.
+계산 시간도 쏠린다. loss 계산, grad 합산, optimizer step은 GPU 0에서만 돌고 그동안 다른 GPU는 논다. 이 환경에는 GPU가 1장뿐이라 장치별 메모리 차이를 실측하지 못했다. 위 표는 소스에서 각 텐서가 놓이는 장치를 따라가며 정리했다.
 
 ### 5.4 장치 간 전송
 
@@ -386,11 +386,11 @@ BatchNorm=True   grad 최대 차이=2.08e-01
   num_batches_tracked: 2
 ```
 
-BatchNorm이 없으면 DP와 단일 장치의 grad는 부동소수점 오차(1.49e-08) 안에서 같다. BatchNorm이 있으면 grad가 0.208까지 달라진다. `running_mean`은 앞쪽 4개 샘플로 계산한 값과 일치한다. 전체 배치 기준과는 0.12 차이가 난다.
+BatchNorm이 없으면 DP와 단일 장치의 grad는 부동소수점 오차(1.49e-08) 안에서 같다. BatchNorm이 있으면 grad 차이가 0.208까지 벌어진다. `running_mean`은 앞쪽 4개 샘플로 계산한 값과 일치하고, 전체 배치로 계산한 값과는 0.12 차이가 난다.
 
-`num_batches_tracked`가 2인 것은 같은 장치 번호를 두 번 쓴 실험의 부작용이다. 확인해 보니 `replicate(bn, [0, 0])`에서 `running_mean`·`running_var`는 replica0만 원본과 저장소를 공유했다. 반면 int64 스칼라 버퍼인 `num_batches_tracked`는 두 복제본 모두 원본을 공유했다(`probe2.py`). 실제로 GPU가 다르면 replica1의 버퍼는 다른 장치의 복사본이므로 이런 공유가 생길 수 없다. 이 값은 실제 다중 GPU 동작으로 읽지 않는다.
+`num_batches_tracked`가 2인 것은 같은 장치 번호를 두 번 쓴 실험의 부작용이다. 확인해 보니 `replicate(bn, [0, 0])`에서 `running_mean`·`running_var`는 replica0만 원본과 저장소를 공유했다. 반면 int64 스칼라 버퍼인 `num_batches_tracked`는 두 복제본 모두 원본을 공유했다(`probe2.py`). 실제로 GPU가 다르면 replica1의 버퍼는 다른 장치의 복사본이므로 이런 공유가 생길 수 없다. 이 값을 실제 다중 GPU의 동작으로 보면 안 된다.
 
-배치 통계를 장치 전체로 맞추려면 `nn.SyncBatchNorm`이 필요한데, 이 모듈은 DDP와 함께만 동작한다. DP에서는 장치당 배치를 충분히 크게 잡는 것 말고는 방법이 없다.
+배치 통계를 장치 전체에서 맞추려면 `nn.SyncBatchNorm`이 필요한데, 이 모듈은 DDP와 함께만 동작한다. DP에서는 장치당 배치를 충분히 크게 잡는 것 말고는 방법이 없다.
 
 ## 6. 함정과 체크리스트
 
@@ -413,7 +413,7 @@ hook은 복제본마다 한 번씩, 각자의 배치 조각으로 불린다. 활
 DP를 쓰고 있거나 써야 할 때 확인할 것을 정리한다.
 
 - [ ] forward에서 `self.xxx = ...`로 모듈 속성을 바꾸지 않는다. 복제본에 쓰이고 버려진다(3장의 `calls == 0`).
-- [ ] forward hook이 장치 수만큼, 스레드에서 불린다는 것을 전제로 짠다. hook 안에서 공유 리스트에 쓰면 경쟁 조건이 생길 수 있다.
+- [ ] forward hook은 스레드에서 장치 수만큼 불린다고 보고 짠다. hook 안에서 공유 리스트에 쓰면 경쟁 조건이 생길 수 있다.
 - [ ] 모델이 0차원 텐서(스칼라 loss)를 반환하면 `Gather`가 경고와 함께 길이 N 벡터로 바꾼다. `loss.mean()`을 해야 한다.
 - [ ] 텐서가 아닌 forward 인자(파이썬 객체)는 스레드가 공유한다. forward에서 고치지 않는다.
 - [ ] BatchNorm이 있으면 장치당 배치 크기를 확인한다. `running_mean`은 GPU 0 몫으로만 갱신된다.
@@ -424,9 +424,9 @@ DP를 쓰고 있거나 써야 할 때 확인할 것을 정리한다.
 
 ## 7. 정리
 
-`DataParallel`은 한 프로세스에서 매 step 모델을 복제하고, 파이썬 스레드로 복제본을 돌리고, 출력·grad를 GPU 0으로 모은다. 이 구조에서 다섯 가지 비용이 나온다. GIL 경합, 매 step 복제, GPU 0 쏠림, GPU 0 중심 전송, BatchNorm 통계 분할이다. GPU 1장에 복제본 2개를 올린 실험에서 같은 연산량의 step이 `wide`는 1.3배, 작은 층 101개짜리 `deep`은 2.4배 느려졌다. 작은 연산이 많을수록 파이썬 쪽 비용이 드러났다.
+`DataParallel`은 한 프로세스에서 매 step 모델을 복제하고, 파이썬 스레드로 복제본을 돌리고, 출력·grad를 GPU 0으로 모은다. 이 구조에서 GIL 경합, 매 step 복제, GPU 0 쏠림, GPU 0 중심 전송, BatchNorm 통계 분할이라는 다섯 가지 비용이 나온다. GPU 1장에 복제본 2개를 올린 실험에서 같은 연산량의 step이 `wide`는 1.3배, 작은 층 101개짜리 `deep`은 2.4배 느려졌다. 작은 연산이 많을수록 파이썬 쪽 비용이 드러났다.
 
-PyTorch 문서는 단일 노드에서도 DDP를 권한다. DDP는 GPU마다 프로세스를 따로 두어 GIL을 나눠 쓰지 않고, 모델을 처음에 한 번만 복사하고, step마다 grad all-reduce만 한다. 다음 글 [집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})에서 all-reduce가 무엇이고 Ring 알고리즘이 GPU 하나에 전송을 몰지 않는 이유를 다룬다. DDP의 bucket과 backward 겹치기는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, DP 코드를 DDP로 옮기는 절차는 [DP에서 DDP로 옮기기]({% post_url 2025-05-29-pytorch-dp-to-ddp-migration %})에서 다룬다.
+PyTorch 문서는 단일 노드에서도 DDP를 권한다. DDP는 GPU마다 프로세스를 따로 두어 GIL을 나눠 쓰지 않고, 모델을 처음에 한 번만 복사하고, step마다 grad all-reduce만 한다. 다음 글 [집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})에서 all-reduce가 무엇인지, Ring 알고리즘이 왜 GPU 하나에 전송을 몰지 않는지 다룬다. DDP의 bucket과 backward 겹치기는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, DP 코드를 DDP로 옮기는 절차는 [DP에서 DDP로 옮기기]({% post_url 2025-05-29-pytorch-dp-to-ddp-migration %})에서 다룬다.
 
 ## 참고 자료
 

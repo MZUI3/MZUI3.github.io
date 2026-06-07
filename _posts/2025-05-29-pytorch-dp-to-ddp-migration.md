@@ -15,7 +15,7 @@ description: "단일 GPU·DataParallel 학습 스크립트를 DistributedDataPar
 
 이 글은 CIFAR-10 ResNet-18 학습 스크립트 하나를 DDP로 옮기면서 바뀌는 줄을 모두 짚는다. 각 변경이 왜 필요한지는 실제로 실행한 로그로 확인한다. DDP 내부(bucket, backward와 통신 겹치기)는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서 다루고, 여기서는 "학습 스크립트에서 무엇을 바꾸나"만 다룬다.
 
-이 환경은 GPU가 1장이고 Windows라서 NCCL이 없다. 그래서 모든 실험은 GPU 1장을 프로세스 2개가 나눠 쓰고 Gloo 백엔드로 통신한다. 원리와 코드 변경은 GPU 여러 장 + NCCL과 같지만, 속도 이득은 이 환경에서 측정할 수 없다. Windows에서만 필요한 우회가 두 가지 있었고, 2장과 8장에 따로 적는다.
+이 환경은 GPU가 1장이고 Windows라서 NCCL이 없다. 그래서 모든 실험에서 GPU 1장을 프로세스 2개가 나눠 쓰고 Gloo 백엔드로 통신한다. 원리와 코드 변경은 GPU 여러 장 + NCCL과 같지만, 속도 이득은 이 환경에서 측정할 수 없다. Windows에서만 필요한 우회가 두 가지 있었는데 2장과 8장에 따로 적는다.
 
 ## 1. 바꿀 줄 한눈에 보기
 
@@ -25,7 +25,7 @@ DP 스크립트와 단일 GPU 스크립트의 차이는 대개 `model = nn.DataP
 
 ### 1.2 단일 GPU → DDP diff
 
-아래는 실험에 쓴 두 파일 `train_single.py`와 `train_ddp.py`를 `diff -u`로 비교한 실제 출력이다. 데이터는 CIFAR-10(학습 50,000장, 테스트 10,000장)을 텐서로 미리 올려 두고, 모델은 `torchvision.models.resnet18(num_classes=10)`이다. 두 파일에서 같은 부분(데이터 읽기 함수, 학습 루프의 forward·backward)은 diff에 나오지 않는다.
+아래는 실험에 쓴 두 파일 `train_single.py`와 `train_ddp.py`를 `diff -u`로 비교한 실제 출력이다. 데이터는 CIFAR-10(학습 50,000장, 테스트 10,000장)을 텐서로 미리 올려 두고, 모델은 `torchvision.models.resnet18(num_classes=10)`을 쓴다. 두 파일에서 같은 부분(데이터 읽기 함수, 학습 루프의 forward·backward)은 diff에 나오지 않는다.
 
 ```diff
 --- train_single.py
@@ -150,9 +150,9 @@ DP 스크립트와 단일 GPU 스크립트의 차이는 대개 `model = nn.DataP
 | 로깅·저장 | `if rank == 0`, `model.module.state_dict()`, `dist.barrier()` | 한 번만 쓰고, 접두사 없는 키로 저장한다(5장) |
 | 정리 | `dist.destroy_process_group()` | 프로세스 그룹 자원을 반납한다 |
 
-배치 크기 인자도 뜻이 바뀌었다. 단일 GPU의 `--batch-size 256`은 전체 배치이고, DDP의 `--batch-size 128`은 rank당 배치이다. 2 프로세스이면 한 step의 전체 배치가 256으로 같다(6장).
+배치 크기 인자도 뜻이 바뀌었다. 단일 GPU의 `--batch-size 256`은 전체 배치이고, DDP의 `--batch-size 128`은 rank당 배치이다. 프로세스가 2개이면 한 step의 전체 배치가 256으로 같다(6장).
 
-Windows에서만 필요한 줄이 두 군데 있다. `import winfix`와 `register_comm_hook(...)` 줄이다. 리눅스 + NCCL 환경에서는 둘 다 지운다. 이유는 2.3절과 8.1절에 적는다.
+Windows에서만 필요한 줄은 `import winfix`와 `register_comm_hook(...)` 두 군데이다. 리눅스 + NCCL 환경에서는 둘 다 지운다. 이유는 2.3절과 8.1절에 적는다.
 
 ## 2. torchrun이 넣어 주는 것
 
@@ -209,7 +209,7 @@ _그림 1. torchrun은 elastic agent 프로세스가 rendezvous용 TCPStore를 �
 
 ### 2.2 `mp.spawn`과 비교
 
-`torch.multiprocessing.spawn`으로 프로세스를 직접 띄워도 DDP는 돈다. 이때는 `rank`를 함수 인자로 받고 `init_method`와 `world_size`를 직접 넘긴다([집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})의 예제가 이 방식이다). `torchrun`을 쓰면 rank 계산과 주소 전달을 런처가 맡고, 같은 스크립트를 노드 수만 바꿔 멀티노드로 늘릴 수 있다. 실패한 worker를 다시 띄우는 elastic 기능(2.4절)도 `torchrun`에만 있다. `torch/distributed/run.py`의 docstring은 job·cluster 관리자에서 멀티노드 작업의 진입점으로 `torchrun`을 쓰라고 적는다.
+`torch.multiprocessing.spawn`으로 프로세스를 직접 띄워도 DDP는 돈다. 이때는 `rank`를 함수 인자로 받고 `init_method`와 `world_size`를 직접 넘긴다([집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})의 예제가 이 방식이다). `torchrun`을 쓰면 rank 계산과 주소 전달을 런처가 맡고, 같은 스크립트를 노드 수만 바꿔 멀티노드로 늘릴 수 있다. 실패한 worker를 다시 띄우는 elastic 기능(2.4절)도 `torchrun`에만 있다. `torch/distributed/run.py`의 docstring에는 job·cluster 관리자에서 멀티노드 작업의 진입점으로 `torchrun`을 쓰라고 적혀 있다.
 
 ### 2.3 Windows에서 torchrun이 뜨지 않는 문제
 
@@ -264,7 +264,7 @@ if __name__ == "__main__":
 
 ### 2.4 elastic 재시작: `--max-restarts`
 
-`torch/distributed/run.py` docstring의 "Failure Modes"는 worker `n`개 중 `k<=n`개가 실패하면 모든 worker를 멈추고 `max_restarts`번까지 다시 띄운다고 적는다. 일부만 다시 띄우지 않는다는 점이 중요하다. 재시작된 worker는 처음부터 다시 실행되므로, 스크립트가 시작할 때 체크포인트를 찾아 이어 가야 의미가 있다. `TORCHELASTIC_RESTART_COUNT`로 몇 번째 실행인지 알 수 있다.
+`torch/distributed/run.py` docstring의 "Failure Modes"에는 worker `n`개 중 `k<=n`개가 실패하면 모든 worker를 멈추고 `max_restarts`번까지 다시 띄운다고 적혀 있다. 일부만 다시 띄우는 것이 아니라는 점이 중요하다. 재시작된 worker는 처음부터 다시 실행되므로, 스크립트가 시작할 때 체크포인트를 찾아 이어 가야 의미가 있다. `TORCHELASTIC_RESTART_COUNT`로 몇 번째 실행인지 알 수 있다.
 
 ```python
 # elastic_demo.py (요약): 첫 실행의 epoch 2에서 rank 1이 죽는다
@@ -304,7 +304,7 @@ W1219 12:32:52.719000 ... api.py:1031] Unable to shutdown process 52984 via 0, f
 
 앞부분은 문서대로 동작했다. rank 1이 죽자 agent가 남은 rank 0에 종료 신호를 보냈고, rank 0은 rank 1을 기다리던 backward의 all-reduce에서 20초 timeout으로 빠져나왔다. 그 뒤 agent가 worker 두 개를 새로 띄웠다(12:31:55). 그런데 재시작된 그룹에서 새 rank 0이 `restart=1` 줄을 찍지 못했고, 새 rank 1은 DDP 생성 중 파라미터 검증 통신(`_verify_params_across_processes`)에서 timeout으로 죽었다. 남은 재시작 횟수가 없어 작업은 실패로 끝났다.
 
-이 환경에서 재시작이 끝까지 성공하지 못한 원인은 확인하지 못했다. 관찰한 것은 두 가지이다. 첫째, venv의 `python.exe`는 실제 인터프리터를 자식으로 띄우는 런처라서, agent가 런처 프로세스에 `CTRL_C_EVENT`를 보내도 멈추지 않고 30초 뒤 강제 종료했다("Unable to shutdown process"). 둘째, `timeout`을 짧게 주지 않았을 때는 남은 rank 0이 Gloo 기본 timeout(30분) 동안 barrier에 붙잡혀 재시작이 시작되지도 않았다. 리눅스에서는 agent가 `SIGTERM`으로 worker를 멈춘다. 이 절의 실패는 Windows + venv 런처 조합의 제약으로 보이며, 리눅스 클러스터에서의 재시작 동작은 이 환경에서 확인하지 못했다. 노드 장애와 노드 수가 바뀌는 elastic 학습은 [멀티노드 설정]({% post_url 2026-01-05-distributed-multinode-setup %})에서 다룬다.
+이 환경에서 재시작이 끝까지 성공하지 못한 원인은 확인하지 못했다. 관찰한 것은 두 가지이다. 첫째, venv의 `python.exe`는 실제 인터프리터를 자식으로 띄우는 런처라서, agent가 런처 프로세스에 `CTRL_C_EVENT`를 보내도 멈추지 않았고 30초 뒤 강제 종료되었다("Unable to shutdown process"). 둘째, `timeout`을 짧게 주지 않았을 때는 남은 rank 0이 Gloo 기본 timeout(30분) 동안 barrier에 붙잡혀 재시작이 시작되지도 않았다. 리눅스에서는 agent가 `SIGTERM`으로 worker를 멈춘다. 이 절의 실패는 Windows + venv 런처 조합의 제약으로 보인다. 리눅스 클러스터에서 재시작이 어떻게 동작하는지는 이 환경에서 확인하지 못했다. 노드 장애와 노드 수가 바뀌는 elastic 학습은 [멀티노드 설정]({% post_url 2026-01-05-distributed-multinode-setup %})에서 다룬다.
 
 재시작을 쓸 생각이면 두 가지는 환경과 무관하게 지킨다. 매 epoch(또는 N step) 체크포인트에 model·optimizer·epoch를 함께 저장하고, 시작할 때 체크포인트가 있으면 이어 받는다. 그리고 `init_process_group`의 `timeout`을 작업 성격에 맞게 정해서, 다른 rank가 죽었을 때 collective가 오래 붙잡혀 있지 않게 한다.
 
@@ -376,7 +376,7 @@ _그림 2. 10개를 4 rank로 나눌 때 DistributedSampler의 인덱스 배치.
 
 ## 4. 평가 지표를 합치는 방법
 
-평가에도 `DistributedSampler`를 그대로 쓰면 패딩된 샘플이 두 번 세어진다. 학습이 끝난 체크포인트를 3 프로세스로 평가하면서 세 가지 집계 방식을 비교했다. 10,000장은 3으로 나누어떨어지지 않아 2장이 패딩된다. 효과가 잘 보이도록 앞 10장만 쓴 경우도 함께 돌렸다.
+평가에도 `DistributedSampler`를 그대로 쓰면 패딩된 샘플이 두 번 세어진다. 학습이 끝난 체크포인트를 프로세스 3개로 평가하면서 세 가지 집계 방식을 비교했다. 10,000장은 3으로 나누어떨어지지 않아 2장이 패딩된다. 효과가 잘 보이도록 앞 10장만 쓴 경우도 함께 돌렸다.
 
 ```python
 # eval_padding.py (요약)
@@ -419,19 +419,19 @@ N=10 world=3
   기준: rank 0 단독 전체 평가    : 0.8000  n=10
 ```
 
-10,000장에서는 세 방식이 소수 넷째 자리까지 같다. 패딩된 2장이 10,002장 중 2장이라 차이가 0.0002보다 작기 때문이다. 그래도 (B)의 분모는 `n=10002`로, 없는 샘플 2장을 센 값이다. 테스트 세트가 작거나 rank 수가 많으면 차이가 커진다. 10장 × 3 rank에서는 패딩이 2장 붙어 12장을 세고, 정확도가 0.7500으로 나왔다. 실제 정확도는 0.8000이다. 패딩으로 다시 들어간 샘플이 틀린 샘플이었기 때문에 낮게 나왔고, 맞힌 샘플이 다시 들어가면 높게 나온다. 방향은 데이터 순서에 따라 정해진다.
+10,000장에서는 세 방식이 소수 넷째 자리까지 같다. 패딩된 2장이 10,002장 중 2장이라 차이가 0.0002보다 작기 때문이다. 그래도 (B)의 분모는 `n=10002`로, 없는 샘플 2장을 센 값이다. 테스트 세트가 작거나 rank 수가 많으면 차이가 커진다. 10장을 3 rank로 나눈 경우에는 패딩이 2장 붙어 12장을 세고, 정확도가 0.7500으로 나왔다. 실제 정확도는 0.8000이다. 패딩으로 다시 들어간 샘플이 틀린 샘플이었기 때문에 낮게 나왔고, 맞힌 샘플이 다시 들어가면 높게 나온다. 방향은 데이터 순서에 따라 정해진다.
 
-(A)와 (B)가 같은 값인 것은 `DistributedSampler`가 rank별 개수를 똑같이 맞추기 때문이다. 개수가 같으면 rank별 비율의 평균과 합계의 비율이 같다. 패딩을 없애 rank별 개수가 달라지면 두 값이 갈라지므로, 패딩 없는 분할에서는 반드시 (C)처럼 합계를 모은다. 오차의 원인은 "같은 샘플을 두 번 센 것"이고, 해결은 패딩 없는 분할과 합계 all-reduce를 함께 쓰는 것이다. `drop_last=True`는 반대로 샘플을 빼므로 평가에는 쓰지 않는다.
+(A)와 (B)가 같은 값인 것은 `DistributedSampler`가 rank별 개수를 똑같이 맞추기 때문이다. 개수가 같으면 rank별 비율의 평균과 합계의 비율이 같다. 패딩을 없애 rank별 개수가 달라지면 두 값이 갈라지므로, 패딩 없는 분할에서는 반드시 (C)처럼 합계를 모은다. 오차의 원인은 "같은 샘플을 두 번 센 것"이고, 패딩 없는 분할과 합계 all-reduce를 함께 쓰면 해결된다. `drop_last=True`는 반대로 샘플을 빼므로 평가에는 쓰지 않는다.
 
-정리하면 평가 지표는 비율의 평균 대신 분자와 분모의 합을 all-reduce한다. 그리고 분할에 패딩이 없어야 한다. 이 글의 스크립트는 `Subset(test_ds, range(rank, len(test_ds), world))`로 rank마다 겹치지 않게 나눴다. rank마다 개수가 달라도(10,000장이면 3,334 / 3,333 / 3,333) 평가 루프 안에는 collective가 없으므로 문제가 없다. all-reduce는 루프가 끝난 뒤 한 번만 부른다. 평가를 rank 0 혼자 하는 방법도 정확하지만, 그동안 다른 rank는 놀고 rank 0의 평가 시간이 그대로 epoch 시간에 더해진다.
+평가 지표는 비율의 평균 대신 분자와 분모의 합을 all-reduce하고, 분할에는 패딩이 없어야 한다. 이 글의 스크립트는 `Subset(test_ds, range(rank, len(test_ds), world))`로 rank마다 겹치지 않게 나눴다. rank마다 개수가 달라도(10,000장이면 3,334 / 3,333 / 3,333) 평가 루프 안에는 collective가 없으므로 문제가 없다. all-reduce는 루프가 끝난 뒤 한 번만 부른다. 평가를 rank 0 혼자 하는 방법도 정확하지만, 그동안 다른 rank는 놀고 rank 0의 평가 시간이 그대로 epoch 시간에 더해진다.
 
-loss 평균처럼 batch 평균을 다시 평균내는 값도 같은 원리이다. 이 글의 학습 루프는 rank마다 loss 합을 GPU 텐서에 쌓고(`loss_sum += loss.detach()`), epoch 끝에 한 번 all-reduce해서 `steps × world`로 나눈다. step마다 `loss.item()`을 부르면 GPU 동기화가 생기므로 학습 루프에서 뺐다([.item()이 만드는 동기화]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})).
+loss 평균처럼 batch 평균을 다시 평균내는 값에도 같은 원리가 적용된다. 이 글의 학습 루프는 rank마다 loss 합을 GPU 텐서에 쌓고(`loss_sum += loss.detach()`), epoch 끝에 한 번 all-reduce해서 `steps × world`로 나눈다. step마다 `loss.item()`을 부르면 GPU 동기화가 생기므로 학습 루프에서 뺐다([.item()이 만드는 동기화]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})).
 
 ## 5. rank 0만 로깅하고 저장하기
 
 ### 5.1 왜 rank 0만
 
-DDP의 모든 rank는 같은 모델을 가진다. 시작할 때 rank 0의 파라미터를 broadcast하고, 매 step gradient를 평균내서 같은 optimizer step을 밟기 때문이다. 그래서 저장은 한 rank만 하면 된다. 모든 rank가 같은 경로에 `torch.save`를 하면 같은 파일을 동시에 쓰게 되어 파일이 깨질 수 있다. 로그도 rank 수만큼 중복된다. 그래서 `if rank == 0:` 안에서만 출력하고 저장한다.
+DDP에서는 모든 rank의 모델이 같다. 시작할 때 rank 0의 파라미터를 broadcast하고, 매 step gradient를 평균내서 같은 optimizer step을 밟기 때문이다. 그래서 저장은 한 rank만 하면 된다. 모든 rank가 같은 경로에 `torch.save`를 하면 같은 파일을 동시에 쓰게 되어 파일이 깨질 수 있다. 로그도 rank 수만큼 중복된다. 출력과 저장은 `if rank == 0:` 안에서만 한다.
 
 ### 5.2 `model.module.state_dict()`
 
@@ -465,7 +465,7 @@ RuntimeError: Error(s) in loading state_dict for Sequential:
 
 저장할 때 `model.module.state_dict()`를 쓰면 키가 단일 GPU 모델과 같아져서, 추론 코드나 DDP가 아닌 스크립트에서 그대로 불러올 수 있다. 이미 `module.`이 붙은 채로 저장한 파일은 `torch.nn.modules.utils.consume_prefix_in_state_dict_if_present`로 접두사를 지운다. DP 시절 체크포인트를 DDP 스크립트로 이어 받을 때도 같은 처리가 필요하다.
 
-불러올 때는 `torch.load(path, map_location=device)`처럼 `map_location`을 준다. `DistributedDataParallel` docstring은 한 프로세스에서 저장하고 다른 프로세스에서 불러올 때 `map_location`을 프로세스마다 맞게 설정하라고 적는다. 주지 않으면 저장할 때의 장치(대개 `cuda:0`)로 복원되어, 모든 rank가 GPU 0에 가중치 사본을 올린다.
+불러올 때는 `torch.load(path, map_location=device)`처럼 `map_location`을 준다. `DistributedDataParallel` docstring에는 한 프로세스에서 저장하고 다른 프로세스에서 불러올 때 `map_location`을 프로세스마다 맞게 설정하라고 적혀 있다. 주지 않으면 저장할 때의 장치(대개 `cuda:0`)로 복원되어, 모든 rank가 GPU 0에 가중치 사본을 올린다.
 
 ### 5.3 저장 뒤 barrier, 그리고 barrier 위치
 
@@ -492,7 +492,7 @@ else:
 [rank0] RuntimeError: [C:\actions-runner\_work\pytorch\pytorch\pytorch\third_party\gloo\gloo\transport\uv\unbound_buffer.cc:65] Timed out waiting 10000ms for recv operation
 ```
 
-두 rank의 출력이 한 줄에 섞인 것은 두 프로세스가 같은 콘솔에 동시에 썼기 때문이다(실제 출력 그대로). 여기서는 `timeout`을 10초로 줘서 오류로 끝났지만, 기본값(Gloo 30분, NCCL은 문서상 10분)이면 그동안 아무 출력 없이 멈춰 있다. 실제 학습에서는 rank 1이 다음 epoch의 첫 backward에서 all-reduce를 부르고, rank 0은 barrier에서 기다리므로 서로 다른 collective를 기다리며 멈춘다. 한 rank만 다른 코드 경로로 collective를 부르는 hang의 진단은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 다룬다.
+두 rank의 출력이 한 줄에 섞인 것은 두 프로세스가 같은 콘솔에 동시에 썼기 때문이다(실제 출력 그대로). 여기서는 `timeout`을 10초로 줘서 오류로 끝났지만, 기본값(Gloo 30분, NCCL은 문서상 10분)이면 그동안 아무 출력 없이 멈춰 있다. 실제 학습에서는 rank 1이 다음 epoch의 첫 backward에서 all-reduce를 부르고, rank 0은 barrier에서 기다리므로 서로 다른 collective를 기다리며 멈춘다. 한 rank만 다른 코드 경로로 collective를 불러서 생기는 hang을 진단하는 방법은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 다룬다.
 
 ## 6. 실행 결과: 단일 GPU vs DDP 2 프로세스
 
@@ -528,17 +528,17 @@ epoch 2 steps 195 loss 1.1251 test_acc 0.6219 (n=10000) time 76.4s
 
 로그에서 확인할 것은 세 가지이다. 첫째, DDP 로그는 rank 0만 한 번씩 찍었다. 둘째, epoch당 step 수가 195로 같다. 50,000장을 rank마다 25,000장씩 나눠 128씩 돌면 195 step(`drop_last=True`)이고, 단일 GPU에서 256씩 돌아도 195 step이다. 셋째, 평가는 `n=10000`으로 테스트 세트를 정확히 한 번씩 셌다.
 
-loss와 정확도는 같은 추세이지만 같은 값은 아니다. 두 실행은 데이터 순서가 다르다(단일 GPU는 DataLoader의 `RandomSampler`, DDP는 `DistributedSampler`의 순열). BatchNorm 통계도 단일 GPU는 256장, DDP는 rank마다 128장으로 계산한다. 3 epoch짜리 짧은 학습이라 이 정도 차이는 seed를 바꿀 때의 흔들림 범위로 본다. 반복 실행으로 분산을 재지는 않았다.
+loss와 정확도는 같은 추세이지만 같은 값은 아니다. 두 실행은 데이터 순서가 다르다(단일 GPU는 DataLoader의 `RandomSampler`, DDP는 `DistributedSampler`의 순열). BatchNorm 통계도 단일 GPU는 256장, DDP는 rank마다 128장으로 계산한다. 3 epoch짜리 짧은 학습이라 이 정도 차이는 seed를 바꿀 때 생기는 흔들림 범위로 본다. 반복 실행으로 분산을 재지는 않았다.
 
-`time` 열은 성능 비교로 쓰지 않는다. DDP 쪽은 GPU 1장을 두 프로세스가 번갈아 쓰고, 8.1절의 우회 때문에 매 step ResNet-18 gradient 약 45 MB(파라미터 1,118만 개 × 4바이트)를 GPU → CPU로 복사한 뒤 Gloo 루프백으로 all-reduce한다. 이 환경의 Gloo 루프백은 1 MB를 넘는 메시지에서 크게 느려진다([집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})). 단일 GPU 실행 때는 다른 프로그램이 GPU를 약 49% 쓰고 있었다. 그래서 76초 대 8초는 이 환경의 우회 비용이지 DDP의 비용이 아니다. GPU 여러 장 + NCCL에서 DDP가 얼마나 빨라지는지는 이 환경에서 측정하지 못했다. Li et al.(VLDB 2020)은 DDP의 bucket과 통신 겹치기로 GPU 256장까지 거의 선형에 가까운 확장을 보고한다.
+`time` 열은 성능 비교로 쓰지 않는다. DDP 쪽은 GPU 1장을 두 프로세스가 번갈아 쓰고, 8.1절의 우회 때문에 매 step ResNet-18 gradient 약 45 MB(파라미터 1,118만 개 × 4바이트)를 GPU에서 CPU로 복사한 뒤 Gloo 루프백으로 all-reduce한다. 이 환경의 Gloo 루프백은 1 MB를 넘는 메시지에서 크게 느려진다([집합 통신]({% post_url 2025-05-21-distributed-collective-communication %})). 단일 GPU 실행 때는 다른 프로그램이 GPU를 약 49% 쓰고 있었다. 그래서 76초 대 8초는 이 환경의 우회 비용이지 DDP의 비용이 아니다. GPU 여러 장 + NCCL에서 DDP가 얼마나 빨라지는지는 이 환경에서 측정하지 못했다. Li et al.(VLDB 2020)은 bucket과 통신 겹치기로 DDP가 GPU 256장까지 거의 선형으로 확장된다고 보고한다.
 
 ## 7. 학습률과 배치 크기
 
-DDP는 gradient를 rank 수로 나눠 **평균**한다. `DistributedDataParallel` docstring의 note는 노드 `M`개에서 `batch=N`으로 학습할 때, loss를 배치 안에서 평균(보통의 방식)하면 단일 노드 `batch=M*N`과 같은 학습으로 볼 수 있다고 적는다. 그래서 대부분의 경우 같은 전체 배치에는 같은 학습률을 쓰면 된다. 6장의 실험이 이 경우이다. loss를 합(`reduction="sum"`)으로 쓰면 gradient가 `M`배 작아지므로 따로 맞춰야 한다고 같은 note가 경고한다.
+DDP는 gradient를 rank 수로 나눠 **평균**한다. `DistributedDataParallel` docstring의 note에는 노드 `M`개에서 `batch=N`으로 학습할 때, loss를 배치 안에서 평균(보통의 방식)하면 단일 노드 `batch=M*N`과 같은 학습으로 볼 수 있다고 적혀 있다. 그래서 대부분의 경우 같은 전체 배치에는 같은 학습률을 쓰면 된다. 6장의 실험이 이 경우이다. 같은 note는 loss를 합(`reduction="sum"`)으로 쓰면 gradient가 `M`배 작아지므로 따로 맞춰야 한다고 경고한다.
 
-옮기는 과정에서 흔한 실수는 rank당 배치를 단일 GPU 때 값 그대로 두는 것이다. 단일 GPU에서 배치 256으로 맞춘 학습률을 그대로 두고 rank당 256 × 8 GPU로 띄우면 전체 배치가 2,048이 된다. 배치가 8배 커지면 epoch당 step 수가 1/8로 줄어 같은 epoch 동안 파라미터가 덜 움직인다. 이때 쓰는 경험 규칙이 **linear scaling rule**이다. Goyal et al.(2017, "Accurate, Large Minibatch SGD")은 배치를 `k`배 키우면 학습률도 `k`배 키우고, 처음 몇 epoch(논문은 5 epoch)는 작은 학습률에서 선형으로 올리는 warmup을 두어 ImageNet ResNet-50을 배치 8,192까지 정확도 손실 없이 학습했다고 보고한다. 같은 논문에서 그보다 큰 배치에서는 이 규칙이 깨진다고 적는다. Adam 계열이나 매우 큰 배치에서는 제곱근 스케일링이나 LARS·LAMB 같은 방법을 쓰는 연구도 있다. 어느 규칙이든 출발점일 뿐이고, 이 글에서는 배치 크기별 학습률 실험을 하지 않았다.
+옮기는 과정에서 흔한 실수는 rank당 배치를 단일 GPU 때 값 그대로 두는 것이다. 단일 GPU에서 배치 256으로 맞춘 학습률을 그대로 두고 rank당 256 × 8 GPU로 띄우면 전체 배치가 2,048이 된다. 배치가 8배 커지면 epoch당 step 수가 1/8로 줄어 같은 epoch 동안 파라미터가 덜 움직인다. 이때 쓰는 경험 규칙이 **linear scaling rule**이다. 배치를 `k`배 키우면 학습률도 `k`배 키운다. Goyal et al.(2017, "Accurate, Large Minibatch SGD")은 이 규칙을 쓰면서 처음 몇 epoch(논문은 5 epoch)는 작은 학습률에서 선형으로 올리는 warmup을 두어 ImageNet ResNet-50을 배치 8,192까지 정확도 손실 없이 학습했다고 보고한다. 같은 논문은 그보다 큰 배치에서는 이 규칙이 깨진다고 적는다. Adam 계열이나 매우 큰 배치에서는 제곱근 스케일링이나 LARS·LAMB 같은 방법을 쓰는 연구도 있다. 어느 규칙이든 출발점일 뿐이고, 이 글에서는 배치 크기별 학습률 실험을 하지 않았다.
 
-정리하면 다음 순서로 정한다.
+배치 크기와 학습률은 다음 순서로 정한다.
 
 1. 단일 GPU 때의 전체 배치와 학습률을 기준으로 둔다.
 2. rank당 배치 × `WORLD_SIZE`가 기준 전체 배치와 같으면 학습률을 그대로 둔다.
@@ -568,7 +568,7 @@ model = DDP(model, device_ids=[device.index])
 model.register_comm_hook(None, winfix.cpu_allreduce_hook)
 ```
 
-평가 지표와 loss 합계도 `.cpu()`로 옮긴 뒤 all-reduce했다. 이 hook은 GPU → CPU 복사와 동기 all-reduce가 끼어서 통신과 backward의 겹침이 사라진다. 6장의 DDP 시간은 이 우회를 포함한 값이라 성능 수치로 쓰지 않았다. GPU 여러 장 + NCCL에서는 이 줄들이 모두 필요 없다.
+평가 지표와 loss 합계도 `.cpu()`로 옮긴 뒤 all-reduce했다. 이 hook을 쓰면 GPU → CPU 복사와 동기 all-reduce가 끼어서 통신과 backward의 겹침이 사라진다. 6장의 DDP 시간은 이 우회를 포함한 값이라 성능 수치로 쓰지 않았다. GPU 여러 장 + NCCL에서는 이 줄이 모두 필요 없다.
 
 ### 8.2 포트 충돌
 
@@ -587,7 +587,7 @@ exit code: 1
 UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb0 in position 147: invalid start byte
 ```
 
-이 환경(한국어 Windows)에서는 "주소가 이미 사용 중" 같은 메시지 대신 `UnicodeDecodeError`가 났다. traceback의 마지막 위치는 `TCPStore.__init__`이다. 운영체제가 돌려준 한국어(cp949) 소켓 오류 메시지를 UTF-8로 읽다가 실패한 것으로 보인다. 원래 메시지는 이 환경에서 볼 수 없었다. 메시지가 무엇이든 대응은 같다. 같은 컴퓨터에서 학습을 여러 개 띄우면 `--master-port`를 서로 다르게 주고, 이전 실행의 프로세스가 남아 있는지 확인한다. 단일 노드라면 `--standalone`을 쓰면 빈 포트를 골라 준다(이 환경에서는 2.3절의 libuv 문제로 우회가 필요했다).
+이 환경(한국어 Windows)에서는 "주소가 이미 사용 중" 같은 메시지 대신 `UnicodeDecodeError`가 났다. traceback의 마지막 위치는 `TCPStore.__init__`이다. 운영체제가 돌려준 한국어(cp949) 소켓 오류 메시지를 UTF-8로 읽다가 실패한 것으로 보인다. 원래 메시지는 이 환경에서 볼 수 없었다. 메시지가 무엇이든 대응은 같다. 같은 컴퓨터에서 학습을 여러 개 띄우면 `--master-port`를 서로 다르게 주고, 이전 실행의 프로세스가 남아 있는지 확인한다. 단일 노드에서는 `--standalone`을 쓰면 빈 포트를 골라 준다(이 환경에서는 2.3절의 libuv 문제로 우회가 필요했다).
 
 ### 8.3 `torch.cuda.set_device`를 빠뜨림
 
@@ -600,7 +600,7 @@ UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb0 in position 147: invali
 5.3절의 barrier처럼, collective(`all_reduce`, `barrier`, DDP의 backward)를 부르는 횟수와 순서가 rank마다 같아야 한다. 흔한 경우는 다음과 같다.
 
 - `if rank == 0:` 안에서 평가하면서 평가 함수 안에 all-reduce가 있다.
-- rank마다 데이터 개수가 달라 한 rank가 학습 루프를 먼저 끝낸다. `DistributedSampler`는 개수를 맞추지만, 직접 나눈 데이터나 `IterableDataset`에서는 맞지 않을 수 있다. DDP에는 이를 위한 `join()` 컨텍스트가 있다.
+- rank마다 데이터 개수가 달라 한 rank가 학습 루프를 먼저 끝낸다. `DistributedSampler`는 개수를 맞추지만, 직접 나눈 데이터나 `IterableDataset`에서는 맞지 않을 수 있다. 이럴 때 쓰라고 DDP에 `join()` 컨텍스트가 있다.
 - 조건부 early stopping을 rank마다 따로 판단한다. 판단 값을 all-reduce하거나 rank 0의 결정을 broadcast해서 모두 같은 결정을 내리게 한다.
 
 ### 8.5 그 밖의 메시지
@@ -624,7 +624,7 @@ UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb0 in position 147: invali
 
 ## 10. 정리
 
-단일 GPU 스크립트를 DDP로 옮길 때 바뀌는 줄은 diff 기준으로 추가 40줄, 삭제 16줄이다(Windows 우회 줄 포함). 대부분 "프로세스가 여러 개"라는 사실에서 나온다. 데이터는 rank별로 나누고 매 epoch 다시 섞어야 하고, 평가 결과는 합계로 모아야 하고, 저장과 출력은 한 rank만 해야 한다. 오류 없이 결과만 틀리는 실수(`set_epoch` 누락, 패딩된 평가)가 가장 찾기 어렵다. 이 환경에서는 Windows 빌드 때문에 `torchrun` 실행과 Gloo CUDA all-reduce에 우회가 필요했고, elastic 재시작은 끝까지 성공하지 못했다. DDP가 backward 안에서 gradient를 어떻게 bucket으로 묶어 통신과 겹치는지는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, gradient accumulation을 DDP에서 제대로 하는 `no_sync()`는 [find_unused_parameters와 no_sync()]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서, 분산 학습이 멈췄을 때의 진단은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 이어 간다. 학습 도구 전반은 [PyTorch 실전 도구]({% post_url 2025-08-07-pytorch-training-toolkit %})에 정리했다.
+단일 GPU 스크립트를 DDP로 옮길 때 바뀌는 줄은 diff 기준으로 추가 40줄, 삭제 16줄이다(Windows 우회 줄 포함). 대부분 "프로세스가 여러 개"라는 사실에서 나온다. 데이터는 rank별로 나누고 매 epoch 다시 섞어야 하고, 평가 결과는 합계로 모아야 하고, 저장과 출력은 한 rank만 해야 한다. 오류 없이 결과만 틀리는 실수(`set_epoch` 누락, 패딩된 평가)가 가장 찾기 어렵다. 이 환경에서는 Windows 빌드 때문에 `torchrun` 실행과 Gloo CUDA all-reduce에 우회가 필요했고, elastic 재시작은 끝까지 성공하지 못했다. DDP가 backward 안에서 gradient를 어떻게 bucket으로 묶어 통신과 겹치는지는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, gradient accumulation을 DDP에서 제대로 하는 `no_sync()`는 [find_unused_parameters와 no_sync()]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서 이어 간다. 분산 학습이 멈췄을 때 진단하는 방법은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 다룬다. 학습 도구 전반은 [PyTorch 실전 도구]({% post_url 2025-08-07-pytorch-training-toolkit %})에 정리했다.
 
 ## 참고 자료
 
