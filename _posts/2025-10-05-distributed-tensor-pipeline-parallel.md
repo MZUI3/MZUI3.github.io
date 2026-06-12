@@ -16,7 +16,7 @@ math: true
 
 ## 1. 모델을 나누는 두 축
 
-데이터 병렬 계열(DDP, ZeRO, FSDP)은 batch를 나눈다. 각 GPU는 서로 다른 샘플로 같은 층 전체를 계산한다. 모델 병렬(model parallelism)은 계산 자체를 나눈다. 나누는 방향에 따라 둘로 갈린다.
+데이터 병렬 계열(DDP, ZeRO, FSDP)은 batch를 나눈다. 각 GPU는 서로 다른 샘플로 같은 층 전체를 계산한다. 모델 병렬(model parallelism)은 계산 자체를 나누며, 나누는 방향에 따라 둘로 갈린다.
 
 | 구분 | 나누는 대상 | 통신 시점 | 통신 연산 | 주로 두는 곳 |
 |---|---|---|---|---|
@@ -24,9 +24,9 @@ math: true
 | Tensor Parallel(TP) | 한 층의 가중치 행렬 | 층마다 forward·backward | all-reduce(SP를 쓰면 all-gather/reduce-scatter) | 노드 안(NVLink) |
 | Pipeline Parallel(PP) | 층 묶음(stage) | stage 경계에서 micro-batch마다 | point-to-point send/recv | 노드 사이 |
 
-**Tensor Parallel**(TP, 텐서 병렬)은 한 층의 행렬곱을 여러 GPU가 나눠 계산한다. 층마다 통신이 들어가므로 대역폭이 큰 연결이 필요하다. **Pipeline Parallel**(PP, 파이프라인 병렬)은 층을 순서대로 끊어 GPU마다 몇 개씩 맡긴다. 통신은 경계의 activation만 오가므로 양이 적지만, 앞 stage가 끝나야 뒤 stage가 시작하는 의존성 때문에 GPU가 노는 시간(bubble)이 생긴다.
+**Tensor Parallel**(TP, 텐서 병렬)은 한 층의 행렬곱을 여러 GPU가 나눠 계산한다. 층마다 통신이 들어가므로 대역폭이 큰 연결이 필요하다. **Pipeline Parallel**(PP, 파이프라인 병렬)은 층을 순서대로 끊어 GPU마다 몇 개씩 맡긴다. 경계의 activation만 오가므로 통신량은 적지만, 앞 stage가 끝나야 뒤 stage가 시작하는 의존성 때문에 GPU가 노는 시간(bubble)이 생긴다.
 
-이 글은 Megatron-LM 논문 두 편이 정한 방식을 따라간다. Shoeybi et al.(2019)은 transformer 층 안을 자르는 TP 규칙을 제시했다. 8.3B 모델을 512 GPU로 학습해 15.1 PetaFLOPs, 76% scaling efficiency를 보고했다. Narayanan et al.(2021)은 TP·PP·DP를 조합한 3D 병렬과 interleaved 1F1B 스케줄로 1조 파라미터 모델을 3072 GPU에서 502 petaFLOP/s로 학습했다. 이 환경은 GPU 1장에 NCCL도 없어서 그런 규모를 잴 수 없다. 대신 Gloo CPU 프로세스 2·4개로 분할 규칙이 단일 모델과 같은 값을 내는지 확인하고, 스케줄의 bubble을 시뮬레이터와 `torch.distributed.pipelining` 실측으로 본다.
+이 글은 Megatron-LM 논문 두 편이 정한 방식을 따라간다. Shoeybi et al.(2019)은 transformer 층 안을 자르는 TP 규칙을 제시했다. 8.3B 모델을 512 GPU로 학습해 15.1 PetaFLOPs, 76% scaling efficiency를 냈다고 보고했다. Narayanan et al.(2021)은 TP·PP·DP를 조합한 3D 병렬과 interleaved 1F1B 스케줄로 1조 파라미터 모델을 3072 GPU에서 502 petaFLOP/s로 학습했다. 실습 환경은 GPU가 1장이고 NCCL도 없어서 그런 규모를 잴 수 없다. 대신 Gloo CPU 프로세스 2·4개로 분할 규칙이 단일 모델과 같은 값을 내는지 확인하고, 스케줄의 bubble을 시뮬레이터와 `torch.distributed.pipelining` 실측으로 본다.
 
 ## 2. Tensor Parallel: MLP를 column → row로 자른다
 
@@ -41,7 +41,7 @@ $$X$$는 $$[bs, h]$$, $$A$$는 $$[h, 4h]$$, $$B$$는 $$[4h, h]$$이다. 첫 행�
 - 행(입력 차원)으로 자르면 $$X$$도 열로 잘라야 한다. $$XA = X_1A_1 + X_2A_2$$가 되고, 각 GPU가 가진 것은 부분합이다. GeLU는 비선형이라 $$\mathrm{GeLU}(X_1A_1 + X_2A_2) \ne \mathrm{GeLU}(X_1A_1) + \mathrm{GeLU}(X_2A_2)$$이다. GeLU 앞에서 동기화가 필요하다.
 - 열(출력 차원)로 자르면 $$A = [A_1, A_2]$$이고 각 GPU가 $$[\mathrm{GeLU}(XA_1), \mathrm{GeLU}(XA_2)] = [Y_1, Y_2]$$를 독립적으로 계산한다. GeLU는 원소별 연산이라 통신이 필요 없다.
 
-Megatron-LM은 두 번째를 택한다. 이것을 column parallel이라고 부른다. 이어지는 $$B$$는 행으로 자른다(row parallel). $$Y$$가 이미 열로 나뉘어 있으므로 각 GPU는 자기 조각만으로 $$Y_iB_i$$를 계산할 수 있다.
+Megatron-LM은 두 번째 방법을 택한다. 이 방법을 column parallel이라고 부른다. 이어지는 $$B$$는 행으로 자른다(row parallel). $$Y$$가 이미 열로 나뉘어 있으므로 각 GPU는 자기 조각만으로 $$Y_iB_i$$를 계산할 수 있다.
 
 $$
 Z = YB = [Y_1, Y_2]\begin{bmatrix} B_1 \\ B_2 \end{bmatrix} = Y_1B_1 + Y_2B_2
@@ -52,7 +52,7 @@ $$
 ![column parallel과 row parallel로 나눈 MLP](/assets/img/posts/distributed-tensor-pipeline-parallel/tp-mlp.webp)
 _그림 1. MLP의 첫 행렬은 열로, 둘째 행렬은 행으로 자른다. GeLU까지는 GPU마다 독립이고 끝에서 부분합을 all-reduce 한다. (출처: Megatron-LM 논문 그림 3을 바탕으로 다시 그림)_
 
-backward도 대칭이다. 입력 $$X$$는 두 GPU에 복제되어 있고, 각 GPU가 계산한 $$\partial L/\partial X$$는 자기 조각 $$A_i$$를 거친 부분합이다. 앞 층으로 넘기려면 이것도 all-reduce로 더해야 한다. 논문은 이 두 지점을 켤레 연산자로 정의한다.
+backward도 대칭이다. 입력 $$X$$는 두 GPU에 복제되어 있고 각 GPU가 계산한 $$\partial L/\partial X$$는 자기 조각 $$A_i$$를 거친 부분합이다. 앞 층으로 넘기려면 이것도 all-reduce로 더해야 한다. 논문은 이 두 지점을 켤레 연산자로 정의한다.
 
 - $$f$$: forward는 항등, backward는 all-reduce. 블록 입구에 둔다.
 - $$g$$: forward는 all-reduce, backward는 항등. 블록 출구에 둔다.
@@ -119,9 +119,9 @@ out = tp(x); out.square().sum().backward()
 [rank 1] all-reduce 횟수 forward=1 backward=1
 ```
 
-출력과 입력 gradient, 각 rank가 가진 가중치 조각의 gradient가 단일 MLP와 FP32 반올림 오차 수준(1e-7)에서 같다. rank마다 파라미터는 552개 중 280개이다. 두 행렬은 정확히 절반씩이고, 복제된 `b2`(8개) 때문에 절반(276)보다 조금 많다. 통신은 forward와 backward에 all-reduce가 한 번씩이다.
+출력과 입력 gradient, 각 rank가 가진 가중치 조각의 gradient가 단일 MLP와 FP32 반올림 오차 수준(1e-7)에서 같다. rank마다 파라미터는 552개 중 280개이다. 두 행렬은 정확히 절반씩이지만 복제된 `b2`(8개) 때문에 전체로는 절반(276)보다 조금 많다. 통신은 forward와 backward에서 all-reduce 한 번씩이다.
 
-주의할 점이 하나 있다. 논문의 "열로 자른다"는 $$XA$$ 표기 기준이다. `nn.Linear`의 weight는 $$[\text{out}, \text{in}]$$ 모양으로 저장되고 $$xW^\top$$을 계산하므로, column parallel은 weight의 dim 0을, row parallel은 dim 1을 자른다. 뒤에 나오는 PyTorch API의 placement도 이 기준을 따른다.
+주의할 점은 논문의 "열로 자른다"가 $$XA$$ 표기 기준이라는 것이다. `nn.Linear`의 weight는 $$[\text{out}, \text{in}]$$ 모양으로 저장되고 $$xW^\top$$을 계산하므로, column parallel은 weight의 dim 0을, row parallel은 dim 1을 자른다. 뒤에 나오는 PyTorch API의 placement도 이 기준을 따른다.
 
 ## 4. Attention: head 단위로 자른다
 
@@ -154,15 +154,15 @@ rank 0: head 2개 담당 | TP 출력 오차 5.4e-07 | SP LayerNorm 입력 (2, 3,
 rank 1: head 2개 담당 | TP 출력 오차 5.4e-07 | SP LayerNorm 입력 (2, 3, 16) → 출력 조각 (2, 3, 16), 오차 4.8e-07
 ```
 
-TP 출력 오차는 5.4e-7로 단일 attention과 같다(SP 열은 5장에서 설명한다). 여기서 QKV를 한 행렬 `Wqkv`로 붙여 두었을 때 단순히 앞 절반 행을 자르면 안 된다. 앞 절반에는 Q 전체와 K 일부가 들어 있다. Q·K·V를 각각 나눈 다음 head 범위를 골라야 한다. 실제 체크포인트를 TP로 불러올 때 자주 틀리는 곳이다. head 수가 TP 크기로 나누어떨어져야 한다는 제약도 여기서 나온다.
+TP 출력은 오차 5.4e-7로 단일 attention과 같다(SP 열은 5장에서 설명한다). 여기서 QKV를 한 행렬 `Wqkv`로 붙여 두었을 때 단순히 앞 절반 행을 자르면 안 된다. 앞 절반에는 Q 전체와 K 일부가 들어 있다. Q·K·V를 각각 나눈 다음 head 범위를 골라야 한다. 실제 체크포인트를 TP로 불러올 때 자주 틀리는 곳이다. head 수가 TP 크기로 나누어떨어져야 한다는 제약도 여기서 나온다.
 
 Transformer 층 하나는 attention 블록과 MLP 블록으로 이루어지므로 통신은 forward에 all-reduce 2번, backward에 2번이다. Megatron-LM 논문(3장)도 층당 forward 2번, backward 2번, 합계 4번이라고 적는다. 한 번의 all-reduce 크기는 activation $$[b, s, h]$$ 전체이다. Ring all-reduce는 GPU당 데이터의 약 2배를 주고받는다([집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})의 Ring 분석). 이 양이 층마다 GPU 수와 무관하게 오가므로, Narayanan et al.(2021) 3.2절은 TP 크기를 한 서버의 GPU 수(DGX A100이면 8) 이하로 두라고 권한다. 노드를 넘는 느린 링크에서는 TP의 통신 비용을 감당하기 어렵다는 것이 논문의 결론이다.
 
 ## 5. Sequence Parallel: 복제된 구간의 activation을 나눈다
 
-TP로 행렬곱의 가중치와 activation은 GPU 수만큼 줄었다. 그러나 블록 사이의 LayerNorm, dropout, residual 덧셈은 여전히 전체 텐서 $$[b, s, h]$$를 GPU마다 똑같이 들고 계산한다. Korthikanti et al.(2022)은 이 구간을 sequence 방향으로 나누는 **Sequence Parallel**(SP)을 제안했다. LayerNorm과 dropout은 토큰별 연산이라 sequence를 잘라도 결과가 같다.
+TP를 쓰면 행렬곱의 가중치와 activation은 GPU 수만큼 줄어든다. 그러나 블록 사이의 LayerNorm, dropout, residual 덧셈은 여전히 전체 텐서 $$[b, s, h]$$를 GPU마다 똑같이 들고 계산한다. Korthikanti et al.(2022)은 이 구간을 sequence 방향으로 나누는 **Sequence Parallel**(SP)을 제안했다. LayerNorm과 dropout은 토큰별 연산이라 sequence를 잘라도 결과가 같다.
 
-통신 구조는 all-reduce를 쪼갠 형태이다. all-reduce는 reduce-scatter와 all-gather를 이어 붙인 것과 같다. SP는 이 둘을 블록 경계로 옮긴다.
+통신 구조는 all-reduce를 쪼갠 형태이다. all-reduce는 reduce-scatter와 all-gather를 이어 붙인 것과 같은데, SP는 이 둘을 블록 경계로 옮긴다.
 
 - 블록 입구 $$g$$: sequence로 나뉜 LayerNorm 출력을 all-gather 해 전체 sequence를 만든다.
 - 블록 출구 $$\bar g$$: row parallel의 부분합을 all-reduce 대신 reduce-scatter 한다. 결과는 합산이 끝난 sequence 조각이다.
@@ -184,9 +184,9 @@ dist.reduce_scatter(out_shard, chunks)              # g-bar: reduce-scatter (seq
 out_shard = out_shard + bo
 ```
 
-앞 출력의 SP 열에서 각 rank는 LayerNorm을 sequence 6개 중 3개(`(2, 3, 16)`)로만 계산했고, 출력도 자기 sequence 조각만 받았다. 단일 블록 결과의 같은 구간과 오차 5e-7 이내로 같다.
+앞 출력의 SP 열에서 각 rank는 LayerNorm을 sequence 6개 중 3개(`(2, 3, 16)`)로만 계산했고, 출력도 자기 sequence 조각만 받았다. 이 조각은 단일 블록 결과의 같은 구간과 오차 5e-7 이내로 같다.
 
-얻는 것은 activation 메모리이다. 논문은 층 하나의 activation을 다음처럼 센다($$a$$는 head 수, $$t$$는 TP 크기, 16비트 activation 기준 바이트).
+SP로 줄어드는 것은 activation 메모리이다. 논문은 층 하나의 activation을 다음처럼 센다($$a$$는 head 수, $$t$$는 TP 크기, 16비트 activation 기준 바이트).
 
 $$
 \text{TP만:}\; sbh\left(10 + \frac{24}{t} + \frac{5as}{ht}\right), \qquad \text{TP+SP:}\; \frac{sbh}{t}\left(34 + \frac{5as}{h}\right)
@@ -226,7 +226,7 @@ forward+backward 집합 통신: {'c10d_functional.all_reduce': 1}
 입력 requires_grad=True일 때: {'c10d_functional.all_reduce': 2}
 ```
 
-Gloo에서도 동작했고 결과는 3장의 직접 구현과 같다. 읽을 거리가 세 가지 있다.
+Gloo에서도 동작했고 결과는 3장의 직접 구현과 같다. 출력에서 볼 것은 세 가지이다.
 
 - `ColwiseParallel`은 weight를 `Shard(dim=0)`, `RowwiseParallel`은 `Shard(dim=1)`로 둔다. 3장에서 본 `nn.Linear`의 $$[\text{out}, \text{in}]$$ 저장 방식 때문이다. `RowwiseParallel`의 bias는 `Replicate()`이다.
 - 입력이 gradient를 요구하지 않으면 backward의 $$f$$ all-reduce가 생략되어 통신이 1번이다. 입력에 `requires_grad=True`를 주면 2번이 된다. 직접 구현의 forward 1번·backward 1번과 같다.
@@ -256,7 +256,7 @@ for name, plan in [
 [rank 1] TP+SP 입력 (2, 3, 8) → 출력 (2, 3, 8), 오차 6.0e-08, forward {'all_gather_into_tensor': 1, 'reduce_scatter_tensor': 1}, backward {'all_gather_into_tensor': 1, 'reduce_scatter_tensor': 1}
 ```
 
-TP만 쓰면 forward·backward에 all-reduce가 한 번씩이다. SP를 켜면 같은 자리가 `all_gather_into_tensor`와 `reduce_scatter_tensor`로 바뀐다. 입력과 출력은 sequence 6개 중 3개짜리 조각이고, 오차는 6.0e-8로 단일 블록과 같다. 5장의 직접 구현과 같은 구조를 레이아웃 지정만으로 얻는다. 실행할 때 표준 오류에 `Full backward hook is firing ...` 경고가 나왔다. 입력이 gradient를 요구하지 않는 경우에 대한 안내이고 결과와는 관계없다.
+TP만 쓰면 forward·backward에 all-reduce가 한 번씩이다. SP를 켜면 같은 자리가 `all_gather_into_tensor`와 `reduce_scatter_tensor`로 바뀐다. 입력과 출력은 sequence 6개 중 3개짜리 조각이고, 오차는 6.0e-8로 단일 블록과 같다. 5장의 직접 구현과 같은 구조를 레이아웃 지정만으로 얻는다. 실행할 때 표준 오류에 `Full backward hook is firing ...` 경고가 나왔다. 입력이 gradient를 요구하지 않을 때 나오는 안내이고 결과와는 관계없다.
 
 ## 7. Pipeline Parallel: bubble과 스케줄
 
@@ -280,9 +280,9 @@ GPipe의 약점은 메모리이다. forward를 $$m$$개 모두 끝낸 뒤 backwa
 
 ### 7.3 1F1B: 같은 bubble, 메모리는 p개로 제한
 
-1F1B(one-forward-one-backward)는 PipeDream(Narayanan et al., 2019)에서 나온 스케줄이다. 각 stage는 warm-up으로 forward 몇 개를 먼저 흘린 뒤, forward 하나와 backward 하나를 번갈아 실행한다. 끝난 backward는 activation을 바로 놓아 주므로, stage가 동시에 들고 있는 micro-batch는 최대 $$p$$개이다. 동기식(flush가 있는) 1F1B는 GPipe와 bubble이 같다. 줄어드는 것은 메모리이다.
+1F1B(one-forward-one-backward)는 PipeDream(Narayanan et al., 2019)에서 나온 스케줄이다. 각 stage는 warm-up으로 forward 몇 개를 먼저 흘린 뒤, forward 하나와 backward 하나를 번갈아 실행한다. backward가 끝나면 activation을 바로 놓아 주므로 stage가 동시에 들고 있는 micro-batch는 최대 $$p$$개이다. 동기식(flush가 있는) 1F1B는 GPipe와 bubble이 같다. 줄어드는 것은 메모리이다.
 
-두 스케줄을 비교하려고 간단한 시뮬레이터(`pp_sim.py`)를 썼다. stage별 작업 순서를 정해 두고, 앞 stage의 forward(또는 뒤 stage의 backward)가 끝나야 시작할 수 있다는 의존성만 지켜 시각을 배정한다. $$t_b = 2t_f$$, 통신 시간 0을 가정했다.
+두 스케줄을 비교하려고 간단한 시뮬레이터(`pp_sim.py`)를 썼다. stage별 작업 순서를 정해 두고, 앞 stage의 forward(또는 뒤 stage의 backward)가 끝나야 시작할 수 있다는 의존성만 지켜 시각을 배정한다. $$t_b = 2t_f$$이고 통신 시간은 0이라고 가정했다.
 
 ```python
 def onefb_order(p, m, s):
@@ -311,7 +311,7 @@ GPipe     32     105         0.086           0.086                      32
 1F1B      32     105         0.086           0.086                       4
 ```
 
-시뮬레이션의 bubble은 공식과 소수점 셋째 자리까지 같다. GPipe와 1F1B의 총 시간도 같다. 차이는 마지막 열이다. GPipe는 stage 0이 붙잡는 activation이 $$m$$과 함께 32개까지 늘지만, 1F1B는 4개($$p$$)에서 멈춘다. naive 행은 batch 전체가 micro-batch 1개라서 activation 1개로 보이지만, 그 하나가 micro-batch 8개 분량을 합친 크기이다.
+시뮬레이션의 bubble은 공식과 소수점 셋째 자리까지 같다. GPipe와 1F1B의 총 시간도 같다. 차이는 마지막 열에서 난다. GPipe에서는 stage 0이 붙잡는 activation이 $$m$$과 함께 32개까지 늘지만, 1F1B에서는 4개($$p$$)에서 멈춘다. naive 행은 batch 전체가 micro-batch 1개라서 activation 1개로 보이지만, 그 하나가 micro-batch 8개 분량을 합친 크기이다.
 
 ![naive, GPipe, 1F1B 스케줄 타임라인](/assets/img/posts/distributed-tensor-pipeline-parallel/pp-schedules.webp)
 _그림 2. 같은 batch를 stage 4개로 처리하는 세 스케줄이다. 칸 안 숫자는 micro-batch 번호이고, 빈 곳이 bubble이다. GPipe와 1F1B는 총 길이가 같고, 1F1B는 forward와 backward가 섞여 activation이 빨리 풀린다. (출처: 직접 작성, pp_sim.py 결과)_
@@ -323,7 +323,7 @@ PyTorch의 `Schedule1F1B`(`torch/distributed/pipelining/schedules.py`, PyTorch 2
 
 ### 7.4 interleaved 1F1B와 그 너머
 
-Narayanan et al.(2021)은 GPU 하나가 연속된 층 묶음 하나 대신 떨어진 묶음 $$v$$개(model chunk)를 맡게 했다. 예를 들어 GPU 0이 층 1~2와 9~10을 맡는다. 각 chunk가 작아지므로 채우고 비우는 시간이 $$1/v$$로 줄어 bubble 시간 비율은 $$\frac{1}{v}\cdot\frac{p-1}{m}$$이 된다. 대신 stage 경계가 $$v$$배 늘어 통신도 $$v$$배 늘고, $$m$$이 $$p$$의 배수여야 한다. 논문은 이 스케줄로 처리량이 10% 넘게 올랐다고 보고한다. PyTorch 2.11의 `schedules.py`에는 `ScheduleInterleaved1F1B`, `ScheduleLoopedBFS`, backward를 입력 gradient와 가중치 gradient로 나눠 bubble을 메우는 `ScheduleInterleavedZeroBubble`, `ScheduleZBVZeroBubble`, `ScheduleDualPipeV`가 함께 들어 있다. 이 글에서는 실행하지 않았다.
+Narayanan et al.(2021)은 GPU 하나가 연속된 층 묶음 하나 대신 떨어진 묶음 $$v$$개(model chunk)를 맡게 했다. 예를 들어 GPU 0이 층 1~2와 9~10을 맡는다. 각 chunk가 작아지므로 채우고 비우는 시간이 $$1/v$$로 줄어 bubble 시간 비율은 $$\frac{1}{v}\cdot\frac{p-1}{m}$$이 된다. 대신 stage 경계가 $$v$$배 늘어 통신도 $$v$$배 늘고, $$m$$이 $$p$$의 배수여야 한다. 논문은 이 스케줄로 처리량이 10% 넘게 올랐다고 보고한다. PyTorch 2.11의 `schedules.py`에는 `ScheduleInterleaved1F1B`, `ScheduleLoopedBFS`가 있고, backward를 입력 gradient와 가중치 gradient로 나눠 bubble을 메우는 `ScheduleInterleavedZeroBubble`, `ScheduleZBVZeroBubble`, `ScheduleDualPipeV`도 들어 있다. 이 글에서는 실행하지 않았다.
 
 ## 8. torch.distributed.pipelining으로 돌려 보기
 
@@ -348,7 +348,7 @@ elif rank == world-1: sched.step(target=tgt, losses=losses)
 else: sched.step()
 ```
 
-먼저 단일 모델과 비교했다. 기준은 같은 모델에 micro-batch 8개를 차례로 넣고 loss를 $$1/m$$씩 더해 backward 한 것이다. 스케줄의 기본값 `scale_grads=True`가 gradient를 micro-batch 수로 나누기 때문이다.
+먼저 단일 모델과 비교했다. 기준은 같은 모델에 micro-batch 8개를 차례로 넣고 loss를 $$1/m$$씩 더해 backward 한 결과이다. 스케줄의 기본값 `scale_grads=True`가 gradient를 micro-batch 수로 나누기 때문이다.
 
 ```text
 단일 모델 loss(micro-batch 8개 평균) = 1.004625
@@ -358,7 +358,7 @@ GPipe : 마지막 stage loss 평균 = 1.004625, stage별 grad 최대 오차 = 0.
 
 두 스케줄 모두 loss와 네 stage의 gradient가 비트 단위로 같다. 같은 CPU 커널이 같은 micro-batch에 같은 순서로 돌았기 때문이다. 스케줄은 계산의 순서만 바꾸고 계산 내용은 바꾸지 않는다.
 
-이어서 micro-batch 수 $$m$$을 바꿔 가며 한 step 시간을 쟀다. 조건은 잠금 모드, batch 1024, FP32, 설정마다 9번 실행 후 앞 2번을 버린 중앙값이다(`pp_real.py time 1024`). 비교 기준은 같은 stage가 통신 없이 micro-batch $$m$$개를 차례로 forward·backward 하는 시간("계산만")이다. 매 반복 step 직후에 번갈아 쟀고, 네 stage 중 가장 느린 값을 썼다. bubble이 없는 이상적인 파이프라인의 step 시간이 이 값이므로, 측정 bubble을 $$1 - \text{계산만}/\text{step}$$으로 계산했다.
+이어서 micro-batch 수 $$m$$을 바꿔 가며 한 step 시간을 쟀다. 조건은 batch 1024, FP32, 설정마다 9번 실행이고, 앞 2번을 버린 중앙값을 썼다(`pp_real.py time 1024`). 비교 기준은 같은 stage가 통신 없이 micro-batch $$m$$개를 차례로 forward·backward 하는 시간("계산만")이다. 반복마다 step 직후에 번갈아 쟀고, 네 stage 중 가장 느린 값을 썼다. bubble이 없는 이상적인 파이프라인의 step 시간이 이 값이므로, 측정 bubble을 $$1 - \text{계산만}/\text{step}$$으로 계산했다.
 
 ```text
 batch 1024, D=512, stage 4개 × Linear 2개, 9회 중 앞 2회 버린 중앙값
@@ -375,9 +375,9 @@ GPipe    32    132.1 ± 83.8      108.7       0.177           0.086
 
 측정 bubble은 $$m$$이 4에서 32로 늘 때 0.46~0.48에서 0.18~0.33으로 줄었다. 방향은 공식과 같지만 값은 공식보다 항상 크다. 공식에 없는 비용이 micro-batch마다 붙기 때문이다. stage 경계마다 Gloo send/recv가 오가고, 스케줄러가 micro-batch마다 Python 수준의 작업을 한다. 이 환경의 Gloo는 TCP 루프백으로 통신하므로, NVLink로 연결된 GPU 사이의 통신과는 고정 비용의 크기가 다르다([집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})의 측정 참고).
 
-step 시간 자체는 $$m$$을 늘려도 줄지 않았다(93~101 ms에서 132~145 ms). "계산만" 열이 51 ms에서 98~109 ms로 함께 늘었기 때문이다. micro-batch가 작아지면 행렬곱 하나가 작아져 CPU 커널 효율이 떨어진다. batch 1024를 32개로 나누면 micro-batch 하나는 32행이다. 처음에 batch 256으로 같은 실험을 했을 때는 이 효과가 더 커서, step 시간이 $$m=4$$의 36.4 ms에서 $$m=32$$의 71.9 ms(GPipe)로 늘었다. $$m$$을 키우는 것은 bubble과 micro-batch 효율 사이의 거래이다. Megatron-LM이 micro-batch 크기와 global batch 크기를 따로 인자로 받고 $$m$$을 그 비로 정하는 것도 이 때문으로 보인다.
+step 시간 자체는 $$m$$을 늘려도 줄지 않았다(93~101 ms에서 132~145 ms). "계산만" 열이 51 ms에서 98~109 ms로 함께 늘었기 때문이다. micro-batch가 작아지면 행렬곱 하나가 작아져 CPU 커널 효율이 떨어진다. batch 1024를 32개로 나누면 micro-batch 하나는 32행이다. 처음에 batch 256으로 같은 실험을 했을 때는 이 효과가 더 커서, step 시간이 $$m=4$$의 36.4 ms에서 $$m=32$$의 71.9 ms(GPipe)로 늘었다. $$m$$을 키우면 bubble은 줄지만 micro-batch 효율은 떨어진다. Megatron-LM이 micro-batch 크기와 global batch 크기를 따로 인자로 받고 $$m$$을 그 비로 정하는 것도 이 때문으로 보인다.
 
-이 측정은 다른 세션의 작업과 CPU를 나눠 쓴 상태에서 했다. 표준편차가 큰 줄(GPipe $$m=16$$의 ±40.5 ms, $$m=32$$의 ±83.8 ms)은 그 영향으로 보인다. GPipe와 1F1B의 차이도 이 잡음보다 작으므로 두 스케줄의 속도 차이로 읽지 않는다. 시뮬레이터가 보인 대로 둘의 bubble은 같고, 1F1B가 얻는 것은 메모리이다. 이 환경에서는 GPU 사이의 실제 파이프라인 처리량을 재지 못했다.
+이 측정은 다른 작업과 CPU를 나눠 쓴 상태에서 했다. 표준편차가 큰 줄(GPipe $$m=16$$의 ±40.5 ms, $$m=32$$의 ±83.8 ms)은 그 영향으로 보인다. GPipe와 1F1B의 차이도 이 잡음보다 작으므로 두 스케줄의 속도 차이로 읽지 않는다. 시뮬레이터가 보인 대로 둘의 bubble은 같고, 1F1B의 이점은 메모리에 있다. 이 환경에서는 GPU 사이의 실제 파이프라인 처리량을 재지 못했다.
 
 ## 9. 3D 병렬과 device mesh
 
@@ -418,7 +418,7 @@ schedule = Schedule1F1B(stage, n_microbatches=8, loss_fn=loss_fn)
 - **head 수와 FFN 크기가 TP 크기로 나누어떨어지는가.** 안 나누어떨어지면 패딩하거나 TP 크기를 바꿔야 한다. GQA 모델은 KV head 수도 확인한다.
 - **fused QKV 가중치를 앞에서부터 자르지 않았는가.** Q·K·V를 먼저 나눈 다음 head 범위를 고른다(4장).
 - **bias를 all-reduce 전에 더하지 않았는가.** row parallel의 bias는 all-reduce 뒤 한 번만 더한다. `RowwiseParallel`은 bias를 `Replicate()`로 두고 이렇게 처리한다.
-- **TP 그룹 안의 난수 상태.** all-reduce 뒤 dropout은 TP rank끼리 같은 마스크를 써야 하고, 나뉜 activation(attention 확률 등)의 dropout은 rank마다 달라야 한다. Megatron-LM은 이를 위해 난수 상태를 두 갈래로 관리한다.
+- **TP 그룹 안의 난수 상태.** all-reduce 뒤 dropout은 TP rank끼리 같은 마스크를 써야 하고, 나뉜 activation(attention 확률 등)의 dropout은 rank마다 달라야 한다. Megatron-LM은 이 때문에 난수 상태를 두 갈래로 관리한다.
 - **TP를 노드 밖으로 넓히지 않는다.** 층마다 activation 전체가 오가므로 노드 사이 링크에서는 TP 크기를 키울수록 느려진다.
 - **micro-batch 수 $$m$$.** bubble을 줄이려면 $$m \ge 4p$$ 정도가 필요하다(GPipe). `Schedule1F1B`는 $$m < p$$를 받지 않는다. micro-batch가 너무 작으면 GPU 커널 효율이 떨어진다.
 - **stage 균형.** 가장 느린 stage가 파이프라인 전체 속도를 정한다. 첫 stage의 embedding과 마지막 stage의 출력 층·loss가 무거우므로 층 수를 똑같이 나누면 불균형해지기 쉽다.

@@ -24,7 +24,7 @@ $$
 
 DDP는 모델 사본을 rank마다 두고 데이터만 나눈다. 기울기는 backward에서 all-reduce로 평균하지만, BatchNorm의 forward는 각 rank 안에서 끝난다. 그래서 GPU가 8장이고 GPU당 배치가 2이면 정규화에 쓰는 $$\mu_B, \sigma_B^2$$는 전체 배치 16이 아니라 이미지 2장에서 나온다. 기울기 동기화와 통계 동기화는 별개이다.
 
-버퍼는 따로 처리된다. `DistributedDataParallel`의 `broadcast_buffers` 기본값은 `True`이다. 이때 DDP는 매 forward 시작에 rank 0의 버퍼를 다른 rank로 broadcast한다(`torch/nn/parallel/distributed.py`의 `_check_sync_bufs_pre_fwd`, `_sync_buffers`). 아래 실험은 GPU 1장에 프로세스 2개를 띄우고, rank 1에만 평균이 2만큼 큰 입력을 넣었다(`exp2_ddp_buffers.py`, 준비 부분 생략).
+버퍼는 따로 처리된다. `DistributedDataParallel`의 `broadcast_buffers` 기본값은 `True`이다. 이때 DDP는 forward를 시작할 때마다 rank 0의 버퍼를 다른 rank로 broadcast한다(`torch/nn/parallel/distributed.py`의 `_check_sync_bufs_pre_fwd`, `_sync_buffers`). 아래 실험은 GPU 1장에 프로세스 2개를 띄우고 rank 1에만 평균이 2만큼 큰 입력을 넣었다(`exp2_ddp_buffers.py`, 준비 부분 생략).
 
 ```python
 net = nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.BatchNorm2d(8)).cuda()
@@ -61,7 +61,7 @@ eval forward 뒤               rank 0: running_mean=[-0.039, -0.096, 0.053]
 eval forward 뒤               rank 1: running_mean=[-0.039, -0.096, 0.053]
 ```
 
-일반 BN에서는 forward가 끝날 때마다 두 rank의 버퍼가 다르다. step 1의 rank 0 값(-0.029)은 rank 0의 step 0 값(-0.015)에서 이어진다. step 1 forward 시작에 rank 1의 버퍼가 rank 0 값으로 덮어써지고, 그 위에 rank 1 자기 배치의 통계가 한 번 더해진다. 평가 forward 시작에도 broadcast가 일어나 두 rank는 rank 0의 버퍼로 맞춰진다. 결과적으로 평가에 쓰는 버퍼는 rank 0이 본 배치만으로 쌓은 이동 평균이다. 다른 rank의 데이터는 버퍼에 남지 않는다.
+일반 BN에서는 forward가 끝날 때마다 두 rank의 버퍼가 다르다. step 1의 rank 0 값(-0.029)은 rank 0의 step 0 값(-0.015)에서 이어진다. step 1 forward를 시작할 때 rank 1의 버퍼가 rank 0 값으로 덮어써지고, 그 위에 rank 1이 자기 배치로 낸 통계가 한 번 더해진다. 평가 forward를 시작할 때도 broadcast가 일어나 두 rank는 rank 0의 버퍼로 맞춰진다. 결과적으로 평가에 쓰는 버퍼는 rank 0이 본 배치만으로 쌓은 이동 평균이다. 다른 rank의 데이터는 버퍼에 남지 않는다.
 
 SyncBatchNorm에서는 매 step 두 rank의 버퍼가 같고, 값은 두 rank의 배치를 합친 통계에서 나온다.
 
@@ -75,7 +75,7 @@ SyncBatchNorm에서는 매 step 두 rank의 버퍼가 같고, 값은 두 rank의
 - `torch.distributed`가 초기화되어 있다.
 - process group의 world size가 2 이상이다.
 
-조건을 만족하지 않으면 일반 `F.batch_norm`으로 돌아간다. 조건을 만족하면 입력 장치를 검사한다. 입력이 `cuda`·`hpu`·`xpu`·PrivateUse1 장치가 아니면 `ValueError`를 낸다. CPU 학습에서는 SyncBatchNorm을 쓸 수 없다. 통과하면 `torch/nn/modules/_functions.py`의 autograd Function `SyncBatchNorm.apply`를 부른다. 공식 문서는 SyncBatchNorm이 "프로세스당 GPU 1장인 DDP"만 지원한다고 적는다.
+조건을 만족하지 않으면 일반 `F.batch_norm`으로 돌아간다. 조건을 만족하면 입력 장치를 검사하고, `cuda`·`hpu`·`xpu`·PrivateUse1 장치가 아니면 `ValueError`를 낸다. CPU 학습에서는 SyncBatchNorm을 쓸 수 없다. 통과하면 `torch/nn/modules/_functions.py`의 autograd Function `SyncBatchNorm.apply`를 부른다. 공식 문서는 SyncBatchNorm이 "프로세스당 GPU 1장인 DDP"만 지원한다고 적고 있다.
 
 ### 2.2 forward: mean·invstd·count를 all_gather한다
 
@@ -92,9 +92,9 @@ $$
 n = \sum_r n_r,\qquad \mu = \frac{1}{n}\sum_r n_r \mu_r,\qquad \sigma^2 = \frac{1}{n}\sum_r n_r\left(\sigma_r^2 + (\mu_r - \mu)^2\right)
 $$
 
-`running_var`에는 $$n$$으로 나눈 분산에 $$n/(n-1)$$을 곱한 불편 추정값이 들어간다. 여기의 $$n$$은 전체 원소 수이다. 3장의 실험에서 SyncBN의 `running_var`가 전체 배치 BN과 같게 나오는 것이 이 처리를 확인한다.
+`running_var`에는 $$n$$으로 나눈 분산에 $$n/(n-1)$$을 곱한 불편 추정값이 들어간다. 여기서 $$n$$은 전체 원소 수이다. 3장의 실험에서 SyncBN의 `running_var`가 전체 배치 BN과 같게 나오는 것으로 이 처리를 확인할 수 있다.
 
-count를 보내는 설계는 빈 입력도 처리한다. 입력이 비어 있는 rank는 0으로 채운 $$2C+1$$ 텐서를 보내고, 받는 쪽은 `count_all >= 1`인 행만 남긴다. 빈 rank도 all_gather에 참여해야 다른 rank가 멈추지 않는다. 이 마스크 인덱싱은 결과 모양이 값에 따라 달라지므로 CPU와 GPU를 한 번 동기화한다. 소스 주석은 이 동기화가 CUDA Graph 캡처를 깨뜨린다고 적고, 캡처 중에는 마스크 단계를 건너뛴다.
+count를 함께 보내면 빈 입력도 처리할 수 있다. 입력이 비어 있는 rank는 0으로 채운 $$2C+1$$ 텐서를 보내고, 받는 쪽은 `count_all >= 1`인 행만 남긴다. 빈 rank도 all_gather에 참여해야 다른 rank가 멈추지 않는다. 이 마스크 인덱싱은 결과 모양이 값에 따라 달라지므로 CPU와 GPU를 한 번 동기화한다. 소스 주석에는 이 동기화가 CUDA Graph 캡처를 깨뜨린다고 적혀 있고, 코드는 캡처 중에 마스크 단계를 건너뛴다.
 
 ### 2.3 backward: 두 기울기 합을 all_reduce한다
 
@@ -106,12 +106,12 @@ $$
 
 `SyncBatchNorm.backward`는 `torch.batch_norm_backward_reduce`로 로컬 `sum_dy` $$=\sum_j \partial L/\partial y_j$$와 `sum_dy_xmu` $$=\sum_j (\partial L/\partial y_j)(x_j-\mu)$$를 구한다. 둘을 이어 붙인 길이 $$2C$$ 텐서를 `all_reduce(SUM)`하고, `torch.batch_norm_backward_elemt`가 전체 합과 count로 로컬 입력 기울기를 계산한다. 여기서는 count가 forward에서 이미 모였으므로 합만 더하면 된다.
 
-`grad_weight`·`grad_bias`는 이 함수에서 동기화하지 않는다. 소스 주석은 "분산 학습이 all-reduce를 처리한다"고 적는다. $$\gamma, \beta$$는 보통의 파라미터이므로 DDP의 기울기 all-reduce에 포함된다.
+`grad_weight`·`grad_bias`는 이 함수에서 동기화하지 않는다. 소스 주석에는 "분산 학습이 all-reduce를 처리한다"고 적혀 있다. $$\gamma, \beta$$는 보통의 파라미터이므로 DDP의 기울기 all-reduce에 포함된다.
 
 ![SyncBatchNorm forward와 backward의 통신](/assets/img/posts/pytorch-syncbatchnorm/flow.webp)
 _그림 1. SyncBatchNorm은 층마다 forward에서 길이 2C+1 텐서를 all_gather하고 backward에서 길이 2C 텐서를 all_reduce한다. 정규화와 기울기 계산 자체는 rank 로컬 텐서에서 한다. (출처: PyTorch 2.11 `torch/nn/modules/_functions.py`를 바탕으로 직접 작성)_
 
-한 층이 보내는 데이터는 채널 수에 비례하는 수백~수천 개의 실수이다. 활성화 텐서 크기와 무관하다. 대신 BN 층마다 forward 1번, backward 1번의 집합 통신이 생기고, 각 통신은 동기적으로 끝날 때까지 기다린다(`async_op=False`). 비용은 데이터량보다 횟수와 지연에서 나온다. 6장에서 잰다.
+한 층이 보내는 데이터는 채널 수에 비례하는 수백~수천 개의 실수이고 활성화 텐서 크기와는 무관하다. 대신 BN 층마다 forward 1번, backward 1번의 집합 통신이 생기고, 각 통신은 동기적으로 끝날 때까지 기다린다(`async_op=False`). 비용은 데이터량보다 횟수와 지연에서 나온다. 6장에서 잰다.
 
 ## 3. SyncBN 통계가 전체 배치 BN과 같은지 확인한다
 
@@ -125,7 +125,7 @@ broadcast  CUDA 텐서 OK: 1.0
 torch.multiprocessing.spawn.ProcessExitedException: process 1 terminated with exit code 3221225477
 ```
 
-all_gather와 broadcast는 동작하고, CUDA 텐서 `all_reduce`는 프로세스가 접근 위반(0xC0000005)으로 죽는다. [NCCL·Gloo 디버깅 글]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})이 같은 현상을 보고했다. SyncBN forward의 all_gather는 그대로 쓸 수 있지만, backward의 all_reduce와 DDP 기울기 all-reduce가 죽는다. 그래서 GPU에서 돌린 분산 실험(1장, 3.2절)은 CUDA 텐서의 all_reduce만 CPU로 복사해 처리하는 우회를 넣었다. 이 우회는 결과 값에는 영향이 없지만 시간에는 영향을 주므로, 시간 측정(6장)은 우회 없는 CPU 경로로 따로 했다.
+all_gather와 broadcast는 동작하지만, CUDA 텐서 `all_reduce`는 프로세스가 접근 위반(0xC0000005)으로 죽는다. [NCCL·Gloo 디버깅 글]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서도 같은 현상을 다뤘다. SyncBN forward의 all_gather는 그대로 쓸 수 있지만, backward의 all_reduce와 DDP 기울기 all-reduce가 죽는다. 그래서 GPU에서 돌린 분산 실험(1장, 3.2절)에는 CUDA 텐서의 all_reduce만 CPU로 복사해 처리하는 우회를 넣었다. 이 우회는 결과 값에는 영향이 없지만 시간에는 영향을 주므로, 시간 측정(6장)은 우회 없는 CPU 경로로 따로 했다.
 
 ```python
 # gloo_cuda_shim.py (요약)
@@ -152,11 +152,11 @@ def ddp_cpu_allreduce_hook(state, bucket):  # DDP comm hook: 기울기 버킷을
     return fut
 ```
 
-SyncBN backward는 `torch.distributed.all_reduce`를 모듈 속성으로 찾아 부르므로 모듈 속성을 바꾸면 적용된다. DDP 기울기 동기화는 C++ Reducer가 하므로 공식 API인 `register_comm_hook`으로 바꿨다. 계산 결과는 같고, 통신 경로에 GPU↔CPU 복사가 더해진다. NCCL 환경에서는 이 우회가 필요 없다.
+SyncBN backward는 `torch.distributed.all_reduce`를 모듈 속성으로 찾아 부르므로 모듈 속성을 바꾸면 우회가 적용된다. DDP 기울기 동기화는 C++ Reducer가 하므로 공식 API인 `register_comm_hook`으로 바꿨다. 계산 결과는 같고 통신 경로에 GPU↔CPU 복사가 더해진다. NCCL 환경에서는 이 우회가 필요 없다.
 
 ### 3.2 같은 입력을 나눠서 비교한다
 
-전체 배치 8개(채널 16, 8×8)를 만들고 프로세스 1개에서 `nn.BatchNorm2d`로 계산한 값을 기준으로 삼는다. 같은 배치를 rank 수만큼 나눠 각 rank에서 `nn.BatchNorm2d`와 `nn.SyncBatchNorm`으로 계산하고, 결과를 이어 붙여 기준과 비교한다(`exp1_equivalence.py`, 프로세스 띄우기와 비교 출력 생략).
+전체 배치 8개(채널 16, 8×8)를 만들고 프로세스 1개에서 `nn.BatchNorm2d`로 계산한 값을 기준으로 삼는다. 같은 배치를 rank 수만큼 나눠 각 rank에서 `nn.BatchNorm2d`와 `nn.SyncBatchNorm`으로 계산하고 결과를 이어 붙여 기준과 비교한다(`exp1_equivalence.py`, 프로세스 띄우기와 비교 출력 생략).
 
 ```python
 def reference(sizes):
@@ -211,7 +211,7 @@ rank별 running_mean[:3] (syncbn): [[0.1366, 0.1283, 0.1535], [0.1366, 0.1283, 0
 기준 running_mean[:3]: [0.1366, 0.1283, 0.1535]
 ```
 
-숫자는 기준과의 최대 절댓값 차이이다. SyncBN은 세 경우 모두 출력·입력 기울기·두 버퍼의 차이가 5e-7 이하이고, 원소 수백 개를 더한 weight 기울기 합도 1e-5 수준이다. float32 반올림 오차 범위에서 기준과 같다. rank별 배치가 3과 5로 다른 경우도 같다. count로 가중하는 all_gather 설계 덕분이다.
+숫자는 기준과의 최대 절댓값 차이이다. SyncBN은 세 경우 모두 출력·입력 기울기·두 버퍼의 차이가 5e-7 이하이고, 원소 수백 개를 더한 weight 기울기 합도 1e-5 수준이다. float32 반올림 오차 범위에서 기준과 같다. rank별 배치가 3과 5로 다른 경우도 같은데, count로 가중하는 all_gather 설계 덕분이다.
 
 일반 BN은 rank 수가 늘어 rank당 배치가 줄수록 출력 차이가 0.22에서 0.43으로 커진다. 정규화 출력의 표준편차가 1 근처이므로 작은 차이가 아니다. weight 기울기 차이는 6.7~7.5로 크다. 일반 BN은 정규화 결과 $$\hat x$$ 자체가 다르므로 그 위에서 계산한 $$\partial L/\partial\gamma = \sum \partial L/\partial y \cdot \hat x$$도 다르다. DDP가 기울기를 평균해도 이 차이는 사라지지 않는다.
 
@@ -268,7 +268,7 @@ CPU Gloo world=2 배치 [3, 5]: 출력 y 4.8e-07, 입력 기울기 1.8e-07, runn
 GPU 전체 배치 BN과 비교: 출력 y 4.8e-07, 입력 기울기 1.8e-07
 ```
 
-차이는 3.2절의 GPU `nn.SyncBatchNorm`과 같은 수준이다. 길이 $$2C+1$$ 텐서 하나의 all_gather와 길이 $$2C$$ 텐서 하나의 all_reduce만으로 전체 배치 BN의 forward·backward가 재현된다. 2장에서 소스로 읽은 설명이 맞다는 확인이다.
+차이는 3.2절의 GPU `nn.SyncBatchNorm`과 같은 수준이다. 길이 $$2C+1$$ 텐서 하나의 all_gather와 길이 $$2C$$ 텐서 하나의 all_reduce만으로 전체 배치 BN의 forward·backward가 재현된다. 2장에서 소스를 읽고 정리한 설명이 맞다는 것을 확인했다.
 
 ## 4. `convert_sync_batchnorm`으로 바꾸기
 
@@ -302,7 +302,7 @@ running_mean 유지: [0.5, 0.5, 0.5]
 dist 미초기화 forward: (4, 10)
 ```
 
-층 객체는 새로 만들지만 파라미터는 같은 객체이다. 그래서 순서가 중요하다. 변환을 먼저 하고 그다음 DDP로 감싸고 옵티마이저를 만든다. DDP는 감쌀 때 받은 모듈의 파라미터로 버킷과 hook을 준비한다. 공식 문서도 "DDP로 감싸기 전에" 변환하라고 적는다. 분산이 초기화되지 않은 단일 프로세스에서는 일반 BN처럼 동작하므로 같은 코드로 단일 GPU 디버깅도 할 수 있다.
+층 객체는 새로 만들지만 파라미터는 같은 객체이다. 그래서 순서가 중요하다. 변환을 먼저 하고 DDP로 감싼 다음 옵티마이저를 만든다. DDP는 감쌀 때 받은 모듈의 파라미터로 버킷과 hook을 준비한다. 공식 문서도 "DDP로 감싸기 전에" 변환하라고 안내한다. 분산이 초기화되지 않은 단일 프로세스에서는 일반 BN처럼 동작하므로 같은 코드로 단일 GPU 디버깅도 할 수 있다.
 
 반대로 분산이 초기화된 상태에서 CPU 텐서로 학습 forward를 하면 2.1절의 장치 검사에 걸린다(`cpu_error.py`, Gloo CPU 2프로세스).
 
@@ -354,7 +354,7 @@ class PerRankBN(nn.BatchNorm2d):
 
 ### 5.2 결과
 
-`exp3_accuracy.py`를 설정마다 실험실 잠금을 잡고 실행했다. 학습 시간은 GPU당 배치 2가 약 70초, SyncBN이 15~21초였다. 배치 2가 오래 걸린 것은 조각마다 BN을 따로 부르는 시뮬레이션 때문이라 실제 DDP 시간과는 관계없다.
+`exp3_accuracy.py`를 설정마다 다른 실험과 겹치지 않게 실행했다. 학습 시간은 GPU당 배치 2가 약 70초, SyncBN이 15~21초였다. 배치 2가 오래 걸린 것은 조각마다 BN을 따로 부르는 시뮬레이션 때문이라 실제 DDP 시간과는 관계없다.
 
 ```text
 {"kind": "bn", "per_rank": 2, "seed": 0, "acc": 69.84, "sec": 69.9}
@@ -380,17 +380,17 @@ class PerRankBN(nn.BatchNorm2d):
 ![GPU당 배치별 테스트 정확도](/assets/img/posts/pytorch-syncbatchnorm/acc.webp)
 _그림 2. 전체 배치를 32로 고정하고 GPU당 배치만 바꿨다. 막대는 시드 2개의 평균, 점은 각 시드이다. (출처: 직접 작성)_
 
-전체 배치와 학습 step 수, 학습률이 모두 같고 BN 통계를 내는 범위만 다르다. GPU당 배치 2에서는 SyncBN보다 평균 9.1%p 낮다. 4에서는 3.1%p, 8에서는 1.0%p 차이로 줄어든다. 시드 사이 차이가 0.7~1.6%p이므로 8과 SyncBN의 차이는 이 실험으로 가르기 어렵고, 2와 4의 하락은 시드 차이보다 확실히 크다.
+전체 배치와 학습 step 수, 학습률이 모두 같고 BN 통계를 내는 범위만 다르다. GPU당 배치가 2이면 정확도가 SyncBN보다 평균 9.1%p 낮다. 4에서는 3.1%p, 8에서는 1.0%p 차이로 줄어든다. 시드 사이 차이가 0.7~1.6%p이므로 배치 8과 SyncBN의 차이는 이 실험으로 가르기 어렵고, 2와 4의 하락은 시드 차이보다 확실히 크다.
 
-손실이 큰 이유는 두 가지로 볼 수 있다. 하나는 학습 중 정규화 잡음이다. 이미지 2장의 평균·분산은 추정 오차가 커서 같은 이미지라도 짝이 된 이미지에 따라 정규화 결과가 달라진다. 다른 하나는 학습과 평가의 불일치이다. 학습 때는 2장짜리 통계로 정규화하고, 평가 때는 그 통계들의 이동 평균으로 정규화한다. 둘의 분포가 달라 1장의 도입 장면처럼 평가 성능이 떨어진다. 이 실험은 두 요인을 따로 재지 않았다.
+손실이 큰 이유는 두 가지로 볼 수 있다. 하나는 학습 중 정규화 잡음이다. 이미지 2장의 평균·분산은 추정 오차가 커서 같은 이미지라도 짝이 된 이미지에 따라 정규화 결과가 달라진다. 다른 하나는 학습과 평가의 불일치이다. 학습 때는 2장짜리 통계로 정규화하고, 평가 때는 그 통계들의 이동 평균으로 정규화한다. 둘의 분포가 달라 1장의 도입 장면처럼 평가 성능이 떨어진다. 이 실험에서는 두 요인을 따로 재지 않았다.
 
-GroupNorm은 이 짧은 학습(3 epoch)에서 70.26%로 SyncBN보다 7.9%p 낮았다. GN 논문도 배치가 충분할 때는 BN이 조금 앞선다고 보고하지만, 이 차이는 그보다 크다. 학습률과 epoch을 BN에 맞춰 고른 영향이 섞여 있어 이 숫자를 GN의 일반적 성능으로 읽으면 안 된다. 이 실험에서 GN의 장점은 GPU당 배치와 상관없이 같은 결과를 낸다는 점에 한정된다.
+GroupNorm은 이 짧은 학습(3 epoch)에서 70.26%로 SyncBN보다 7.9%p 낮았다. GN 논문도 배치가 충분할 때는 BN이 조금 앞선다고 보고하지만, 이 차이는 그보다 크다. 학습률과 epoch을 BN에 맞춰 고른 영향이 섞여 있어 이 숫자를 GN의 일반적 성능으로 읽으면 안 된다. 이 실험에서 GN의 장점은 GPU당 배치와 상관없이 같은 결과를 낸다는 것뿐이다.
 
 ## 6. 통신 비용
 
-SyncBN의 비용은 층마다 생기는 동기 집합 통신이다. 3.1절의 우회는 all_reduce마다 GPU↔CPU 복사를 더하므로 GPU 실행의 시간은 싣지 않는다. 대신 우회가 필요 없는 CPU 경로로 쟀다. CPU 프로세스 2개에서 5장의 CNN을 DDP로 감싸고, BN을 3.3절의 `CPUSyncBNFn`으로 바꿔 학습 스텝 시간을 비교했다(`exp6_cpu_cost.py`). 다시 구현한 함수는 fused 연산이 아니라 계산 자체가 일반 BN보다 무겁다. 그래서 통신만 빼고 같은 계산을 하는 변형(`syncbn_nocomm`, 결과는 rank 로컬 BN과 같다)을 함께 재서 통신 비용을 분리했다. `dist.all_gather`·`dist.all_reduce`를 감싸 SyncBN이 부르는 횟수도 셌다. DDP 기울기 all-reduce는 C++ Reducer가 부르므로 이 횟수에 들어가지 않는다.
+SyncBN의 비용은 층마다 생기는 동기 집합 통신이다. 3.1절의 우회는 all_reduce마다 GPU↔CPU 복사를 더하므로 GPU에서 잰 시간은 싣지 않는다. 대신 우회가 필요 없는 CPU 경로로 쟀다. CPU 프로세스 2개에서 5장의 CNN을 DDP로 감싸고 BN을 3.3절의 `CPUSyncBNFn`으로 바꿔 학습 스텝 시간을 비교했다(`exp6_cpu_cost.py`). 다시 구현한 함수는 fused 연산이 아니라 계산 자체가 일반 BN보다 무겁다. 그래서 통신만 빼고 같은 계산을 하는 변형(`syncbn_nocomm`, 결과는 rank 로컬 BN과 같다)을 함께 재서 통신 비용을 분리했다. `dist.all_gather`·`dist.all_reduce`를 감싸 SyncBN이 부르는 횟수도 셌다. DDP 기울기 all-reduce는 C++ Reducer가 부르므로 이 횟수에 들어가지 않는다.
 
-- 조건: 입력 32×32, rank당 배치 8과 32, FP32, 프로세스당 `torch.set_num_threads(4)`, 워밍업 5 step 후 50 step의 중앙값. rank 0의 값이다. 실험실 잠금을 잡고 실행했다.
+- 조건: 입력 32×32, rank당 배치 8과 32, FP32, 프로세스당 `torch.set_num_threads(4)`, 워밍업 5 step 후 50 step의 중앙값. rank 0의 값이다. 다른 실험과 겹치지 않게 실행했다.
 
 ```text
 batch/rank=  8 bn            step   15.35 ms (sd 3.81), all_gather 0/step, all_reduce 0/step
@@ -414,9 +414,9 @@ batch/rank= 32 gn            step   46.70 ms (sd 4.65), all_gather 0/step, all_r
 | 32 | 재구현 SyncBN | 86.44 | 5.30 | 5 | 5 |
 | 32 | GroupNorm | **46.70** | 4.65 | 0 | 0 |
 
-BN 층이 5개이므로 SyncBN은 스텝마다 all_gather 5번, all_reduce 5번을 한다. GPU의 `nn.SyncBatchNorm`도 같은 횟수였다(`exp4_cost.py`, 시간은 우회 때문에 싣지 않는다). 통신 제외 변형과의 차이가 통신 비용이고, 배치 8에서 6.8 ms, 배치 32에서 10.3 ms이다. 통신 10번이므로 한 번에 약 0.7~1.0 ms이다. 두 값의 차이 3.5 ms는 표준편차(5~7 ms)보다 작아 이 측정으로는 배치 크기의 영향을 가를 수 없다. 2장의 분석대로라면 보내는 양은 채널 수로 정해지고 활성화 크기와 무관하다. 재구현 함수의 계산 부담(배치 32에서 27 ms)은 fused CUDA 커널을 쓰는 `nn.SyncBatchNorm`에는 없는 비용이므로 SyncBN 자체의 비용으로 읽으면 안 된다.
+BN 층이 5개이므로 SyncBN은 스텝마다 all_gather 5번, all_reduce 5번을 한다. GPU의 `nn.SyncBatchNorm`도 같은 횟수였다(`exp4_cost.py`, 시간은 우회 때문에 싣지 않는다). 통신 제외 변형과의 차이가 통신 비용으로, 배치 8에서는 6.8 ms, 배치 32에서는 10.3 ms이다. 통신 10번이므로 한 번에 약 0.7~1.0 ms이다. 두 값의 차이 3.5 ms는 표준편차(5~7 ms)보다 작아 이 측정으로는 배치 크기의 영향을 가를 수 없다. 2장의 분석대로라면 보내는 양은 채널 수로 정해지고 활성화 크기와 무관하다. 재구현 함수의 계산 부담(배치 32에서 27 ms)은 fused CUDA 커널을 쓰는 `nn.SyncBatchNorm`에는 없는 비용이므로 SyncBN 자체의 비용으로 읽으면 안 된다.
 
-이 숫자를 클러스터에 그대로 옮기면 안 된다. 이 환경은 CPU 프로세스 2개가 Gloo로 TCP 루프백 통신을 한다. [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})이 보인 것처럼 이 환경의 Gloo 지연은 클러스터 성능의 근거가 되지 못한다. 이 환경에서는 NVLink·InfiniBand 위 NCCL의 지연을 측정하지 못했다.
+이 숫자를 클러스터에 그대로 옮기면 안 된다. 이 환경에서는 CPU 프로세스 2개가 Gloo로 TCP 루프백 통신을 한다. [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})에서 본 것처럼 이 환경의 Gloo 지연은 클러스터 성능의 근거가 되지 못한다. 이 환경에서는 NVLink·InfiniBand 위 NCCL의 지연을 측정하지 못했다.
 
 옮길 수 있는 것은 구조이다. SyncBN의 추가 비용은 (BN 층 수 × 2)번의 작은 동기 통신이고, 각 통신은 GPU 계산 흐름 중간에 끼어든다. 대표 모델의 BN 층 수는 다음과 같다(`count_bn.py`).
 
@@ -439,7 +439,7 @@ SyncBN 말고도 작은 GPU당 배치 문제를 피하는 방법이 있다.
 | LayerNorm | 샘플 하나의 모든 특징 | 없음 | 없음 | Transformer, ConvNeXt |
 | BN 동결 (`FrozenBatchNorm2d`) | 사전학습 때 통계 고정 | 없음 | 없음 | 사전학습 백본 미세조정 |
 
-GroupNorm(Wu & He, 2018)은 채널을 그룹으로 묶어 샘플 하나 안에서 통계를 낸다. 배치 차원을 쓰지 않으므로 GPU당 배치와 상관없고 학습·평가 동작이 같다. 논문은 ImageNet ResNet-50에서 GPU당 배치를 32에서 2로 줄일 때 BN의 오차는 크게 늘고 GN은 거의 그대로라고 보고한다. 대신 배치가 충분할 때는 BN보다 약간 낮다. 5장의 짧은 학습에서는 이 차이가 훨씬 크게 나왔다(7.9%p). 이미 BN으로 사전학습된 가중치는 GN 모델로 옮길 수 없다는 점이 실무의 걸림돌이다.
+GroupNorm(Wu & He, 2018)은 채널을 그룹으로 묶어 샘플 하나 안에서 통계를 낸다. 배치 차원을 쓰지 않으므로 GPU당 배치와 상관없고 학습·평가 동작이 같다. 논문은 ImageNet ResNet-50에서 GPU당 배치를 32에서 2로 줄일 때 BN의 오차는 크게 늘고 GN은 거의 그대로라고 보고한다. 대신 배치가 충분할 때는 BN보다 약간 낮다. 5장의 짧은 학습에서는 이 차이가 훨씬 크게 나왔다(7.9%p). 실무에서는 이미 BN으로 사전학습된 가중치를 GN 모델로 옮길 수 없다는 점이 걸림돌이다.
 
 BN 동결은 사전학습 백본을 미세조정하는 검출 모델의 관행이다. torchvision의 `torchvision.ops.FrozenBatchNorm2d`는 `weight`·`bias`·`running_mean`·`running_var`를 모두 파라미터가 아닌 버퍼로 등록한다. 학습 모드에서도 배치 통계를 쓰지 않고 고정된 값으로 아핀 변환만 한다. `torchvision/models/detection/faster_rcnn.py`는 사전학습 가중치를 쓸 때 `norm_layer = misc_nn_ops.FrozenBatchNorm2d if is_trained else nn.BatchNorm2d`로 백본의 BN을 동결한다. 사전학습 통계가 대상 데이터에 맞는다는 가정이 있어야 한다.
 

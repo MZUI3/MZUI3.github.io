@@ -16,9 +16,9 @@ math: true
 
 [DDP 글]({% post_url 2025-05-26-pytorch-ddp-internals %})에서 본 데이터 병렬은 모든 rank가 모델 전체와 optimizer 전체를 복제한다. 배치만 나누고 나머지는 모두 중복이다. ZeRO(Zero Redundancy Optimizer, Rajbhandari et al. 2020)는 이 중복을 세 단계로 없앤다. Stage 1은 optimizer state를, Stage 2는 gradient를, Stage 3는 파라미터까지 rank 수만큼 나눈다.
 
-이 글은 먼저 mixed precision Adam이 파라미터 하나에 16바이트를 쓰는 이유를 따진다. 이어서 Stage별 GPU당 메모리 식과 통신량을 정리한다. 실습은 두 가지이다. PyTorch에 들어 있는 ZeRO Stage 1 구현 `ZeroRedundancyOptimizer`를 Gloo 2프로세스로 돌려 rank별 optimizer state 크기를 잰다. 그리고 `reduce_scatter_tensor`와 `all_gather_into_tensor`만으로 Stage 1·2·3를 직접 만들어 메모리와 통신량을 센다. ZeRO-Offload·Infinity와 DeepSpeed 설정은 개념과 설정 예시만 다룬다.
+이 글은 먼저 mixed precision Adam이 파라미터 하나에 16바이트를 쓰는 이유를 따진다. 이어서 Stage별 GPU당 메모리 식과 통신량을 정리한다. 실습에서는 먼저 PyTorch에 들어 있는 ZeRO Stage 1 구현 `ZeroRedundancyOptimizer`를 Gloo 2프로세스로 돌려 rank별 optimizer state 크기를 잰다. 그다음 `reduce_scatter_tensor`와 `all_gather_into_tensor`만으로 Stage 1·2·3를 직접 만들어 메모리와 통신량을 센다. ZeRO-Offload·Infinity와 DeepSpeed 설정은 개념과 설정 예시만 다룬다.
 
-이 환경은 Windows이고 GPU가 1장이다. NCCL과 여러 GPU가 없으므로 실험은 Gloo 백엔드로 원리만 확인한다. 실제 규모의 메모리·처리량 수치는 ZeRO 논문과 DeepSpeed 문서에서 인용한다.
+실험 환경은 Windows이고 GPU가 1장이다. NCCL과 여러 GPU를 쓸 수 없으므로 실험에서는 Gloo 백엔드로 원리만 확인한다. 실제 규모의 메모리·처리량 수치는 ZeRO 논문과 DeepSpeed 문서에서 인용한다.
 
 ## 1. 데이터 병렬 한 rank가 들고 있는 것
 
@@ -46,9 +46,9 @@ $$
 
 ### 1.2 중복은 rank 수에 비례한다
 
-데이터 병렬에서 rank $$N_d$$개는 이 $$16\Psi$$를 똑같이 하나씩 들고 있다. 시스템 전체로는 $$16\Psi N_d$$바이트가 쓰이지만 서로 다른 정보는 $$16\Psi$$뿐이다. DDP가 gradient를 all-reduce한 뒤에는 모든 rank의 gradient가 같고, 같은 gradient로 같은 optimizer를 돌리니 optimizer state도 같다. 모든 rank가 같은 계산을 $$N_d$$번 반복하는 셈이다.
+데이터 병렬에서 rank $$N_d$$개는 이 $$16\Psi$$를 똑같이 하나씩 들고 있다. 시스템 전체로는 $$16\Psi N_d$$바이트가 쓰이지만 서로 다른 정보는 $$16\Psi$$뿐이다. DDP가 gradient를 all-reduce한 뒤에는 모든 rank의 gradient가 같고, 같은 gradient로 같은 optimizer를 돌리니 optimizer state도 같다. 같은 계산을 rank $$N_d$$개가 저마다 반복한다.
 
-ZeRO의 관찰은 이 중 대부분이 매 순간 모든 rank에 필요하지 않다는 것이다. optimizer state는 `step()` 안에서만 쓰인다. 파라미터 하나를 갱신하는 데는 그 파라미터의 gradient와 state만 있으면 된다. 그렇다면 파라미터를 $$N_d$$조각으로 나눠 rank $$i$$가 $$i$$번째 조각만 갱신하게 하면 된다. 갱신이 끝난 조각은 다른 rank에 나눠 주면 된다.
+ZeRO는 이 중 대부분이 매 순간 모든 rank에 필요하지 않다는 점을 이용한다. optimizer state는 `step()` 안에서만 쓰인다. 파라미터 하나를 갱신하는 데는 그 파라미터의 gradient와 state만 있으면 된다. 그렇다면 파라미터를 $$N_d$$조각으로 나눠 rank $$i$$가 $$i$$번째 조각만 갱신하게 하고, 갱신이 끝난 조각은 다른 rank에 나눠 주면 된다.
 
 ## 2. Stage 1·2·3의 메모리
 
@@ -75,7 +75,7 @@ M_{\text{Stage3}} &= \frac{(2+2+K)\Psi}{N_d}
 \end{aligned}
 $$
 
-$$N_d$$가 커지면 Stage 1은 $$4\Psi$$로, Stage 2는 $$2\Psi$$로 수렴한다. 논문은 이를 각각 "4배", "8배" 절감으로 부른다($$16\Psi$$ 대비). Stage 3만 $$N_d$$에 반비례해 끝없이 줄어든다.
+$$N_d$$가 커지면 Stage 1은 $$4\Psi$$로, Stage 2는 $$2\Psi$$로 수렴한다. 논문은 이를 $$16\Psi$$ 대비 각각 "4배", "8배" 절감이라고 부른다. Stage 3만 $$N_d$$에 반비례해 끝없이 줄어든다.
 
 식을 그대로 코드로 옮겨 계산했다. 먼저 논문 Figure 1의 예($$\Psi=7.5\text{B}$$, $$N_d=64$$)가 나오는지 확인하고, 모델 크기별로 GPU 8장일 때를 계산했다.
 
@@ -128,22 +128,22 @@ for nd in [1, 2, 4, 8, 16, 64, 256]:
  256 |   112.0 |    28.3 |    14.4 |     0.4
 ```
 
-논문 수치(120 / 31.4 / 16.6 / 1.9 GB)가 그대로 나온다. 7B를 80GB GPU 8장으로 학습하는 도입부 상황에서 DDP는 112GB로 들어가지 않는다. Stage 1(38.5GB)부터 들어간다. 다만 이 값은 모델 상태만이다. activation과 통신 버퍼, 단편화가 더해지므로 실제 여유는 이보다 작다. 7B에서 GPU 수에 따른 변화를 그래프로 그리면 그림 2와 같다.
+논문 수치(120 / 31.4 / 16.6 / 1.9 GB)가 그대로 나온다. 7B를 80GB GPU 8장으로 학습하는 도입부 상황에서 DDP는 112GB라서 들어가지 않고 Stage 1(38.5GB)부터 들어간다. 다만 이 값은 모델 상태만 센 것이다. activation과 통신 버퍼, 단편화가 더해지므로 실제 여유는 이보다 작다. 7B에서 GPU 수에 따른 변화를 그래프로 그리면 그림 2와 같다.
 
 ![7B 모델 GPU 수별 GPU당 메모리](/assets/img/posts/distributed-zero-stages/zero-memory-7b.webp)
 _그림 2. 7B 모델에서 데이터 병렬 GPU 수에 따른 GPU당 모델 상태 메모리이다. 두 축 모두 로그 눈금이다. Stage 1·2는 각각 4Ψ(28GB), 2Ψ(14GB) 아래로 내려가지 않고, Stage 3만 GPU 수에 반비례해 줄어든다. (출처: 직접 작성)_
 
-Stage 2가 Stage 1보다 얻는 이득은 fp16 gradient $$2\Psi$$를 나누는 것뿐이다. 그런데 2.3절에서 보듯 통신량이 같으므로 글쓴이는 Stage 1보다 Stage 2를 쓸 이유가 크다고 본다. Stage 3는 GPU당 메모리를 가장 많이 줄이지만 통신이 늘어난다.
+Stage 2가 Stage 1보다 나은 점은 fp16 gradient $$2\Psi$$도 나눈다는 것뿐이다. 그런데 2.3절에서 보듯 통신량이 같으므로 글쓴이는 Stage 1보다 Stage 2를 쓸 이유가 크다고 본다. Stage 3는 GPU당 메모리를 가장 많이 줄이지만 통신이 늘어난다.
 
 ### 2.3 통신량: Stage 1·2는 DDP와 같고 Stage 3는 1.5배
 
-통신량 비교의 출발점은 all-reduce가 reduce-scatter와 all-gather 두 단계로 나뉜다는 항등식이다. 유도와 Ring 알고리즘 구현은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %}) 3·4장에 있다. 결과만 쓰면, Ring 알고리즘에서 크기 $$M$$인 텐서를 reduce-scatter 하거나 all-gather 할 때 rank 하나가 보내는 양은 각각 $$\frac{N-1}{N}M$$이다. all-reduce는 그 두 배이다. 논문은 $$\frac{N-1}{N}\approx1$$로 보고 reduce-scatter와 all-gather를 각각 $$\Psi$$, all-reduce를 $$2\Psi$$로 센다.
+통신량은 all-reduce가 reduce-scatter와 all-gather 두 단계로 나뉜다는 항등식을 써서 비교한다. 유도와 Ring 알고리즘 구현은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %}) 3·4장에 있다. 결과만 쓰면, Ring 알고리즘에서 크기 $$M$$인 텐서를 reduce-scatter 하거나 all-gather 할 때 rank 하나가 보내는 양은 각각 $$\frac{N-1}{N}M$$이다. all-reduce는 그 두 배이다. 논문은 $$\frac{N-1}{N}\approx1$$로 보고 reduce-scatter와 all-gather를 각각 $$\Psi$$, all-reduce를 $$2\Psi$$로 센다.
 
 **DDP**: backward에서 gradient 전체를 all-reduce한다. rank당 $$2\Psi$$이다.
 
 **Stage 1·2**: rank $$i$$가 갱신하는 데 필요한 것은 $$i$$번째 조각의 gradient 합뿐이다. 그래서 all-reduce 대신 reduce-scatter를 한다($$\Psi$$). 각 rank가 자기 조각을 갱신한 뒤에는 갱신된 파라미터를 all-gather해 모든 rank가 전체 파라미터를 다시 갖는다($$\Psi$$). 합은 $$2\Psi$$로 DDP와 같다(논문 7.2.1절). all-reduce의 두 단계 사이에 optimizer step을 끼워 넣은 것뿐이다. Stage 1과 Stage 2는 통신이 같고, gradient를 언제 버리느냐만 다르다.
 
-**Stage 3**: 파라미터가 조각으로만 있으므로 forward에서 층마다 all-gather해야 한다($$\Psi$$). backward에서도 그 층의 파라미터가 다시 필요하다. forward 뒤에 버렸으니 한 번 더 all-gather한다($$\Psi$$). gradient는 Stage 2처럼 reduce-scatter한다($$\Psi$$). step 뒤의 all-gather는 필요 없다. 다음 forward가 어차피 모으기 때문이다. 합은 $$3\Psi$$로 DDP의 1.5배이다(논문 7.2.2절).
+**Stage 3**: 파라미터가 조각으로만 있으므로 forward에서 층마다 all-gather해야 한다($$\Psi$$). backward에서도 그 층의 파라미터가 다시 필요하다. forward 뒤에 버렸으니 한 번 더 all-gather한다($$\Psi$$). gradient는 Stage 2처럼 reduce-scatter한다($$\Psi$$). step 뒤의 all-gather는 필요 없다. 다음 forward에서 어차피 모으기 때문이다. 합은 $$3\Psi$$로 DDP의 1.5배이다(논문 7.2.2절).
 
 | 방식 | 계속 들고 있는 모델 상태 | step당 통신 (rank당) | 통신 연산 |
 |---|---|---|---|
@@ -152,7 +152,7 @@ Stage 2가 Stage 1보다 얻는 이득은 fp16 gradient $$2\Psi$$를 나누는 �
 | Stage 2 | $$2\Psi + 14\Psi/N_d$$ | $$2\Psi$$ | reduce-scatter(grad) + all-gather(param) |
 | Stage 3 | $$16\Psi/N_d$$ | $$3\Psi$$ | all-gather(param, fwd) + all-gather(param, bwd) + reduce-scatter(grad) |
 
-Stage 3의 1.5배는 대역폭만 보면 그렇다. 실제 비용은 겹치기에 달려 있다. 층 $$l$$을 계산하는 동안 층 $$l+1$$의 파라미터를 미리 all-gather(prefetch)하면 통신이 계산 뒤에 숨는다. 이 타임라인과 FSDP의 prefetch 옵션은 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서 다룬다.
+Stage 3의 1.5배는 대역폭만 따진 값이다. 실제 비용은 통신을 계산과 얼마나 겹치느냐에 달려 있다. 층 $$l$$을 계산하는 동안 층 $$l+1$$의 파라미터를 미리 all-gather(prefetch)하면 통신이 계산 뒤에 숨는다. 이 타임라인과 FSDP의 prefetch 옵션은 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서 다룬다.
 
 ## 3. PyTorch의 ZeRO Stage 1: ZeroRedundancyOptimizer
 
@@ -166,7 +166,7 @@ PyTorch에는 ZeRO Stage 1 구현인 `torch.distributed.optim.ZeroRedundancyOpti
 
 ### 3.2 rank별 optimizer state 크기
 
-Gloo 2프로세스(CPU)에서 같은 모델을 `torch.optim.Adam`과 `ZeroRedundancyOptimizer(optimizer_class=Adam)`로 5 step씩 학습했다. 모델은 두 가지이다. 하나는 크기가 같은 `Linear(512, 512)` 8개이고, 다른 하나는 `Embedding(20000, 256)` 하나에 작은 `Linear` 2개를 붙였다. rank마다 다른 데이터를 쓴다.
+Gloo 2프로세스(CPU)에서 같은 모델을 `torch.optim.Adam`과 `ZeroRedundancyOptimizer(optimizer_class=Adam)`로 5 step씩 학습했다. 모델은 두 가지이다. 하나는 크기가 같은 `Linear(512, 512)` 8개이고, 다른 하나는 `Embedding(20000, 256)` 하나에 작은 `Linear` 2개를 붙인 것이다. rank마다 다른 데이터를 쓴다.
 
 ```python
 # zero1_gloo.py (출력 순서 맞추는 함수와 spawn 부분은 줄임)
@@ -225,20 +225,20 @@ rank 1: 일반 Adam 대비 최대 차이 0.00e+00
 
 fp32 학습이라 Adam state는 파라미터의 2배(`exp_avg`, `exp_avg_sq`)인 16.03 MiB이다. MLP는 텐서 크기가 고르므로 rank마다 정확히 절반(8.02 MiB)이 된다. 결과는 일반 Adam과 비트 단위로 같다(최대 차이 0). Adam은 원소별 연산이라 어느 rank가 갱신하든 값이 같다.
 
-임베딩 모델에서는 분할이 무너진다. 가장 큰 텐서 `(20000, 256)` 하나가 전체의 97%이다. sorted-greedy는 이 텐서를 rank 0에 통째로 주고, 나머지를 rank 1에 준다. rank 0의 state는 39.06 MiB로 일반 Adam(40.07 MiB)과 거의 같다. 메모리는 가장 많이 든 rank가 정하므로 이 모델에서 `ZeroRedundancyOptimizer`의 절감은 2.5%뿐이다. 거대한 임베딩이나 출력층이 있는 언어 모델에서 이 문제가 생긴다. DeepSpeed와 FSDP는 파라미터를 평탄화(flatten)하거나 텐서마다 쪼개서 원소 단위로 나누므로 이 문제가 없다.
+임베딩 모델에서는 분할이 무너진다. 가장 큰 텐서 `(20000, 256)` 하나가 전체의 97%이다. sorted-greedy는 이 텐서를 rank 0에 통째로 주고, 나머지를 rank 1에 준다. rank 0의 state는 39.06 MiB로 일반 Adam(40.07 MiB)과 거의 같다. 필요한 메모리는 가장 많이 든 rank를 기준으로 정해지므로 이 모델에서 `ZeroRedundancyOptimizer`의 절감은 2.5%뿐이다. 거대한 임베딩이나 출력층이 있는 언어 모델에서 이 문제가 생긴다. DeepSpeed와 FSDP는 파라미터를 평탄화(flatten)하거나 텐서마다 쪼개서 원소 단위로 나누므로 이 문제가 없다.
 
 ### 3.3 GPU에서 재려다 막힌 부분
 
 같은 GPU 1장을 프로세스 2개가 나눠 쓰는 구성으로 rank별 CUDA 메모리(`torch.cuda.max_memory_allocated`)도 재려고 했다. 모델은 `Linear(2048, 2048)` 12개(50,356,224개, fp32 192.1 MiB)였다. 그런데 이 환경(Windows, PyTorch 2.11.0+cu128)에서는 Gloo에 CUDA 텐서를 넘기면 프로세스가 접근 위반으로 죽는다. 측정 스크립트는 첫 결과를 출력하기 전에 종료 코드 3221225477(`0xC0000005`)로 끝났다. CUDA 텐서로 `all_reduce` 하나만 부르는 짧은 확인 스크립트도 그 연산을 마치지 못하고 같은 코드로 죽었다. 같은 시리즈의 [NCCL·Gloo 디버깅 글]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %}) 실험에서도 같은 현상이 나왔다.
 
-그래서 GPU 메모리 측정은 하지 못했다. CPU 텐서로 잰 3.2절의 optimizer state 크기가 이 글의 측정값이다. 텐서 크기가 고르면 rank당 state가 1/N이 된다는 결론은 장치와 무관하다. GPU에서의 비교는 PyTorch 튜토리얼 "Shard Optimizer States with ZeroRedundancyOptimizer"의 예제(GPU 2장, 일반 Adam과 최대 메모리 비교)를 참고한다.
+그래서 GPU 메모리 측정은 하지 못했다. CPU 텐서로 잰 3.2절의 optimizer state 크기가 이 글의 측정값이다. 텐서 크기가 고르면 rank당 state가 1/N이 된다는 결론은 장치와 무관하다. GPU에서 비교하는 방법은 PyTorch 튜토리얼 "Shard Optimizer States with ZeroRedundancyOptimizer"의 예제(GPU 2장, 일반 Adam과 최대 메모리 비교)를 참고한다.
 
 ## 4. Stage 1·2·3를 직접 만들기
 
-`ZeroRedundancyOptimizer`는 Stage 1만 있고 분할 단위도 텐서이다. 세 단계의 차이를 같은 조건에서 보려고 집합 통신 두 개(`reduce_scatter_tensor`, `all_gather_into_tensor`)만으로 Stage 1·2·3를 직접 만들었다. 설계는 다음과 같다.
+`ZeroRedundancyOptimizer`에는 Stage 1만 있고 분할 단위도 텐서이다. 세 단계의 차이를 같은 조건에서 보려고 집합 통신 두 개(`reduce_scatter_tensor`, `all_gather_into_tensor`)만으로 Stage 1·2·3를 직접 만들었다. 설계는 다음과 같다.
 
 - 파라미터마다 1차원으로 펴서 rank 수의 배수가 되게 0을 채우고, $$N$$조각으로 나눈다. rank $$i$$가 $$i$$번째 조각을 맡는다. FSDP2의 per-parameter sharding과 같은 방식이다.
-- 각 rank는 자기 조각을 fp32 leaf 텐서로 만들어 `torch.optim.Adam`에 넘긴다. Adam state는 자연히 조각 크기만 생긴다.
+- 각 rank는 자기 조각을 fp32 leaf 텐서로 만들어 `torch.optim.Adam`에 넘긴다. Adam state는 자연히 조각 크기만큼만 생긴다.
 - 통신 함수를 감싸 호출마다 텐서 크기를 기록한다. 시간은 재지 않는다. 이 환경의 Gloo TCP 루프백 시간은 클러스터 성능을 대표하지 않기 때문이다([집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %}) 6장).
 - 비교 기준은 같은 데이터로 돌린 DDP(gradient all-reduce + 전체 Adam)이다. 모델은 `Linear(256, 256)` 4개($$\Psi$$ = 263,168개, fp32 1.00 MiB), 배치 16, 5 step이다.
 
@@ -278,7 +278,7 @@ def unshard(full, shape):          # all_gather 결과에서 패딩을 떼고 �
 
 ### 4.2 Stage 1과 Stage 2: gradient를 언제 버리는가
 
-Stage 1과 Stage 2는 같은 함수로 만들었다. 차이는 reduce-scatter 시점 하나이다. Stage 1은 backward가 끝난 뒤 전체 gradient에서 내 조각을 reduce-scatter한다. 그 사이 전체 gradient가 모든 파라미터만큼 쌓여 있다. Stage 2는 `register_post_accumulate_grad_hook`으로 파라미터 하나의 gradient가 다 쌓이는 즉시 reduce-scatter하고 `p.grad = None`으로 버린다. 이 hook은 `.grad`에 누적이 끝난 직후 불린다(`torch/_tensor.py`의 독스트링). 동시에 살아 있는 전체 크기 gradient가 파라미터 하나 분량으로 줄어든다.
+Stage 1과 Stage 2는 같은 함수로 만들었다. reduce-scatter를 하는 시점만 다르다. Stage 1은 backward가 끝난 뒤 전체 gradient에서 내 조각을 reduce-scatter한다. 그 사이에는 모든 파라미터의 전체 gradient가 쌓여 있다. Stage 2는 `register_post_accumulate_grad_hook`으로 파라미터 하나의 gradient가 다 쌓이는 즉시 reduce-scatter하고 `p.grad = None`으로 버린다. 이 hook은 `.grad`에 누적이 끝난 직후 불린다(`torch/_tensor.py`의 독스트링). 동시에 살아 있는 전체 크기 gradient가 파라미터 하나 분량으로 줄어든다.
 
 ```python
 # zero_manual.py: run_stage12 (메모리 집계 부분 줄임)
@@ -312,11 +312,11 @@ def run_stage12(rank, n, stage):
                 p.copy_(unshard(all_gather(s.detach()), p.shape))
 ```
 
-hook 안에서 gradient를 조각으로 바꾸는 방식은 DeepSpeed Stage 2가 실제로 하는 일과 같은 방향이다. DeepSpeed는 여기에 bucket(`reduce_bucket_size`)을 더해 여러 파라미터를 모아 한 번에 보내고, `overlap_comm`으로 backward 계산과 겹친다. 이 실습은 파라미터마다 동기 통신을 하므로 겹치기는 없다.
+hook 안에서 gradient를 조각으로 바꾸는 방식은 DeepSpeed Stage 2가 실제로 하는 일과 방향이 같다. DeepSpeed는 여기에 bucket(`reduce_bucket_size`)을 더해 여러 파라미터를 모아 한 번에 보내고, `overlap_comm`으로 backward 계산과 겹친다. 이 실습은 파라미터마다 동기 통신을 하므로 겹치기는 없다.
 
 ### 4.3 Stage 3: 쓸 때만 모으는 Linear
 
-Stage 3는 모듈이 전체 파라미터를 들고 있지 않다. `autograd.Function`으로 Linear 하나를 만들었다. forward에서 조각을 all-gather해 계산한 뒤 전체 파라미터를 버린다. backward를 위해 저장하는 것은 입력 `x`와 조각뿐이다. backward에서 weight를 다시 all-gather하고, 전체 gradient를 계산해 바로 reduce-scatter한다. autograd에는 조각 크기 gradient를 돌려주므로 조각 leaf 텐서의 `.grad`에는 조각만 쌓인다. 커스텀 `Function`의 규칙은 [커스텀 autograd Function 글]({% post_url 2025-04-24-pytorch-custom-autograd-function %})에 있다.
+Stage 3에서는 모듈이 전체 파라미터를 들고 있지 않다. `autograd.Function`으로 Linear 하나를 만들었다. forward에서 조각을 all-gather해 계산한 뒤 전체 파라미터를 버린다. backward에 쓰려고 저장하는 것은 입력 `x`와 조각뿐이다. backward에서 weight를 다시 all-gather하고, 전체 gradient를 계산해 바로 reduce-scatter한다. autograd에는 조각 크기 gradient를 돌려주므로 조각 leaf 텐서의 `.grad`에는 조각만 쌓인다. 커스텀 `Function`의 규칙은 [커스텀 autograd Function 글]({% post_url 2025-04-24-pytorch-custom-autograd-function %})에 있다.
 
 ```python
 # zero_manual.py: Stage 3 (임시 메모리 집계 줄임)
@@ -391,11 +391,11 @@ Stage3 |    0.25 |    0.25 |    0.50 |    1.00 |     0.25 |     0.00e+00 | all_g
 | Stage 2 | 1.25 | 0.25 | 0.50 | 2.01 | 0.25 | 1.50Ψ |
 | Stage 3 | 0.25 | 0.25 | 0.50 | **1.00** | 0.25 | 2.25Ψ |
 
-읽을 점은 다섯 가지이다.
+결과에서 볼 것은 다섯 가지이다.
 
 1. **결과가 같다.** 네 방식 모두 DDP와 파라미터 차이가 0이다. ZeRO는 계산을 바꾸지 않고 저장 위치만 바꾼다. 이 실험에서는 reduce-scatter 합과 all-reduce 합의 덧셈 순서까지 같아 비트 단위로 일치했다. 다른 백엔드나 bucket 구성에서는 덧셈 순서가 달라져 마지막 자리가 다를 수 있다.
 2. **Adam state가 1/N이 된다.** Stage 1부터 Adam이 2.01 → 1.00(N=2) → 0.50 MiB(N=4)로 줄어든다.
-3. **Stage 1의 param·grad가 오히려 1.25배이다.** 전체 파라미터·gradient(1.00)에 조각 master 파라미터와 조각 gradient(0.25)가 더해졌다. fp32만 쓰는 이 실험에서는 master 조각이 전체 파라미터의 중복이다. mixed precision에서는 전체 쪽이 fp16(2Ψ), 조각 쪽이 fp32 master라서 중복이 아니다. 이 실험의 합계 비율을 2장의 16Ψ 식과 그대로 비교하면 안 되는 이유이다.
+3. **Stage 1의 param·grad가 오히려 1.25배이다.** 전체 파라미터·gradient(1.00)에 조각 master 파라미터와 조각 gradient(0.25)가 더해졌다. fp32만 쓰는 이 실험에서는 master 조각이 전체 파라미터의 중복이다. mixed precision에서는 전체 쪽이 fp16(2Ψ), 조각 쪽이 fp32 master라서 중복이 아니다. 그래서 이 실험의 합계 비율을 2장의 16Ψ 식과 그대로 비교하면 안 된다.
 4. **Stage 2는 gradient를 버린다.** grad가 1.25 → 0.25 MiB이고, 임시 최대도 1.00 → 0.25 MiB이다. 0.25 MiB는 `Linear(256, 256)` weight 하나(256×256×4바이트)이다. Stage 1은 backward가 끝날 때 모든 gradient(1.00 MiB)가 동시에 살아 있다.
 5. **통신은 Stage 3만 늘어난다.** 호출한 텐서 크기로 보면 DDP는 all-reduce 1Ψ, Stage 1·2는 reduce-scatter 1Ψ + all-gather 1Ψ, Stage 3는 all-gather 2Ψ + reduce-scatter 1Ψ이다. Ring 기준 rank당 송신으로 바꾸면 N=4에서 1.50Ψ, 1.50Ψ, 1.50Ψ, 2.25Ψ이다. Stage 3가 정확히 1.5배이다. N이 커지면 $$\frac{N-1}{N}\to1$$이 되어 논문의 $$2\Psi$$와 $$3\Psi$$에 가까워진다.
 
@@ -407,7 +407,7 @@ Stage 3로도 모자라면 GPU 밖 메모리를 쓴다. 이 환경에서는 실�
 
 **ZeRO-Infinity**(Rajbhandari et al. 2021)는 Stage 3 위에서 파라미터까지 CPU와 NVMe로 내린다. GPU·CPU·NVMe를 한 메모리 계층으로 묶고, 필요한 층을 미리 GPU로 올린다. 논문은 오프로드 없이는 1조 파라미터 모델을 담는 데 V100 800장이 필요하다고 계산한다. ZeRO-Infinity로는 DGX-2 노드 1대에서 1조 파라미터 모델을 미세 조정할 수 있다고 보고한다. V100 512장에서 25 PFLOPS 이상(이론 최대의 40%)을 냈다고 적는다.
 
-오프로드는 PCIe 대역폭과 바꾸는 거래이다. GPU 메모리(HBM)는 TB/s 단위이고 PCIe 4.0 x16은 한 방향 약 32 GB/s이다. 배치가 작으면 계산이 짧아 전송을 숨기지 못하고 step이 느려진다. 전송을 숨기는 원리(pinned memory, 비동기 복사)는 [pinned memory 글]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %})에서 다뤘다.
+오프로드는 GPU 메모리를 아끼는 대신 PCIe 대역폭을 쓴다. GPU 메모리(HBM)는 TB/s 단위이고 PCIe 4.0 x16은 한 방향 약 32 GB/s이다. 배치가 작으면 계산이 짧아 전송을 숨기지 못하고 step이 느려진다. 전송을 숨기는 원리(pinned memory, 비동기 복사)는 [pinned memory 글]({% post_url 2025-04-19-pytorch-pinned-memory-non-blocking %})에서 다뤘다.
 
 ## 6. 실제 구현에서 쓰는 법
 
@@ -443,7 +443,7 @@ ds_config["zero_optimization"].update({
 # loss = model_engine(batch); model_engine.backward(loss); model_engine.step()
 ```
 
-`stage3_param_persistence_threshold`는 4장의 실습에서 보인 비용과 관련이 있다. bias나 LayerNorm 같은 작은 파라미터는 나눠서 얻는 메모리가 작은데 all-gather 호출은 똑같이 늘어난다. 그래서 일정 크기 아래는 나누지 않는다.
+`stage3_param_persistence_threshold`는 4장의 실습에서 보인 비용과 관련이 있다. bias나 LayerNorm 같은 작은 파라미터는 나눠도 아끼는 메모리가 적은데 all-gather 호출은 똑같이 늘어난다. 그래서 일정 크기 아래는 나누지 않는다.
 
 ### 6.2 PyTorch 안에서의 대응
 
@@ -454,16 +454,16 @@ ds_config["zero_optimization"].update({
 | Stage 3 | FSDP2 `fully_shard(..., reshard_after_forward=True)` (기본값 `None`은 루트가 아닌 모듈에서 `True`) |
 | Offload | FSDP2 `offload_policy=CPUOffloadPolicy()` |
 
-FSDP의 `reshard_after_forward=False`는 정확히 Stage 2와 같지는 않다. 파라미터를 forward 뒤에 펼쳐 둔 채 backward까지 유지하므로 Stage 2처럼 backward의 all-gather를 없애지만, 그 사이 그 층의 전체 파라미터를 들고 있다. 자세한 대응과 사용법은 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서, DeepSpeed·FSDP·Accelerate 선택 기준은 [비교 글]({% post_url 2025-12-11-distributed-deepspeed-fsdp-accelerate %})에서 다룬다.
+FSDP의 `reshard_after_forward=False`는 Stage 2와 정확히 같지는 않다. 파라미터를 forward 뒤에 펼쳐 둔 채 backward까지 유지하므로 Stage 2처럼 backward의 all-gather가 없다. 다만 그 사이 그 층의 전체 파라미터를 들고 있다. 자세한 대응과 사용법은 [FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})에서, DeepSpeed·FSDP·Accelerate 선택 기준은 [비교 글]({% post_url 2025-12-11-distributed-deepspeed-fsdp-accelerate %})에서 다룬다.
 
 ## 7. 함정과 체크리스트
 
-1. **ZeRO는 activation을 줄이지 않는다.** 2장의 식은 모델 상태뿐이다. 긴 시퀀스에서 OOM이 나면 Stage를 올려도 소용없다. activation checkpointing이나 micro batch 축소가 먼저이다.
+1. **ZeRO는 activation을 줄이지 않는다.** 2장의 식은 모델 상태만 센다. 긴 시퀀스에서 OOM이 나면 Stage를 올려도 소용없다. activation checkpointing이나 micro batch 축소가 먼저이다.
 2. **`ZeroRedundancyOptimizer`는 텐서 단위로 나눈다.** 큰 임베딩이 하나 있으면 한 rank에 몰린다(3.2절의 39.06 MiB 대 1.00 MiB). rank별 `zero.optim` state 크기를 출력해 확인한다.
 3. **`ZeroRedundancyOptimizer`의 state_dict는 rank마다 조각이다.** 전체 상태를 저장하려면 모든 rank에서 `consolidate_state_dict(to=0)`을 부른 뒤 rank 0에서 `state_dict()`를 부른다. 한 rank만 부르면 집합 통신이 맞지 않아 멈춘다. rank 수가 바뀌는 복원은 [분산 체크포인트 글]({% post_url 2026-01-09-pytorch-distributed-checkpoint %})에서 다룬다.
 4. **Stage 3에서 파라미터를 직접 읽으면 조각이 나온다.** forward 밖에서 `model.weight`를 보면 조각이거나 빈 텐서이다. 가중치를 저장·평가할 때는 DeepSpeed `stage3_gather_16bit_weights_on_model_save`나 FSDP의 full state dict로 모은다.
-5. **Stage 3는 작은 모델에서 손해이다.** 모델 상태가 GPU에 들어가면 Stage 3의 추가 all-gather($$\Psi$$)와 호출 수 증가가 순수 비용이다. 메모리가 충분하면 Stage 2(또는 DDP)가 빠르다.
-6. **gradient accumulation은 Stage 2와 충돌하기 쉽다.** micro batch마다 reduce-scatter하면 통신이 accumulation 횟수만큼 늘어난다. 쌓아 두면 그만큼 gradient 메모리가 필요하다. DDP의 `no_sync()` 문제와 같은 구조이다([no_sync 글]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})).
+5. **Stage 3는 작은 모델에서 손해이다.** 모델 상태가 GPU에 들어가면 Stage 3의 추가 all-gather($$\Psi$$)와 늘어난 호출 수가 그대로 비용이 된다. 메모리가 충분하면 Stage 2(또는 DDP)가 빠르다.
+6. **gradient accumulation은 Stage 2와 충돌하기 쉽다.** micro batch마다 reduce-scatter하면 통신이 accumulation 횟수만큼 늘어난다. 쌓아 두면 그만큼 gradient 메모리가 필요하다. DDP의 `no_sync()` 문제와 구조가 같다([no_sync 글]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})).
 7. **결과 일치를 먼저 확인한다.** 직접 구현하거나 설정을 바꿀 때는 4.4절처럼 같은 데이터로 DDP와 몇 step 비교한다. 차이가 rounding 수준이 아니면 gradient를 $$N$$으로 나누는 위치, 패딩 처리, 조각 순서를 의심한다.
 
 ## 8. 정리
@@ -472,7 +472,7 @@ FSDP의 `reshard_after_forward=False`는 정확히 Stage 2와 같지는 않다. 
 - Stage 1은 optimizer state를, Stage 2는 gradient까지, Stage 3는 파라미터까지 rank 수로 나눈다. GPU당 메모리는 $$4\Psi+12\Psi/N_d$$, $$2\Psi+14\Psi/N_d$$, $$16\Psi/N_d$$이다.
 - Stage 1·2는 all-reduce를 reduce-scatter와 all-gather로 나누고 그 사이에 step을 끼운다. 통신량은 DDP와 같은 $$2\Psi$$이다. Stage 3는 파라미터를 forward·backward에서 두 번 모아 $$3\Psi$$이다.
 - PyTorch의 `ZeroRedundancyOptimizer`는 텐서 단위로 나누는 Stage 1이다. 텐서 크기가 고르면 state가 정확히 1/N이 되고, 큰 텐서 하나가 있으면 분할이 무너진다.
-- 집합 통신 두 개로 만든 Stage 1·2·3는 DDP와 같은 결과를 냈고, 메모리 항목별 감소와 Stage 3의 1.5배 통신을 그대로 보였다.
+- 집합 통신 두 개로 만든 Stage 1·2·3는 DDP와 같은 결과를 냈다. 메모리 항목별 감소와 Stage 3의 1.5배 통신도 그대로 나타났다.
 
 다음 글은 ZeRO-3를 PyTorch에 구현한 [FSDP와 FSDP2]({% post_url 2025-11-19-pytorch-fsdp2 %})이다.
 

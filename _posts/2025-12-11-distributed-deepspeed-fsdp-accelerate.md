@@ -15,7 +15,7 @@ description: "DeepSpeed, FSDP, Accelerate는 같은 층위의 도구가 아니�
 
 ## 1. 세 도구의 층위
 
-세 이름은 같은 칸에 놓이지 않는다. 그림 1은 이 글에서 쓰는 층위 구분이다.
+세 도구는 같은 층위에 있지 않다. 그림 1은 이 글에서 쓰는 층위 구분이다.
 
 ![DeepSpeed, FSDP, Accelerate의 층위](/assets/img/posts/distributed-deepspeed-fsdp-accelerate/layers.webp)
 _그림 1. Accelerate는 학습 루프와 분산 백엔드 사이의 래퍼이고, DDP·FSDP는 PyTorch 안의 구현, DeepSpeed는 별도 엔진이다. 모두 아래의 torch.distributed 프로세스 그룹 위에서 돈다. (출처: 직접 작성)_
@@ -108,7 +108,7 @@ step 6 loss 2.238235
 step 7 loss 2.252298
 ```
 
-두 실행 모두 기준 실행과 소수점 여섯째 자리까지 같다. step 0의 마지막 자리 1 차이는 배치를 둘로 나눠 평균한 부동소수점 합산 순서 차이이다. FSDP2는 모델 클래스를 `FSDPMLP`로 바꾼다. 이 동작은 FSDP 글에서 다뤘다.
+두 실행 모두 기준 실행과 소수점 여섯째 자리까지 같다. step 0의 마지막 자리가 1 다른 것은 배치를 둘로 나눠 평균하면서 부동소수점 합산 순서가 달라졌기 때문이다. FSDP2는 모델 클래스를 `FSDPMLP`로 바꾼다. 이 동작은 FSDP 글에서 다뤘다.
 
 FSDP2에서 지킬 순서가 하나 있다. optimizer는 `fully_shard` 뒤에 만든다. 샤딩 뒤의 파라미터는 원래 `nn.Parameter`가 아니라 DTensor로 바뀌므로, 먼저 만든 optimizer는 옛 텐서를 가리킨다.
 
@@ -192,7 +192,7 @@ step 6 loss 2.238235
 step 7 loss 2.252298
 ```
 
-loss는 2.2절의 DDP와 같다. `prepare()`는 모델을 `DistributedDataParallel`로, DataLoader를 `DataLoaderShard`로, optimizer를 `AcceleratedOptimizer`로 바꿨다. 기준 실행과 같은 loss가 나온 이유는 DataLoader 분할 방식에 있다. `split_batches=False`(기본값)에서 `BatchSamplerShard`는 원래 DataLoader의 배치를 차례로 rank에 나눠 준다. 배치 크기 32의 배치 0·1이 rank 0·1로 가므로, 한 step에서 두 rank가 보는 표본은 기준 실행의 배치 하나(64개)와 같다.
+loss는 2.2절의 DDP와 같다. `prepare()`는 모델을 `DistributedDataParallel`로, DataLoader를 `DataLoaderShard`로, optimizer를 `AcceleratedOptimizer`로 바꿨다. 기준 실행과 같은 loss가 나온 것은 DataLoader 분할 방식 때문이다. `split_batches=False`(기본값)에서 `BatchSamplerShard`는 원래 DataLoader의 배치를 차례로 rank에 나눠 준다. 배치 크기 32의 배치 0·1이 rank 0·1로 가므로, 한 step에서 두 rank가 보는 표본은 기준 실행의 배치 하나(64개)와 같다.
 
 세 코드의 차이를 표로 모으면 다음과 같다.
 
@@ -248,9 +248,9 @@ DeepSpeed 분기에도 `and not cpu`가 붙어 있다. 그림 2는 이 소스를
 ![Accelerator가 distributed_type을 고르는 순서](/assets/img/posts/distributed-deepspeed-fsdp-accelerate/accelerate_dispatch.webp)
 _그림 2. Accelerate 1.16의 `PartialState._prepare_backend`와 `AcceleratorState.__init__`를 따라 단순화한 선택 순서이다. CPU 분산(MULTI_CPU)에서는 DeepSpeed·FSDP 플러그인이 모두 적용되지 않는다. (출처: Accelerate 소스를 바탕으로 직접 작성)_
 
-`Accelerator.__init__`도 같은 정보를 환경 변수로 남긴다. `fsdp_plugin`을 받으면 `os.environ["ACCELERATE_USE_FSDP"] = "true"`를, `deepspeed_plugin`을 받으면 `ACCELERATE_USE_DEEPSPEED`를 설정한다(`accelerate/accelerator.py`). `accelerate launch --use_fsdp`나 `accelerate config`의 yaml도 결국 이 환경 변수를 worker에 넘긴다. 코드에 플러그인을 쓰는 방식과 설정 파일 방식이 같은 분기로 모인다.
+`Accelerator.__init__`도 같은 정보를 환경 변수로 남긴다. `fsdp_plugin`을 받으면 `os.environ["ACCELERATE_USE_FSDP"] = "true"`를, `deepspeed_plugin`을 받으면 `ACCELERATE_USE_DEEPSPEED`를 설정한다(`accelerate/accelerator.py`). `accelerate launch --use_fsdp`나 `accelerate config`의 yaml도 이 환경 변수를 worker에 넘긴다. 코드에 플러그인을 쓰는 방식과 설정 파일 방식이 같은 분기로 모인다.
 
-이 동작에서 얻는 점검 항목은 하나이다. Accelerate로 FSDP나 DeepSpeed를 쓴다고 믿을 때는 `print(accelerator.state)`의 `Distributed environment` 줄이 `FSDP`나 `DEEPSPEED`인지 확인한다. CPU에서 디버깅한 설정이 그대로 GPU 클러스터에서 같은 백엔드로 돈다는 보장이 없다.
+이 동작 때문에 점검할 것이 하나 있다. Accelerate로 FSDP나 DeepSpeed를 쓴다고 믿을 때는 `print(accelerator.state)`의 `Distributed environment` 줄이 `FSDP`나 `DEEPSPEED`인지 확인한다. CPU에서 디버깅한 설정이 GPU 클러스터에서도 같은 백엔드로 돈다는 보장은 없다.
 
 ### 3.2 GPU에서 FSDP2로 prepare하기
 
@@ -264,7 +264,7 @@ RuntimeError: Distributed package doesn't have NCCL built in
 
 (앞의 traceback은 줄였다.)
 
-`InitProcessGroupKwargs(backend="gloo")`를 `kwargs_handlers`로 넘기면 백엔드를 바꿀 수 있다. `PartialState`는 사용자가 준 `backend`를 `_prepare_backend`의 기본값보다 먼저 쓴다. 다만 Windows Gloo는 CUDA 텐서의 `all_reduce`·`reduce_scatter`에서 프로세스가 죽는다([NCCL·Gloo 디버깅 글]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})). 프로세스 2개로 돌린 실행도 `exit code 3221225477`(0xC0000005)로 끝났다. 그래서 GPU 쪽은 프로세스 1개(world size 1)로 `prepare()`가 무엇을 만드는지만 확인했다.
+`InitProcessGroupKwargs(backend="gloo")`를 `kwargs_handlers`로 넘기면 백엔드를 바꿀 수 있다. `PartialState`는 사용자가 준 `backend`를 `_prepare_backend`의 기본값보다 먼저 쓴다. 다만 Windows Gloo에서는 CUDA 텐서로 `all_reduce`·`reduce_scatter`를 부르면 프로세스가 죽는다([NCCL·Gloo 디버깅 글]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})). 프로세스 2개로 돌린 실행도 `exit code 3221225477`(0xC0000005)로 끝났다. 그래서 GPU 쪽은 프로세스 1개(world size 1)로 `prepare()`가 무엇을 만드는지만 확인했다.
 
 ```python
 # accel_gpu.py (요약: 환경 변수 설정, Windows libuv 우회 import는 생략)
@@ -317,7 +317,7 @@ FSDP units: ['(root)', 'blocks.0', 'blocks.1', 'blocks.2']
 
 - `prepare()`는 2.2절에서 직접 부른 것과 같은 `fully_shard`를 부른다. 모델 클래스가 `FSDPMLP`로 바뀌고 가중치가 `Shard(dim=0)` DTensor가 된다. world size가 1이라 로컬 조각이 전체(256, 64)와 같다.
 - wrap policy가 없으면 모델 전체가 FSDP 단위 하나(root)이다. 이때는 forward 동안 모든 파라미터를 한 번에 all-gather하므로, ZeRO-3의 "층 단위로 모으고 버린다"는 메모리 이득이 사라진다. Accelerate의 `fsdp2_prepare_model`(`accelerate/utils/fsdp_utils.py`)은 `auto_wrap_policy_func`가 참인 모듈마다 `fully_shard`를 부르고, 마지막에 모델 자체를 root로 감싼다. 실제 모델에서는 `transformer_based_wrap`과 decoder layer 클래스 이름을 주거나, Transformers 모델의 `_no_split_modules`를 쓰게 한다.
-- optimizer를 `prepare()` 앞에서 만들어도 된다. 2.2절의 PyTorch 코드에서는 순서를 지켜야 했다. Accelerate는 샤딩 뒤에 `fsdp2_switch_optimizer_parameters`로 optimizer의 `param_groups`가 새 DTensor를 가리키게 바꾼다. 그래서 `accelerate/accelerator.py`는 FSDP2 준비를 `prepare_model()` 단독 호출로 하면 "FSDP2 preparation should be done via `accelerate.prepare()`, as it requires a model and an optimizer."라는 오류를 낸다.
+- optimizer를 `prepare()` 앞에서 만들어도 된다. 2.2절의 PyTorch 코드에서는 순서를 지켜야 했지만 Accelerate는 샤딩 뒤에 `fsdp2_switch_optimizer_parameters`로 optimizer의 `param_groups`가 새 DTensor를 가리키게 바꾼다. 그래서 `accelerate/accelerator.py`는 FSDP2를 준비할 때 `prepare_model()`만 따로 부르면 "FSDP2 preparation should be done via `accelerate.prepare()`, as it requires a model and an optimizer."라는 오류를 낸다.
 
 ### 3.3 DeepSpeed 플러그인: 설치 여부를 생성자에서 확인한다
 
@@ -345,7 +345,7 @@ ImportError: DeepSpeed is not installed => run `pip install deepspeed` or build 
 
 (traceback 중간은 줄였다.)
 
-플러그인 객체는 DeepSpeed 없이도 만들어진다. 플러그인은 Accelerate의 인자를 DeepSpeed json 형태(`zero_optimization` 사전)로 바꿔 두는 데이터 클래스이다. 실제 엔진은 `prepare()`에서 `deepspeed.initialize()`를 불러 만든다. `is_deepspeed_available()`이 `False`가 아니라 `None`을 돌려준 것은 Accelerate 1.16의 `_is_package_available` 반환값이 그대로 나온 것이다. 조건문에서는 거짓으로 동작한다.
+플러그인 객체는 DeepSpeed 없이도 만들어진다. 플러그인은 Accelerate의 인자를 DeepSpeed json 형태(`zero_optimization` 사전)로 바꿔 두는 데이터 클래스이다. 실제 엔진은 `prepare()`에서 `deepspeed.initialize()`를 불러 만든다. `is_deepspeed_available()`이 `False`가 아니라 `None`을 돌려준 것은 Accelerate 1.16의 `_is_package_available` 반환값이 그대로 나왔기 때문이다. 조건문에서는 거짓으로 동작한다.
 
 ### 3.4 accelerate launch와 CPU 프로세스 수
 
@@ -377,7 +377,7 @@ step 15 loss 2.200846
 
 (중간 loss 14줄은 줄였다.)
 
-`--num_processes 2`를 줬는데 프로세스는 1개이고 16 step을 혼자 돌았다. `accelerate/commands/launch.py`의 `launch_command`는 `--multi_gpu`, `--use_fsdp`, `--use_deepspeed`가 있고 `--cpu`가 아닐 때만 torchrun 기반 `multi_gpu_launcher`를 부른다. 나머지는 `simple_launcher`로 가고, `simple_launcher`는 `--mpirun_hostfile`이 있을 때만 mpirun으로 여러 프로세스를 띄운다. CPU 다중 프로세스는 MPI를 전제한 경로이다.
+`--num_processes 2`를 줬는데 프로세스는 1개이고 16 step을 혼자 돌았다. `accelerate/commands/launch.py`의 `launch_command`는 `--multi_gpu`, `--use_fsdp`, `--use_deepspeed`가 있고 `--cpu`가 아닐 때만 torchrun 기반 `multi_gpu_launcher`를 부른다. 나머지는 `simple_launcher`로 가고, `simple_launcher`는 `--mpirun_hostfile`이 있을 때만 mpirun으로 여러 프로세스를 띄운다. CPU 다중 프로세스 경로는 MPI를 전제한다.
 
 `--multi_gpu`로 torchrun 경로를 타고, worker 안에서만 `Accelerator(cpu=True)`로 CPU·Gloo를 쓰게 하면 2프로세스로 돈다. Windows에서는 launcher 프로세스에도 libuv 우회를 넣어야 한다([DP에서 DDP로 옮기기]({% post_url 2025-05-29-pytorch-dp-to-ddp-migration %})의 `winfix.py`). 그래서 `accelerate.commands.launch.main`을 부르기 전에 우회 모듈을 import하는 진입점을 따로 만들었다.
 
@@ -411,7 +411,7 @@ step 7 loss 2.252298
 
 (앞의 torch elastic 경고 `module 'signal' has no attribute 'SIGHUP'`, `SIGQUIT`와 중간 loss는 줄였다. 경고는 Windows에 없는 신호 처리기를 등록하려다 난 것이고 실행에는 영향이 없었다.)
 
-8 step의 loss가 2.4절의 `mp.spawn` 실행과 같다. `accelerate launch`는 torchrun에 `RANK`, `LOCAL_RANK`, `WORLD_SIZE` 같은 환경 변수를 넘기고, `Accelerator()`는 그 값을 읽는다. 2.4절에서 `mp.spawn`과 환경 변수 직접 설정으로 같은 결과를 낸 것도 이 구조 덕분이다.
+8 step의 loss가 2.4절의 `mp.spawn` 실행과 같다. `accelerate launch`는 torchrun에 `RANK`, `LOCAL_RANK`, `WORLD_SIZE` 같은 환경 변수를 넘기고, `Accelerator()`는 그 값을 읽는다. 2.4절에서 `mp.spawn`으로 띄우고 환경 변수를 직접 넣었을 때 같은 결과가 나온 것도 이 구조 덕분이다.
 
 ## 4. 기능 비교
 
@@ -430,7 +430,7 @@ step 7 loss 2.252298
 | 실행 명령 | `torchrun` | `deepspeed` | `accelerate launch` |
 | Windows | Gloo만(이 환경: CPU 텐서로만 2프로세스 동작) | 학습·추론 다수 기능 지원, AIO·GDS 미지원, `build_win.bat`로 빌드 | 순수 Python(이 환경: CPU 2프로세스 동작) |
 
-혼합 정밀도 칸은 차이가 크다. Accelerate의 "FSDP vs DeepSpeed" 개념 가이드는 bf16으로 불러온 모델을 기준으로 다음 차이를 표로 든다.
+혼합 정밀도 칸은 차이가 크다. Accelerate의 "FSDP vs DeepSpeed" 개념 가이드는 bf16으로 불러온 모델을 기준으로 다음 차이를 표로 정리한다.
 
 | 단계 | FSDP | DeepSpeed |
 |---|---|---|
@@ -442,7 +442,7 @@ step 7 loss 2.252298
 
 prefetch도 다르다. FSDP1은 `forward_prefetch`, `backward_prefetch`를 사용자가 고르고, 가이드는 이 옵션이 추가 메모리를 쓴다고 적는다. DeepSpeed는 필요할 때 자동으로 켜고 `stage3_param_persistence_threshold` 같은 설정으로 조절한다. FSDP2는 backward prefetch가 항상 켜져 있다([FSDP 글]({% post_url 2025-11-19-pytorch-fsdp2 %})의 이전 표).
 
-성능은 직접 비교하지 않았다. GPU 1장과 Windows Gloo로는 FSDP와 DeepSpeed의 통신·커널 차이를 잴 수 없다. 이번에 읽은 Accelerate 개념 가이드에도 처리량 수치는 없다. DeepSpeed ZeRO 튜토리얼은 Stage 1로 V100 8장에서 1.5B 파라미터 GPT-2를, V100 32장에서 10B 모델을 학습하는 예를 든다. 이 수치는 같은 조건의 FSDP 비교가 아니므로 우열의 근거로 쓰지 않는다.
+성능은 직접 비교하지 않았다. GPU 1장과 Windows Gloo로는 FSDP와 DeepSpeed의 통신·커널 차이를 잴 수 없다. 이번에 읽은 Accelerate 개념 가이드에도 처리량 수치는 없다. DeepSpeed ZeRO 튜토리얼은 Stage 1로 V100 8장에서 1.5B 파라미터 GPT-2를, V100 32장에서 10B 모델을 학습하는 예를 든다. 이 수치는 같은 조건에서 FSDP와 비교한 것이 아니므로 우열의 근거로 쓰지 않는다.
 
 ## 5. 이 환경에서 확인하지 못한 것
 
@@ -450,20 +450,20 @@ prefetch도 다르다. FSDP1은 `forward_prefetch`, `backward_prefetch`를 사�
 
 공용 환경에 DeepSpeed 0.20.3을 설치하려 했지만 실패했다. 기본 빌드 격리에서는 setup.py가 `Unable to pre-compile ops without torch installed.`로 멈췄다. 빌드 격리를 끄고 `DS_BUILD_OPS=0`을 주자 `CUDA_HOME does not exist, unable to compile CUDA op(s)`로 멈췄다. 이 컴퓨터에는 CUDA toolkit(nvcc)이 없고 PyTorch 휠의 CUDA 런타임만 있다. DeepSpeed README의 Windows 절은 관리자 콘솔에서 `build_win.bat`로 휠을 빌드하는 방법을 안내한다. 이 글에서는 그 빌드를 하지 않았다. 2.3절의 DeepSpeed 코드와 4장의 DeepSpeed 칸은 문서 인용이다.
 
-DeepSpeed의 CUDA 확장(fused Adam, CPU Adam, 추론 커널)이 빌드 시점이나 처음 import할 때 JIT로 컴파일된다는 점은 운영에서도 의미가 있다. 컨테이너 이미지에 CUDA toolkit과 컴파일러를 넣어야 하고, 첫 실행이 오래 걸릴 수 있다. FSDP는 PyTorch 휠만으로 돈다.
+DeepSpeed의 CUDA 확장(fused Adam, CPU Adam, 추론 커널)은 빌드 시점이나 처음 import할 때 JIT로 컴파일된다. 이 점은 운영할 때도 신경 써야 한다. 컨테이너 이미지에 CUDA toolkit과 컴파일러를 넣어야 하고, 첫 실행이 오래 걸릴 수 있다. FSDP는 PyTorch 휠만으로 돈다.
 
 ### 5.2 다중 GPU FSDP와 NCCL
 
-FSDP와 DeepSpeed의 진짜 비교는 NCCL과 GPU 여러 장에서 한다. 이 환경에서는 GPU 경로를 world size 1로만 확인했고, 2프로세스 FSDP는 CPU 텐서로만 돌렸다. 메모리 측정은 FSDP 글의 5장(GPU 1장에 프로세스 2개, reduce-scatter만 CPU 경유)에 있다.
+FSDP와 DeepSpeed를 제대로 비교하려면 NCCL과 GPU 여러 장이 필요하다. 이 환경에서는 GPU 경로를 world size 1로만 확인했고, 2프로세스 FSDP는 CPU 텐서로만 돌렸다. 메모리 측정은 FSDP 글의 5장(GPU 1장에 프로세스 2개, reduce-scatter만 CPU 경유)에 있다.
 
 ## 6. 선택 가이드
 
 아래는 공식 문서의 기능 차이에서 끌어낸 글쓴이의 판단이다.
 
-- 모델이 GPU 1장에 들어가고 GPU가 여러 장이면 DDP로 충분하다. Accelerate는 이때 코드를 바꾸지 않고 GPU 1장, CPU, 여러 장을 오가게 해 준다. 샤딩은 필요 없다.
+- 모델이 GPU 1장에 들어가고 GPU가 여러 장이면 DDP로 충분하다. 이때 Accelerate를 쓰면 코드를 바꾸지 않고 GPU 1장, CPU, 여러 장을 오갈 수 있다. 샤딩은 필요 없다.
 - 모델·optimizer state가 GPU 1장에 안 들어가고 GPU 메모리 합으로는 들어가면 FSDP나 ZeRO-3가 필요하다. PyTorch만으로 끝내고 싶거나 torch.compile, DTensor 기반 TP와 조합(2D 병렬)하려면 FSDP2가 자연스럽다. TP와 묶는 방법은 [Tensor·Pipeline Parallel 글]({% post_url 2025-10-05-distributed-tensor-pipeline-parallel %})의 device mesh 절에 있다.
-- GPU 메모리 합으로도 모자라서 optimizer state를 CPU로, 파라미터를 NVMe로 따로 내려야 하면 DeepSpeed가 선택지를 더 준다. FSDP의 offload는 파라미터 단위 전부 아니면 전무이다. 단, offload는 PCIe 대역폭과 바꾸는 거래이다([ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})의 5장).
-- 팀의 학습 코드가 Hugging Face Transformers의 `Trainer`나 TRL 위에 있으면 Accelerate를 거쳐 FSDP·DeepSpeed를 설정 파일로 바꿔 끼우는 편이 유지 비용이 작다. 이미 공개된 DeepSpeed json 레시피를 그대로 재현해야 하면 DeepSpeed를, PyTorch 버전과 함께 움직이는 단일 의존성을 원하면 FSDP를 고른다.
+- GPU 메모리 합으로도 모자라서 optimizer state를 CPU로, 파라미터를 NVMe로 따로 내려야 하면 DeepSpeed 쪽에 선택지가 더 많다. FSDP의 offload는 파라미터 단위 전부 아니면 전무이다. 단, offload는 PCIe 대역폭과 바꾸는 거래이다([ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})의 5장).
+- 팀의 학습 코드가 Hugging Face Transformers의 `Trainer`나 TRL 위에 있으면 Accelerate를 거쳐 FSDP·DeepSpeed를 설정 파일로 바꿔 끼우는 편이 유지 비용이 적게 든다. 이미 공개된 DeepSpeed json 레시피를 그대로 재현해야 하면 DeepSpeed를, PyTorch 버전과 함께 움직이는 단일 의존성을 원하면 FSDP를 고른다.
 - 파이프라인 병렬까지 필요하면 Accelerate의 DeepSpeed 경로로는 안 된다. Accelerate 문서는 DeepSpeed 파이프라인 병렬을 지원하지 않는다고 밝힌다. DeepSpeed를 직접 쓰거나 `torch.distributed.pipelining`, Megatron 계열 프레임워크를 쓴다.
 
 ## 7. 함정과 체크리스트
@@ -479,7 +479,7 @@ FSDP와 DeepSpeed의 진짜 비교는 NCCL과 GPU 여러 장에서 한다. 이 �
 
 ## 8. 정리
 
-FSDP는 PyTorch 안의 ZeRO-3 구현이고, DeepSpeed는 ZeRO 전 단계와 offload, 엔진, 커널을 함께 가진 별도 라이브러리이며, Accelerate는 둘 중 하나(또는 DDP)를 골라 같은 학습 루프에 끼워 주는 래퍼이다. 같은 MLP 학습을 PyTorch DDP, FSDP2, Accelerate로 바꿔 돌린 결과 loss는 소수점 여섯째 자리까지 같았다. Accelerate의 백엔드 선택은 `state.py`의 분기에서 정해지고, CPU에서는 FSDP·DeepSpeed 플러그인이 적용되지 않았다. 여러 노드에서 이 도구들을 띄울 때 필요한 환경 변수와 rendezvous는 [멀티노드 학습 환경 구성]({% post_url 2026-01-05-distributed-multinode-setup %})에서 다룬다.
+FSDP는 PyTorch 안의 ZeRO-3 구현이고, DeepSpeed는 ZeRO 전 단계와 offload, 엔진, 커널을 함께 가진 별도 라이브러리이다. Accelerate는 둘 중 하나(또는 DDP)를 골라 같은 학습 루프에 끼워 주는 래퍼이다. 같은 MLP 학습을 PyTorch DDP, FSDP2, Accelerate로 바꿔 돌린 결과 loss는 소수점 여섯째 자리까지 같았다. Accelerate의 백엔드 선택은 `state.py`의 분기에서 정해지고, CPU에서는 FSDP·DeepSpeed 플러그인이 적용되지 않았다. 여러 노드에서 이 도구들을 띄울 때 필요한 환경 변수와 rendezvous는 [멀티노드 학습 환경 구성]({% post_url 2026-01-05-distributed-multinode-setup %})에서 다룬다.
 
 ## 참고 자료
 

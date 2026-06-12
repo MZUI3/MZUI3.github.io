@@ -14,11 +14,11 @@ description: "FSDP가 ZeRO-3를 층 단위 all-gather·해제·reduce-scatter로
 
 > DDP로 학습하던 모델이 커져서 GPU마다 파라미터·기울기·Adam 상태를 통째로 들고 있을 수 없게 되었다. FSDP로 바꾸라는 조언을 듣고 문서를 열면 `FullyShardedDataParallel(model, auto_wrap_policy=...)`와 `fully_shard(model)` 두 가지가 나온다. 앞의 것은 FSDP1이고 이제 deprecated라고 한다. 감싸고 나면 `model.weight`가 `DTensor`로 바뀌어 있고, 모양은 그대로인데 `to_local()`로 꺼내 보면 절반 크기이다. forward를 부를 때 내부에서 무엇이 오가는지, 단일 GPU 학습과 결과가 정말 같은지 직접 확인한다.
 
-[ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})은 optimizer state, 기울기, 파라미터를 rank 수로 나누면 GPU당 메모리가 얼마나 줄어드는지 계산했다. Stage 3까지 가면 파라미터도 나누어 가지므로, 계산할 때마다 필요한 파라미터를 다른 rank에서 모아 와야 한다. PyTorch에서 이 일을 하는 구현이 Fully Sharded Data Parallel(FSDP)이다.
+[ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})에서는 optimizer state, 기울기, 파라미터를 rank 수로 나누면 GPU당 메모리가 얼마나 줄어드는지 계산했다. Stage 3까지 가면 파라미터도 나누어 가지므로, 계산할 때마다 필요한 파라미터를 다른 rank에서 모아 와야 한다. PyTorch에서 이 일을 하는 구현이 Fully Sharded Data Parallel(FSDP)이다.
 
-이 글은 PyTorch 2.11의 FSDP2(`fully_shard`)를 기준으로 한다. 먼저 층 단위로 all-gather → 계산 → 해제를 반복하는 구조를 정리한다. 다음으로 Gloo 2프로세스에서 실제로 FSDP2를 돌려 파라미터 shard 모양, 통신 순서, 단일 프로세스와의 loss 일치를 확인한다. 그다음 FSDP1의 FlatParameter와 FSDP2의 파라미터별 DTensor 샤딩을 비교한다. 마지막으로 `reshard_after_forward`, `MixedPrecisionPolicy`, activation checkpointing을 조합해 GPU 메모리를 잰다.
+이 글은 PyTorch 2.11의 FSDP2(`fully_shard`)를 기준으로 한다. 먼저 층 단위로 all-gather → 계산 → 해제를 반복하는 구조를 정리한다. 다음으로 Gloo 2프로세스에서 실제로 FSDP2를 돌려 파라미터 shard 모양과 통신 순서를 보고, loss가 단일 프로세스와 일치하는지 확인한다. 그다음 FSDP1의 FlatParameter와 FSDP2의 파라미터별 DTensor 샤딩을 비교하고, 마지막으로 `reshard_after_forward`, `MixedPrecisionPolicy`, activation checkpointing을 조합해 GPU 메모리를 잰다.
 
-이 환경은 Windows라 NCCL이 없고 GPU도 1장이다. 실험은 Gloo 백엔드로 프로세스 2개를 띄워 했다. 2장에서는 CPU 텐서, 5장에서는 GPU 1장을 두 프로세스가 나눠 쓰는 방식이다. 통신 속도는 실제 클러스터와 전혀 다르므로 시간 수치는 근거로 쓰지 않는다. 메모리와 동작 순서는 백엔드와 관계없이 같다.
+이 환경은 Windows라 NCCL이 없고 GPU도 1장이다. 실험은 Gloo 백엔드로 프로세스 2개를 띄워서 했다. 2장에서는 CPU 텐서를 쓰고, 5장에서는 GPU 1장을 두 프로세스가 나눠 쓴다. 통신 속도는 실제 클러스터와 전혀 다르므로 시간 수치는 근거로 쓰지 않는다. 메모리와 동작 순서는 백엔드와 관계없이 같다.
 
 ## 1. FSDP의 단위: 그룹마다 all-gather → 계산 → 해제
 
@@ -30,7 +30,7 @@ backward도 같은 순서를 거꾸로 밟는다. 모듈의 기울기를 계산�
 
 이 묶음 하나를 FSDP는 그룹(FSDP1에서는 unit, wrap 단위)이라고 부른다. 모델 전체를 한 그룹으로 만들면 forward 시작 때 모든 파라미터를 모으게 되어 메모리 이득이 없다. 그래서 Transformer 블록처럼 반복되는 층 하나하나를 그룹으로 만든다. 그러면 한 순간에 전체 크기로 존재하는 파라미터는 "지금 계산 중인 블록"과 "prefetch 중인 다음 블록" 정도로 줄어든다.
 
-통신량은 [ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})에서 계산한 Stage 3와 같다. 파라미터 크기를 $$\Psi$$라 하면 forward all-gather $$\Psi$$, backward all-gather $$\Psi$$, reduce-scatter $$\Psi$$로 DDP의 all-reduce($$2\Psi$$)보다 1.5배이다. all-reduce가 reduce-scatter와 all-gather 두 단계로 나뉜다는 항등식은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})에서 확인했다.
+통신량은 [ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})에서 계산한 Stage 3와 같다. 파라미터 크기를 $$\Psi$$라 하면 forward all-gather $$\Psi$$, backward all-gather $$\Psi$$, reduce-scatter $$\Psi$$로, DDP all-reduce($$2\Psi$$)의 1.5배이다. all-reduce가 reduce-scatter와 all-gather 두 단계로 나뉜다는 항등식은 [집합 통신 글]({% post_url 2025-05-21-distributed-collective-communication %})에서 확인했다.
 
 ### 1.2 fully_shard는 hook으로 이 순서를 만든다
 
@@ -43,13 +43,13 @@ backward도 같은 순서를 거꾸로 밟는다. 모듈의 기울기를 계산�
 | backward 직전 | `FSDPState._pre_backward` → `FSDPParamGroup.pre_backward` | 다시 `unshard()`, 그리고 다음 그룹 prefetch |
 | 기울기 계산 뒤 | `FSDPParamGroup.post_backward` | 기울기를 모은 뒤 `reshard()`, `foreach_reduce`로 reduce-scatter |
 
-`fully_shard(module)`를 부르면 `module.parameters()` 가운데 아직 다른 그룹에 속하지 않은 것을 모아 그룹 하나를 만든다. 그래서 아래(블록)에서 위(root) 순서로 호출한다. root를 마지막에 감싸면 블록에 들어가지 않은 임베딩·출력층 같은 나머지 파라미터가 root 그룹이 된다. docstring은 root만 감싸지 말라고 적어 두었다.
+`fully_shard(module)`를 부르면 `module.parameters()` 가운데 아직 다른 그룹에 속하지 않은 것을 모아 그룹 하나를 만든다. 그래서 아래(블록)에서 위(root) 순서로 호출한다. root를 마지막에 감싸면 블록에 들어가지 않은 임베딩·출력층 같은 나머지 파라미터가 root 그룹이 된다. docstring에는 root만 감싸지 말라고 적혀 있다.
 
 그룹 하나의 파라미터는 collective 한 번에 묶어 보낸다. `foreach_all_gather`(`_fsdp_collectives.py`)는 그룹 안 shard들을 한 버퍼로 복사한 뒤(`all_gather_copy_in`) `dist.all_gather_into_tensor`를 한 번 부른다. reduce-scatter도 마찬가지로 `dist.reduce_scatter_tensor` 한 번이다.
 
 ### 1.3 prefetch: 다음 그룹의 all-gather를 미리 시작한다
 
-all-gather가 끝나야 계산을 시작할 수 있으면 GPU는 통신 동안 논다. 그래서 FSDP는 지금 그룹을 계산하는 동안 다음 그룹의 all-gather를 다른 CUDA stream에서 미리 띄운다. 이것을 prefetch라고 한다.
+all-gather가 끝날 때까지 계산을 시작하지 못하면 GPU는 통신하는 동안 논다. 그래서 FSDP는 지금 그룹을 계산하는 동안 다음 그룹의 all-gather를 다른 CUDA stream에서 미리 띄운다. 이것을 prefetch라고 한다.
 
 - **backward prefetch**: `FSDPParamGroup._backward_prefetch`는 forward 때 기록한 `post_forward_order`를 거꾸로 읽어, 지금 그룹 바로 앞(forward 기준)에 실행된 그룹을 prefetch한다. 소스 주석은 "reverse post-forward order"를 쓴다고 적고, forward에서 쓴 모듈을 backward에서 모두 쓰지 않으면 잘못 prefetch할 수 있다고 경고한다.
 - **forward prefetch**: 기본으로는 다음 그룹의 all-gather 입력 복사와 지금 all-gather를 서로 다른 stream에서 겹치는 정도이다(`_fsdp_param_group.py`의 Note "Overlapping all-gather copy-in and all-gather"). 더 앞당기려면 `set_modules_to_forward_prefetch`로 명시한다.
@@ -58,13 +58,13 @@ all-gather가 끝나야 계산을 시작할 수 있으면 GPU는 통신 동안 �
 
 ### 1.4 root 그룹은 forward 뒤에도 해제하지 않는다
 
-`reshard_after_forward`의 기본값 `None`은 root가 아니면 `True`, root면 `False`이다. 처음 호출 때는 모두 `True`로 두었다가, 첫 forward의 `_lazy_init`(`_fsdp_state.py`)이 root를 찾아 root 그룹의 `post_forward_mesh_info`를 `None`으로 바꾼다. docstring은 이유를 "root module is typically required immediately when the backward pass begins"로 든다. backward의 첫 계산(출력층의 기울기)이 바로 root 파라미터를 쓰므로 해제했다가 다시 모으는 것은 낭비이다.
+`reshard_after_forward`의 기본값 `None`은 root가 아니면 `True`, root면 `False`이다. 처음 호출 때는 모두 `True`로 두었다가, 첫 forward의 `_lazy_init`(`_fsdp_state.py`)이 root를 찾아 root 그룹의 `post_forward_mesh_info`를 `None`으로 바꾼다. docstring은 그 이유를 "root module is typically required immediately when the backward pass begins"라고 설명한다. backward의 첫 계산(출력층의 기울기)이 바로 root 파라미터를 쓰므로 해제했다가 다시 모으는 것은 낭비이다.
 
 ## 2. Gloo 2프로세스로 FSDP2 실행하기
 
 ### 2.1 실험 모델
 
-실험용 모델은 작은 언어 모델이다. 임베딩 → Transformer 블록 3개 → LayerNorm → 출력층이다. vocab 크기는 67로, 2로 나누어떨어지지 않게 골랐다.
+실험에는 작은 언어 모델을 쓴다. 구조는 임베딩 → Transformer 블록 3개 → LayerNorm → 출력층이다. vocab 크기는 일부러 2로 나누어떨어지지 않는 67로 골랐다.
 
 ```python
 # common.py (발췌)
@@ -142,8 +142,8 @@ type(model): FSDPTinyLM | MRO 앞쪽: ['FSDPTinyLM', 'FSDPModule', 'TinyLM']
 
 1. `fully_shard`는 모듈을 새 객체로 감싸지 않는다. 클래스를 `FSDPTinyLM`으로 바꾸고 MRO 맨 앞에 `FSDPModule`을 끼운다(`_apply_to_module`). 그래서 `model.layers[0].mlp`처럼 원래 속성 경로가 그대로 살아 있다. FSDP1의 `FullyShardedDataParallel`은 모듈을 감싼 wrapper라 경로 앞에 `_fsdp_wrapped_module.`이 붙었다.
 2. 등록된 파라미터는 `DTensor`이고 placement는 `(Shard(dim=0),)`이다. `p.shape`는 전체 모양(67, 32)을 그대로 보고한다.
-3. `to_local()`이 자기 shard이다. 67행은 rank0에 34행, rank1에 33행으로 나뉜다. 나누어떨어지지 않는 크기는 `torch.chunk`와 같은 규칙(`_fsdp_param.py`의 `_chunk_with_empty`)으로 앞 rank가 하나 더 갖는다. 통신 버퍼에서는 FSDP가 내부적으로 padding을 넣어 크기를 맞춘다(`_fsdp_param.py`의 `padded_sharded_param_size`).
-4. rank별 원소 수 21298 + 21233 = 42531로 전체와 같다. 한 rank가 가진 파라미터는 전체의 약 50%이다.
+3. `to_local()`은 자기 shard를 돌려준다. 67행은 rank0에 34행, rank1에 33행으로 나뉜다. 나누어떨어지지 않는 크기는 `torch.chunk`와 같은 규칙(`_fsdp_param.py`의 `_chunk_with_empty`)으로 앞 rank가 하나 더 갖는다. 통신 버퍼에서는 FSDP가 내부적으로 padding을 넣어 크기를 맞춘다(`_fsdp_param.py`의 `padded_sharded_param_size`).
+4. rank별 원소 수를 더하면 21298 + 21233 = 42531로 전체와 같다. 한 rank가 가진 파라미터는 전체의 약 50%이다.
 
 ### 2.3 통신 순서 기록
 
@@ -223,7 +223,7 @@ _그림 1. Gloo 2 rank에서 기록한 FSDP2 step 0의 이벤트 순서. 가로�
 
 ### 2.4 단일 프로세스와 loss가 같은가
 
-같은 시드로 만든 모델을 단일 프로세스에서 전역 배치 8로 학습하고, FSDP2에서는 rank마다 배치 4씩 나눠 학습했다. FSDP2의 reduce-scatter는 기울기를 rank 수로 나눈 평균을 낸다. 그래서 두 경우의 기울기는 수학적으로 같다. optimizer는 AdamW(lr 1e-2)이고 6 step을 돌렸다. FSDP2 쪽 loss는 두 rank의 loss를 all-reduce로 평균했다.
+같은 시드로 만든 모델을 단일 프로세스에서 전역 배치 8로 학습하고, FSDP2에서는 rank마다 배치 4씩 나눠 학습했다. FSDP2의 reduce-scatter는 기울기를 rank 수로 나눈 평균을 내므로 두 경우의 기울기는 수학적으로 같다. optimizer는 AdamW(lr 1e-2)이고 6 step을 돌렸다. FSDP2 쪽 loss는 두 rank의 loss를 all-reduce로 평균했다.
 
 ```python
 # basic.py (발췌): 학습 루프
@@ -275,7 +275,7 @@ sgd    step0 max|grad diff|=2.24e-08  0<|g|<1e-8 원소=91  6step 후 max|param 
 adamw  step0 max|grad diff|=2.24e-08  0<|g|<1e-8 원소=91  6step 후 max|param diff|=9.73e-04
 ```
 
-기울기 차이는 2.24e-08로 float32 반올림 수준이다. "배치를 반씩 나눠 계산한 평균"과 "한 번에 계산한 평균"은 덧셈 순서가 달라 마지막 비트가 다를 수 있다. SGD는 이 차이를 lr배 해서 그대로 더하므로 6 step 뒤에도 1.19e-07이다. AdamW는 기울기를 $$\sqrt{v}$$로 나눠 크기를 정규화한다. 단일 프로세스 기준 $$|g|<10^{-8}$$인 원소가 91개 있었는데, 이런 원소는 반올림 오차가 기울기 자체와 비슷한 크기라 정규화한 갱신량이 크게 달라진다. 9.73e-04는 이 원소들에서 나온 것으로 보인다. FSDP 구현의 문제가 아니라 Adam이 0 근처 기울기의 미세한 차이를 키우는 성질이다. DDP와 단일 GPU를 비교해도 같은 현상이 생긴다.
+기울기 차이는 2.24e-08로 float32 반올림 수준이다. "배치를 반씩 나눠 계산한 평균"과 "한 번에 계산한 평균"은 덧셈 순서가 달라 마지막 비트가 다를 수 있다. SGD는 이 차이를 lr배 해서 그대로 더하므로 6 step 뒤에도 1.19e-07이다. AdamW는 기울기를 $$\sqrt{v}$$로 나눠 크기를 정규화한다. 단일 프로세스 기준 $$|g|<10^{-8}$$인 원소가 91개 있었는데, 이런 원소는 반올림 오차가 기울기 자체와 비슷한 크기라 정규화한 갱신량이 크게 달라진다. 9.73e-04는 이 원소들에서 나온 것으로 보인다. FSDP 구현의 문제가 아니라 0 근처 기울기의 미세한 차이를 키우는 Adam의 성질이다. DDP와 단일 GPU를 비교해도 같은 현상이 생긴다.
 
 ## 3. FSDP1(FlatParameter)과 FSDP2(DTensor)
 
@@ -296,7 +296,7 @@ FSDP2는 2023년 11월 RFC "[RFC] Per-Parameter-Sharding FSDP"(pytorch/pytorch#1
 ![FlatParameter와 DTensor 샤딩 비교](/assets/img/posts/pytorch-fsdp2/flat_vs_dtensor.webp)
 _그림 2. FSDP1은 그룹의 파라미터를 평탄화해 이어 붙인 뒤 균등 분할하고, FSDP2는 파라미터마다 행을 나눈다. (출처: 직접 작성)_
 
-FSDP2도 통신은 그룹 단위로 묶는다. 1.2절의 `foreach_all_gather`가 그룹 안 shard들을 한 버퍼로 복사(copy-in)한 뒤 all-gather 한 번을 하고, 받은 버퍼를 다시 파라미터별로 잘라(copy-out) 놓는다. RFC는 이 복사를 FSDP2의 유일한 단점으로 들고, 전용 복사 커널로 비용을 줄였다고 적는다. 파라미터 단위 표현과 그룹 단위 통신을 나눈 구조이다.
+FSDP2도 통신은 그룹 단위로 묶는다. 1.2절의 `foreach_all_gather`가 그룹 안 shard들을 한 버퍼로 복사(copy-in)한 뒤 all-gather를 한 번 하고, 받은 버퍼를 다시 파라미터별로 잘라(copy-out) 놓는다. RFC는 이 복사를 FSDP2의 유일한 단점으로 꼽고, 전용 복사 커널로 비용을 줄였다고 적는다. 표현은 파라미터 단위로, 통신은 그룹 단위로 나눈 구조이다.
 
 ### 3.3 무엇이 좋아졌나
 
@@ -328,7 +328,7 @@ RFC는 Llama 계열 모델에서 FSDP1과 비슷한 처리량을 내면서 메�
 | `no_sync()` | `set_requires_gradient_sync(False)` |
 | `use_orig_params` | 항상 켜진 것과 같음 |
 
-`no_sync()`로 gradient accumulation 중 통신을 미루는 방식은 [no_sync() 글]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서 DDP 기준으로 다뤘다. FSDP2에서는 `set_requires_gradient_sync(False)`를 쓰고, 이때 기울기는 전체 크기로 쌓인다는 점이 다르다. 메모리를 아끼려고 FSDP를 쓰는데 accumulation 동안 전체 기울기를 들고 있게 되므로 trade-off를 따져야 한다.
+`no_sync()`로 gradient accumulation 중 통신을 미루는 방식은 [no_sync() 글]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서 DDP 기준으로 다뤘다. FSDP2에서는 `set_requires_gradient_sync(False)`를 쓰는데, 이때 기울기가 전체 크기로 쌓인다는 점이 다르다. 메모리를 아끼려고 FSDP를 쓰는데 accumulation 동안 전체 기울기를 들고 있게 되므로 trade-off를 따져야 한다.
 
 ## 4. 사용법: fully_shard의 인자
 
@@ -380,7 +380,7 @@ OK   reshard_after_forward=False    loss=4.330785 dtype=torch.float32 AG=4 RS=4 
 
 ### 4.3 MixedPrecisionPolicy
 
-`MixedPrecisionPolicy`는 frozen dataclass이고 필드는 `param_dtype`, `reduce_dtype`, `output_dtype`, `cast_forward_inputs` 네 개이다(`_fsdp_api.py`). docstring은 autocast와 달리 연산 단위가 아니라 모듈 단위로 precision을 정한다고 설명한다. all-gather한 전체 파라미터가 `param_dtype`이 되어 그 모듈의 연산이 모두 그 dtype으로 돈다. shard는 원래 dtype(보통 float32)으로 남는다. 그래서 optimizer step용 float32 사본을 따로 두지 않아도 된다.
+`MixedPrecisionPolicy`는 frozen dataclass이고 필드는 `param_dtype`, `reduce_dtype`, `output_dtype`, `cast_forward_inputs` 네 개이다(`_fsdp_api.py`). docstring은 autocast와 달리 연산 단위가 아니라 모듈 단위로 precision을 정한다고 설명한다. all-gather한 전체 파라미터가 `param_dtype`이 되어 그 모듈의 연산이 모두 그 dtype으로 돈다. shard는 원래 dtype(보통 float32)으로 남으므로 optimizer step용 float32 사본을 따로 두지 않아도 된다.
 
 ```text
 OK   mp bf16/fp32(cpu)              loss=4.312500 dtype=torch.bfloat16 AG=7 RS=4 shard=torch.float32/cpu grad=torch.float32
@@ -390,7 +390,7 @@ OK   mp bf16/fp32(cpu)              loss=4.312500 dtype=torch.bfloat16 AG=7 RS=4
 
 ### 4.4 CPUOffloadPolicy
 
-`CPUOffloadPolicy(pin_memory=True)`는 shard 파라미터, 기울기, optimizer state를 CPU에 둔다. all-gather 직전에 shard를 GPU로 복사하고, reduce-scatter한 기울기를 CPU로 내리며, optimizer step은 CPU에서 돈다(`_fsdp_api.py` docstring). CPU mesh에서는 `CPUOffloadPolicy(pin_memory=False)`로 동작을 확인했다(`features.py`의 4번째 줄, AG=7 RS=4). GPU mesh에서 켜면 step 사이 GPU에 파라미터·optimizer state가 남지 않는다. 5.3절에서 메모리를 쟀다. CPU offload를 쓸 때는 모델을 GPU로 옮기지 않은 채 `fully_shard`를 부른다. `_validate_cpu_offload_params`(`_fsdp_param_group.py`)가 shard가 CPU에 있지 않으면 오류를 낸다.
+`CPUOffloadPolicy(pin_memory=True)`는 shard 파라미터, 기울기, optimizer state를 CPU에 둔다. all-gather 직전에 shard를 GPU로 복사하고, reduce-scatter한 기울기를 CPU로 내리며, optimizer step은 CPU에서 돈다(`_fsdp_api.py` docstring). CPU mesh에서는 `CPUOffloadPolicy(pin_memory=False)`로 동작을 확인했다(`features.py`의 4번째 줄, AG=7 RS=4). GPU mesh에서 켜면 step 사이 GPU에 파라미터·optimizer state가 남지 않는다. 5.3절에서 메모리를 쟀다. CPU offload를 쓸 때는 모델을 GPU로 옮기지 않은 채 `fully_shard`를 부른다. shard가 CPU에 있지 않으면 `_validate_cpu_offload_params`(`_fsdp_param_group.py`)가 오류를 낸다.
 
 ### 4.5 activation checkpointing과 함께 쓰기
 
@@ -415,7 +415,7 @@ backward에서 블록을 다시 계산하려면 그 블록의 전체 파라미�
 - 모델: 2장 모델을 키운 117.6M 파라미터 LM(D=1024, 블록 8개, 헤드 16, vocab 8192). 파라미터는 117,557,248개이고 float32로 448.4 MB이다.
 - 데이터: rank당 배치 4 × 512 토큰, 무작위 토큰. optimizer는 AdamW.
 - 환경: RTX 3060 1장에 프로세스 2개(rank 0·1이 같은 GPU를 씀). Gloo 백엔드, `init_device_mesh("cuda", (2,))`. 프로세스마다 `set_per_process_memory_fraction(0.35)`로 상한을 걸었다.
-- 방법: 워밍업 2 step(Adam state 생성) 뒤 `reset_peak_memory_stats()`, 그 시점의 `memory_allocated()`를 상주 메모리로, 다음 3 step의 `max_memory_allocated()`를 peak로 기록했다. 두 rank의 값은 모든 설정에서 같았다.
+- 방법: 워밍업 2 step(Adam state 생성) 뒤 `reset_peak_memory_stats()`를 부르고, 그 시점의 `memory_allocated()`를 상주 메모리로, 다음 3 step의 `max_memory_allocated()`를 peak로 기록했다. 두 rank의 값은 모든 설정에서 같았다.
 - 비교 대상 "샤딩 없음"은 rank마다 모델 전체를 그대로 GPU에 올리고 통신 없이 학습한 것이다. DDP는 여기에 gradient bucket 메모리가 더해진다([DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %}) 참고).
 
 ### 5.2 우회: reduce-scatter만 CPU를 거친다
@@ -477,13 +477,13 @@ fsdp_offload     rank0 params=117.6M steady=   17.2MB peak= 1442.8MB step=28.10s
 ![설정별 rank당 GPU 메모리](/assets/img/posts/pytorch-fsdp2/memory.webp)
 _그림 3. 117.6M 파라미터 LM, 2 rank에서 설정별 rank당 상주 메모리와 peak 메모리를 비교한다. (출처: 직접 작성)_
 
-상주 메모리는 계산과 맞는다. 샤딩 없음은 float32 파라미터 448.4 MB와 Adam의 `exp_avg`·`exp_avg_sq` 896.9 MB를 합한 1345.3 MB에 17.3 MB가 더해진 1362.6 MB이다. FSDP2는 이 합을 2로 나눈 672.7 MB에 17.2 MB가 더해진 689.9 MB이다. 두 경우 모두 17 MB가량이 더 있다. CPU offload 설정에서도 상주 메모리가 17.2 MB로 남으므로, 이 몫은 파라미터·optimizer state와 무관한 GPU 상주분(버퍼, 할당 단위 반올림 등)으로 보인다. step 사이에는 `zero_grad()`로 기울기가 없으므로 상주 메모리에 기울기는 없다. 상주 메모리는 rank 수에 반비례해 줄고, 샤딩 방식과 상관없이 같다.
+상주 메모리는 계산과 맞는다. 샤딩 없음은 float32 파라미터 448.4 MB와 Adam의 `exp_avg`·`exp_avg_sq` 896.9 MB를 합한 1345.3 MB에 17.3 MB가 더해진 1362.6 MB이다. FSDP2는 이 합을 2로 나눈 672.7 MB에 17.2 MB가 더해진 689.9 MB이다. 두 경우 모두 17 MB가량이 더 있다. CPU offload 설정에서도 상주 메모리가 17.2 MB로 남으므로, 이 몫은 파라미터·optimizer state와 무관한 GPU 상주분(버퍼, 할당 단위 반올림 등)으로 보인다. step 사이에는 `zero_grad()`로 기울기를 비우므로 상주 메모리에 기울기는 들어 있지 않다. 상주 메모리는 rank 수에 반비례해 줄고, 샤딩 방식과 상관없이 같다.
 
 peak에는 activation과 step 중의 전체 파라미터·기울기가 더해진다. 샤딩 없음과 FSDP2 기본의 peak 차이는 608.7 MB로, 상주 메모리 차이 672.7 MB보다 작다. FSDP2는 계산 중인 블록의 전체 파라미터와 기울기, 통신 버퍼를 잠시 들고 있기 때문이다.
 
 `reshard_after_forward=False`는 peak가 384.4 MB 늘었다. 블록 8개의 float32 전체 파라미터를 계산하면 384.4 MB로, 늘어난 양과 일치한다. forward가 끝난 시점에 이 파라미터가 모두 남아 있기 때문이다. 메모리를 더 쓰는 대신 backward all-gather를 없앤다. 4.2절의 통신 횟수 차이가 그 대가이다.
 
-bf16 mixed precision은 peak를 616.0 MB 더 줄였다. activation이 bfloat16으로 절반이 되고, all-gather한 전체 파라미터도 bfloat16이다. 상주 메모리는 그대로 689.9 MB이다. shard와 optimizer state는 float32로 남기 때문이다.
+bf16 mixed precision은 peak를 616.0 MB 더 줄였다. activation이 bfloat16으로 절반이 되고, all-gather한 전체 파라미터도 bfloat16이다. shard와 optimizer state는 float32로 남으므로 상주 메모리는 그대로 689.9 MB이다.
 
 activation checkpointing은 peak를 775.7 MB 줄였다. 이 모델에서 peak의 대부분이 activation이었다는 뜻이다. 상주 메모리는 1.0 MB 늘었다. CPU offload는 상주 메모리를 17.2 MB로 줄였고 peak도 FSDP2 기본보다 672.4 MB 낮다. 이 차이는 GPU에서 빠진 shard 파라미터와 Adam state의 계산값 672.7 MB와 거의 같다. 대신 매 step shard를 GPU로 올리고 기울기를 내리며, optimizer step을 CPU에서 한다. 이 환경에서는 step이 28.1 s로 가장 느렸다. reduce-scatter 우회가 섞인 수치라 비율은 근거로 쓰지 않지만, CPU 연산과 PCIe 복사가 늘어나는 방향은 실제 환경에서도 같다.
 
@@ -495,11 +495,11 @@ GPU 2장 이상에서 rank 수를 늘리면 상주 메모리는 $$1/N$$로 계�
 
 - **root만 감싸지 않는다**: `fully_shard(model)` 한 번만 부르면 그룹이 하나라 forward 시작 때 전체 파라미터를 모은다. 상주 메모리만 줄고 peak는 거의 그대로이다. 블록마다 먼저 부르고 root를 마지막에 부른다.
 - **optimizer는 fully_shard 뒤에 만든다**: 그 전에 만들면 optimizer가 샤딩 전의 원래 파라미터 객체를 들고 있게 된다.
-- **forward와 backward 사이에 파라미터를 바꾸지 않는다**: docstring은 forward와 backward 사이에 파라미터를 바꾸려면 등록된 파라미터가 sharded 상태여야 한다고 적는다. `reshard_after_forward=False`면 먼저 `reshard()`를 부른다.
+- **forward와 backward 사이에 파라미터를 바꾸지 않는다**: docstring은 이 사이에 파라미터를 바꾸려면 등록된 파라미터가 sharded 상태여야 한다고 적는다. `reshard_after_forward=False`면 먼저 `reshard()`를 부른다.
 - **forward 말고 다른 메서드를 부를 때**: FSDP hook은 `forward`에만 걸린다. `model.generate()`처럼 다른 메서드로 들어가면 파라미터가 모이지 않는다. `register_fsdp_forward_method(model, "generate")`로 등록한다.
 - **backward prefetch는 forward 실행 순서를 거꾸로 쓴다**: forward에서 실행한 모듈 일부를 backward에서 쓰지 않으면 prefetch가 빗나갈 수 있다. 소스 주석이 이 경우를 경고한다. 필요하면 `set_modules_to_backward_prefetch`로 명시한다.
 - **Adam과 단일 GPU 결과 비교**: loss가 같아도 파라미터가 1e-3 수준으로 다를 수 있다. 0 근처 기울기의 반올림 차이를 Adam이 키운다(2.4절). 구현 검증은 SGD로 한다.
-- **state dict는 DTensor이다**: `model.state_dict()`의 값이 DTensor shard이다. 한 파일로 모으려면 `full_tensor()`가 필요하고, 이는 rank마다 전체 크기를 만든다. 큰 모델은 분산 체크포인트로 rank별로 저장한다([분산 체크포인트]({% post_url 2026-01-09-pytorch-distributed-checkpoint %})).
+- **state dict는 DTensor이다**: `model.state_dict()`의 값이 DTensor shard이다. 한 파일로 모으려면 `full_tensor()`가 필요한데, 그러면 rank마다 전체 크기 텐서가 만들어진다. 큰 모델은 분산 체크포인트로 rank별로 저장한다([분산 체크포인트]({% post_url 2026-01-09-pytorch-distributed-checkpoint %})).
 - **gradient accumulation**: `set_requires_gradient_sync(False)` 동안 기울기는 전체 크기로 쌓인다. 메모리 계획에 넣는다.
 - **이 환경(Windows Gloo)**: CPU mesh에서는 FSDP2의 기본 기능이 동작했다. CUDA 텐서의 `all_reduce`·`reduce_scatter_tensor`는 access violation으로 죽으므로 CUDA mesh에는 5.2절 같은 우회가 필요하다.
 
@@ -507,7 +507,7 @@ GPU 2장 이상에서 rank 수를 늘리면 상주 메모리는 $$1/N$$로 계�
 
 FSDP는 ZeRO-3를 그룹 단위 hook으로 구현한다. forward 직전에 그룹의 shard를 all-gather하고, 계산 뒤 해제한다. backward에서 다시 모아 기울기를 계산하고, 해제한 뒤 reduce-scatter로 자기 shard 몫의 평균 기울기만 받는다. Gloo 2 rank에서 기록한 순서가 이 설명과 같았고, 단일 프로세스와 loss가 6 step 동안 일치했다.
 
-FSDP2는 FSDP1의 `FlatParameter` 대신 파라미터마다 `Shard(0)` DTensor를 쓴다. 통신만 그룹 단위로 묶는다. 그래서 파라미터별 dtype·frozen 설정, 통신 없는 sharded state dict, all-gather 확장이 쉬워졌다. 117.6M 모델 2 rank 측정에서 상주 메모리는 1362.6 MB에서 689.9 MB로 절반이 되었다. peak는 bf16 mixed precision이나 activation checkpointing을 더해야 크게 줄었다.
+FSDP2는 FSDP1의 `FlatParameter` 대신 파라미터마다 `Shard(0)` DTensor를 쓰고, 통신만 그룹 단위로 묶는다. 그래서 파라미터별 dtype·frozen 설정, 통신 없는 sharded state dict, all-gather 확장이 쉬워졌다. 117.6M 모델 2 rank 측정에서 상주 메모리는 1362.6 MB에서 689.9 MB로 절반이 되었다. peak는 bf16 mixed precision이나 activation checkpointing을 더해야 크게 줄었다.
 
 다음 글 [Tensor Parallel과 Pipeline Parallel]({% post_url 2025-10-05-distributed-tensor-pipeline-parallel %})은 데이터 병렬로 나눌 수 없는 층 하나 크기의 문제를 다룬다. FSDP2를 Tensor Parallel과 2D mesh로 조합할 수 있는 것도 DTensor 덕분이다. DeepSpeed ZeRO와 FSDP의 설정 비교는 [DeepSpeed vs FSDP vs Accelerate]({% post_url 2025-12-11-distributed-deepspeed-fsdp-accelerate %})에서 한다.
 
