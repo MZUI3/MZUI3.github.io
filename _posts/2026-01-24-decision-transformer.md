@@ -180,15 +180,15 @@ print(f"낮은 return(-{T})을 목표로 준 DT: {hits2}개 도달, 평균 경�
 | Medium-Expert | HalfCheetah | **86.8** | 62.4 | 53.4 | 41.9 | 52.7 | 59.9 |
 | Medium-Expert | Hopper | 107.6 | **111.0** | 96.3 | 0.8 | 27.1 | 79.6 |
 | Medium-Expert | Walker | **108.1** | 98.7 | 40.1 | 81.6 | 53.8 | 36.6 |
-| Medium | HalfCheetah | 42.6 | **44.4** | 41.7 | 46.3 | 37.4 | 43.1 |
+| Medium | HalfCheetah | 42.6 | 44.4 | 41.7 | **46.3** | 37.4 | 43.1 |
 | Medium | Hopper | **67.6** | 58.0 | 52.1 | 31.1 | 35.9 | 63.9 |
-| Medium | Walker | 74.0 | **79.2** | 59.1 | 81.1 | 17.4 | 77.3 |
-| Medium-Replay | HalfCheetah | 36.6 | **46.2** | 38.6 | 47.7 | 40.3 | 4.3 |
+| Medium | Walker | 74.0 | 79.2 | 59.1 | **81.1** | 17.4 | 77.3 |
+| Medium-Replay | HalfCheetah | 36.6 | 46.2 | 38.6 | **47.7** | 40.3 | 4.3 |
 | Medium-Replay | Hopper | **82.7** | 48.6 | 33.7 | 0.6 | 28.4 | 27.6 |
 | Medium-Replay | Walker | **66.6** | 26.7 | 19.2 | 0.9 | 15.5 | 36.9 |
 | 평균 (Reacher 제외) | | **74.7** | 63.9 | 48.2 | 36.9 | 34.3 | 46.4 |
 
-D4RL 정규화 점수(전문가 정책 100)이다. DT의 ± 값(3 seed)은 대부분 0.1~3.0이고 Medium-Replay Hopper만 7.0이다. 대부분의 작업에서 최고이고 나머지에서도 경쟁력이 있다. 특히 품질이 섞인 Medium-Replay에서 BC와 차이가 크다. 논문이 따로 만든 Reacher(sparse 보상의 goal-conditioned 환경)까지 넣은 평균은 DT 69.2, CQL 54.2, BC 47.7이다.
+D4RL 정규화 점수(전문가 정책 100)이다. DT의 ± 값(3 seed)은 대부분 0.1~3.0이고 Medium-Replay Hopper만 7.0이다. 과반의 작업에서 최고이고 나머지에서도 경쟁력이 있다. 특히 품질이 섞인 Medium-Replay에서 BC와 차이가 크다. 논문이 따로 만든 Reacher(sparse 보상의 goal-conditioned 환경)까지 넣은 평균은 DT 69.2, CQL 54.2, BC 47.7이다.
 
 ### DT는 상위 데이터의 BC인가
 
@@ -248,11 +248,11 @@ BC와 %BC는 보상을 쓰지 않거나 에피소드 return만 쓰므로 지연 
 
 ## 5. 해석
 
-**1. RL의 기본 질문을 바꿨다.** 질문이 "이 상태의 가치는 얼마인가"에서 "이 return을 내려면 무엇을 해야 하나"로 바뀐다. 전자는 Bellman 방정식과 부트스트래핑이 필요하고, 후자는 지도학습이다. 위 예제에서 11줄짜리 rollout 함수가 가치 함수 없이 최단 경로를 찾은 것이 그 전환의 가장 작은 증거이다.
+**1. RL의 기본 질문을 바꿨다.** 질문이 "이 상태의 가치는 얼마인가"에서 "이 return을 내려면 무엇을 해야 하나"로 바뀐다. 전자는 Bellman 방정식과 부트스트래핑이 필요하고, 후자는 지도학습이다. 위 예제에서 10줄짜리 rollout 함수가 가치 함수 없이 최단 경로를 찾은 것이 그 전환의 가장 작은 증거이다.
 
 **2. Transformer가 한 일은 credit assignment이다.** Key-to-Door에서 CQL이 13%에 머물고 DT가 95%에 이른 차이는 구조에서 온다. self-attention은 수백 step 떨어진 열쇠와 보상을 한 번에 연결하고, TD는 그 거리를 step마다 한 칸씩 전파해야 한다. 문맥 길이 1의 MLP가 Transformer보다 못했다는 각주도 같은 말이다.
 
-**3. 한계도 분명하다.** DT는 데이터에 있는 return과 행동의 관계를 배우므로, 환경이 확률적이면 "운 좋게 높은 return을 낸 행동"을 따라 할 수 있다. 외삽이 되는 경우도 있지만 보장은 없고 Qbert처럼 CQL에 크게 뒤지는 게임도 있다. [Trajectory Transformer]({% post_url 2025-10-18-trajectory-transformer %})가 상태와 보상까지 모델링해 계획한 것도, 후속 연구들이 가치 함수를 다시 들여온 것도 이 한계에 대응한 것이다.
+**3. 한계도 분명하다.** DT는 데이터에 있는 return과 행동의 관계를 배우므로, 환경이 확률적이면 "운 좋게 높은 return을 낸 행동"을 따라 할 수 있다. 외삽이 되는 경우도 있지만 보장은 없고 Qbert처럼 CQL에 크게 뒤지는 게임도 있다. [Trajectory Transformer]({% post_url 2025-10-18-trajectory-transformer %})가 상태와 보상까지 모델링해 계획한 것은 같은 시기의 다른 선택이고, 후속 연구들이 가치 함수를 다시 들여온 것은 이 한계에 대응한 것이다.
 
 **4. 이 계보가 어디로 갔는지.** return 조건은 곧 프롬프트이다. [Gato]({% post_url 2025-12-24-gato %})는 여러 작업의 궤적을 한 Transformer에 넣었고, [π*0.6]({% post_url 2026-01-02-pi-star-0-6 %})은 return 대신 advantage의 이진 지표를 조건으로 넣어 시연보다 나은 정책을 뽑았다. "조건부 시퀀스 모델링으로 RL을 한다"는 DT의 틀이 로봇 파운데이션 모델까지 이어졌다.
 

@@ -2,7 +2,7 @@
 title: "[MAPF] XG-CBS(Conflict-Based Search for Explainable Multi-Agent Path Finding): 그림 몇 장으로 검증하는 경로 계획"
 date: 2025-12-19 22:02:00 +0900
 categories: [Multi-Agent, Path Finding]
-tags: [mapf, cbs, explainable-ai, conflict-based-search, segmentation, a-star, trust, aaai]
+tags: [mapf, cbs, explainable-ai, conflict-based-search, segmentation, a-star, trust, icaps]
 description: "Conflict-Based Search for Explainable Multi-Agent Path Finding(ICAPS 2022) 논문 리뷰. 계획을 경로가 겹치지 않는 시간 구간 몇 개로 나눠 보여 주는 설명 가능 MAPF를 CBS로 푸는 XG-CBS의 분할 충돌, XG-A*·WXG-A*·SR-A*, 벤치마크 결과와 실험 설정을 그림과 작은 실험으로 정리한다."
 math: true
 ---
@@ -189,7 +189,7 @@ Figure 7의 성공률 막대를 보면 10명에서는 세 방법이 모두 비�
 
 **4. 응용은 신뢰를 넘어선다.** 저자들이 짚듯 테더(줄)로 연결된 로봇·드론은 경로가 꼬이면 안 되고, 3D 배관 라우팅이나 다층 회로 기판 설계에서는 교차가 적은 계획이 곧바로 비용 절감으로 이어진다. index는 이런 문제에서 **물리적 제약**이 된다.
 
-**5. 평가를 읽을 때 주의할 점.** 벤치마크는 공개 구현에 딸린 격자 문제뿐이고, 기준선은 바닐라 CBS라 ICBS 같은 CBS 개선판과는 비교하지 않았다(저자들은 CBS 개선판과 다른 MAPF 알고리즘으로 확장하는 일을 향후 과제로 남긴다). 벤치마크 결과는 상자 그림으로만 제시되어 정확한 평균값은 본문에 적힌 몇 개(24 → 6 세그먼트 등)뿐이다. WXG-A*는 $$w$$를 인스턴스마다 다르게 튜닝해야 해서 일괄 실험이 성능을 대변하지 못한다. 위 toy의 "그룹 순차 계획"은 논문의 SR-A*가 아니라 그 직관을 단순화한 휴리스틱이다.
+**5. 평가를 읽을 때 주의할 점.** 벤치마크는 공개 구현에 딸린 격자 문제뿐이고, 기준선은 바닐라 CBS라 ICBS 같은 CBS 개선판과는 비교하지 않았다(저자들은 CBS 개선판과 다른 MAPF 알고리즘으로 확장하는 일을 향후 과제로 남긴다). 벤치마크 결과는 상자 그림으로만 제시되어 정확한 평균값은 본문에 적힌 몇 개(24 → 6 세그먼트 등)뿐이다. WXG-A*는 $$w$$를 인스턴스마다 다르게 튜닝해야 해서 일괄 실험이 성능을 대변하는지 불분명하다. 위 toy의 "그룹 순차 계획"은 논문의 SR-A*가 아니라 그 직관을 단순화한 휴리스틱이다.
 
 ## 6. 정리
 
