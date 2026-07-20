@@ -170,7 +170,7 @@ class Deep(nn.Module):
 
 _라운드 5개의 중앙값(± 표준편차), iteration 1회 시간. CPU 텐서, 프로세스당 4스레드, Gloo 2프로세스._
 
-이 환경에서는 그래프 순회 비용이 측정 잡음(표준편차 1.5~4.5 ms)에 묻혔다. 세 설정의 차이는 최대 3.5 ms이고 순서도 일관되지 않다. Iteration 시간의 대부분은 파라미터 텐서 400여 개를 담은 bucket의 Gloo all-reduce와 작은 행렬곱의 Python·디스패치 비용으로 보인다(나눠 재지는 않았다). 글쓴이의 해석으로는, 순회 비용이 autograd 노드 수에 비례하므로 노드 수백 개로는 밀리초 단위에 이르지 않는다. 경고 문구가 말하는 성능 저하는 노드가 수만 개인 대형 모델이나 GPU 계산이 빨라 CPU 쪽 오버헤드가 드러나는 경우에 커진다고 봐야 한다. 이 환경에서는 그 규모를 재지 못했다. 실무에서는 비용보다 정확성을 기준으로 고른다. 쓰는 집합이 고정이면 `static_graph=True`, 바뀌면 `find_unused_parameters=True`, 둘 다 아니면 기본값이다.
+이 환경에서는 그래프 순회 비용이 측정 잡음(표준편차 1.5~4.5 ms)에 묻혔다. 세 설정의 차이는 최대 3.5 ms이고 순서도 일관되지 않다. Iteration 시간의 대부분은 파라미터 텐서 400여 개를 담은 bucket의 Gloo all-reduce와 작은 행렬곱의 Python·디스패치 비용으로 보인다(나눠 재지는 않았다). 글쓴이의 해석으로는, 순회 비용이 autograd 노드 수에 비례하므로 노드 수백 개로는 밀리초 단위에 이르지 않는다. 경고 문구가 말하는 성능 저하는 노드가 수만 개인 대형 모델이나 GPU 계산이 빨라 CPU 쪽 오버헤드가 드러나는 경우에 커진다고 봐야 한다. 이 환경에서는 그 규모를 재지 못했다. 실무에서는 비용보다 정확성을 기준으로 고른다. 쓰지 않는 파라미터가 늘 같으면 `static_graph=True`, iteration마다 바뀌면 `find_unused_parameters=True`, 아예 없으면 기본값이다.
 
 ## 3. Gradient accumulation이 매번 통신하는 이유
 
@@ -209,7 +209,7 @@ for step in range(2):                       # 2 optimizer step
 
 micro-step 8번 모두 bucket 전체를 all-reduce했다. Optimizer step 2번에 필요한 통신은 2번인데 8번을 했다. 보낸 원소 수 67.2M은 파라미터 수 8.4M의 8배이다. 첫 micro-step(`s0m0`)만 bucket이 1개인 것은 2.1절의 첫 iteration 규칙(`find_unused_parameters=False` → 첫 iteration은 bucket 하나) 때문이다. 그 뒤로는 backward 순서대로 다시 짠 bucket 2개(마지막 층 1,049,600개와 나머지 7,347,200개)를 쓴다.
 
-DDP 입장에서 backward는 모두 같다. 이번 backward 뒤에 `optimizer.step()`이 올지 또 다른 micro-batch가 올지 DDP는 모르므로 매번 동기화한다. 이 동기화 자체는 결과를 틀리게 만들지 않는다(4장에서 확인). 각 rank의 `.grad`에는 "지금까지 누적한 gradient의 rank 평균"이 들어가고, all-reduce가 선형이라 평균을 여러 번 해도 값은 같다. 낭비되는 것은 통신 시간뿐이다.
+DDP 입장에서 backward는 모두 같다. 이번 backward 뒤에 `optimizer.step()`이 올지 또 다른 micro-batch가 올지 DDP는 모르므로 매번 동기화한다. 이 동기화 자체는 결과를 틀리게 만들지 않는다(5장에서 확인). 각 rank의 `.grad`에는 "지금까지 누적한 gradient의 rank 평균"이 들어가고, all-reduce가 선형이라 평균을 여러 번 해도 값은 같다. 낭비되는 것은 통신 시간뿐이다.
 
 ## 4. no_sync()로 마지막 micro-step에서만 동기화
 
@@ -344,7 +344,7 @@ _step 40개의 중앙값과 사분위 범위. 추가 시간은 중앙값에서 �
 ![no_sync 유무 step 시간 분포](/assets/img/posts/pytorch-ddp-no-sync-accumulation/bench.webp)
 _그림 2. no_sync()는 step 시간 중앙값을 950 ms에서 301 ms로 줄였다. 남은 차이는 마지막 micro-step의 all-reduce 1회이다. (출처: 직접 작성)_
 
-`no_sync()`로 step 시간이 3.16배 줄었다(950.1 → 301.1 ms). 기준을 뺀 추가 시간은 875.4 ms와 226.4 ms이다. 그 비 3.87배는 all-reduce 횟수 비(4 : 1)와 거의 같다. 이 환경의 step 시간은 all-reduce 횟수에 비례했고, all-reduce 1회에 약 220 ms가 들었다. 이 크기면 backward와 겹쳐 숨는 부분은 거의 없다.
+`no_sync()`로 step 시간이 3.16배 줄었다(950.1 → 301.1 ms). 기준을 뺀 추가 시간은 875.4 ms와 226.4 ms이다. 그 비 3.87배는 all-reduce 횟수 비(4 : 1)와 거의 같다. 이 환경에서 기준에 더해진 시간은 all-reduce 횟수에 거의 비례했고, all-reduce 1회에 약 220 ms가 들었다. 이 크기면 backward와 겹쳐 숨는 부분은 거의 없다.
 
 이 절대값을 클러스터 성능의 근거로 삼을 수는 없다. Windows의 Gloo는 TCP 루프백으로 통신하고, 1 MB 안팎을 넘는 메시지에서 시간이 급격히 늘어난다([집합 통신 정리]({% post_url 2025-05-21-distributed-collective-communication %})의 측정). GPU 사이 대역폭이 높은 NCCL 환경에서는 통신 상당 부분이 backward 뒤에 숨으므로 이득이 이보다 작다. 노드 사이 이더넷처럼 통신이 계산보다 느린 환경에서는 이 실험과 같은 방향으로 이득이 커진다. 글쓴이의 어림으로는 이득이 "(accumulation 횟수 $$K$$ − 1) × backward와 겹치지 못한 all-reduce 시간"에 가깝다. NCCL 환경에서는 실측하지 못했다.
 

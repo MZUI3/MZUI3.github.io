@@ -207,7 +207,7 @@ eval 모드에서 DP 출력과 원본 출력의 최대 차이는 `0.0`이었다(
 
 ## 4. 단계별 시간
 
-1장의 step 시간을 단계별로 나눈다. `DataParallel.forward`가 부르는 네 함수를 직접 부르고, 단계 사이마다 `torch.cuda.synchronize()`를 넣었다. 동기화 때문에 단계 사이의 겹침이 사라지므로 합계는 1장 값보다 조금 크다. 비교용으로 스레드 없이 복제본을 순서대로 부르는 `serial`도 쟀다.
+1장의 step 시간을 단계별로 나눈다. `DataParallel.forward`가 부르는 네 함수를 직접 부르고, 단계 사이마다 `torch.cuda.synchronize()`를 넣었다. 동기화 때문에 단계 사이의 겹침이 사라지므로 합계는 1장 값보다 조금 커지기 쉽다. 다만 `deep`의 복제본 2개·4개는 실행 사이의 흔들림이 더 커서 1장보다 작게 나왔다. 비교용으로 스레드 없이 복제본을 순서대로 부르는 `serial`도 쟀다.
 
 ```python
 # exp3_stages.py (import 생략, wide·deep는 exp2와 같다)
@@ -244,7 +244,7 @@ deep/[0, 0]/serial           scatter=  0.08  replicate=  6.57  parallel_apply= 1
 deep/[0, 0, 0, 0]/thread     scatter=  0.08  replicate= 11.26  parallel_apply= 17.29  gather=  0.21  loss=  0.09  backward= 52.38  total= 81.31 ms
 ```
 
-여기서 `[0]`은 `replicate`를 직접 부른 값이다. `DataParallel`은 장치가 하나면 이 단계를 건너뛴다. GPU를 다른 작업과 나눠 쓰므로 같은 설정도 실행마다 10~20% 흔들린다. `deep/[0, 0]`은 1장 실행에서 57.6 ms, 이 실행에서 47.0 ms였다.
+여기서 `[0]`은 `replicate`를 직접 부른 값이다. `DataParallel`은 장치가 하나면 이 단계를 건너뛴다. GPU를 다른 작업과 나눠 쓰므로 같은 설정도 실행마다 10~20% 흔들리고, 더 벌어질 때도 있다. `deep/[0, 0]`은 1장 실행에서 57.6 ms, 이 실행에서 47.0 ms였다.
 
 ![단계별 시간 누적 막대](/assets/img/posts/pytorch-dataparallel-internals/dp-stage-time.webp)
 _그림 2. 복제본 수에 따른 단계별 시간. `deep`에서는 replicate가 3.9 ms에서 11.3 ms로, backward가 15.5 ms에서 52.4 ms로 늘어난다. (출처: 직접 작성)_
@@ -264,7 +264,7 @@ _그림 2. 복제본 수에 따른 단계별 시간. `deep`에서는 replicate�
 
 - scatter·gather·loss는 0.1~0.2 ms로 작다. 같은 GPU 안 복사이기 때문이다. 실제로 GPU가 다르면 이 단계가 장치 간 전송이 된다(5.4절).
 - replicate는 파라미터 크기보다 모듈 수에 비례한다. 파라미터가 10배 많은 `wide`(16.8M)는 0.5 ms인데, 모듈이 202개인 `deep`(1.65M)은 3.9~11.3 ms이다. 2.2절의 파이썬 for 루프 비용이다.
-- `deep`의 forward와 backward는 복제본 수에 거의 비례해 늘어난다. 층 하나의 연산이 작아 GPU가 아니라 커널을 내는 CPU 쪽이 병목이다. 복제본이 늘면 내야 할 커널 수가 그만큼 늘어난다.
+- `deep`의 forward와 backward는 복제본이 늘수록 늘어난다. backward는 복제본 수에 거의 비례하고 forward는 그보다 완만하다. 층 하나의 연산이 작아 GPU가 아니라 커널을 내는 CPU 쪽이 병목이다. 복제본이 늘면 내야 할 커널 수가 그만큼 늘어난다.
 
 실제 GPU가 여러 장이면 forward·backward의 커널 실행 자체는 장치별로 병렬이 되지만 커널을 내는 CPU 쪽 작업은 한 프로세스에 모인다. `deep` 같은 모델이 GPU를 늘려도 빨라지지 않는 것은 이 때문이다.
 

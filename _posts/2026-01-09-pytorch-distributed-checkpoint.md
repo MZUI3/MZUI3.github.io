@@ -51,7 +51,7 @@ shard 크기는 `torch.chunk`와 같은 규칙을 따른다. 앞 rank가 $$\lcei
 - **메모리**: rank 0이 모델 전체와 optimizer 상태 전체를 CPU 메모리에 한꺼번에 올린다. 파라미터 수가 $$P$$이고 fp32 AdamW라면 rank 0이 추가로 $$3 \times 4P$$ 바이트를 쓴다. 70B 모델이면 약 840 GB이다.
 - **시간**: 쓰기는 rank 0 혼자 한다. 나머지 rank는 기다린다. 저장 장치의 병렬 쓰기 대역폭을 쓰지 못한다.
 
-5장에서 8,395만 파라미터 모델로 재 보면 rank 0의 메모리만 888 MiB 늘어나고 저장 시간은 rank별 저장의 2.4배이다.
+6장에서 8,395만 파라미터 모델로 재 보면 rank 0의 메모리만 888 MiB 늘어나고 저장 시간은 rank별 저장의 2.4배이다.
 
 ## 2. DCP의 구조: rank마다 자기 shard + 전역 metadata
 
@@ -138,7 +138,7 @@ step: BytesStorageMetadata
 DCP의 `save`·`load`는 dict 안의 텐서를 저장하고 채우는 일만 한다. 모델과 optimizer에서 그 dict를 만들고 다시 넣는 일은 `torch.distributed.checkpoint.state_dict` 모듈이 맡는다. `model.state_dict()`·`optim.state_dict()`를 바로 쓰지 않는 이유는 셋이다.
 
 1. **FQN 통일**: `optim.state_dict()["state"]`의 키는 파라미터 순번(0, 1, 2, …)이다. 순번은 optimizer를 만들 때의 파라미터 순서를 따르므로 구성이 달라지면 대응이 깨질 수 있다. `get_optimizer_state_dict`는 키를 `emb.weight` 같은 FQN으로 바꾼다. DDP의 `module.` 접두사, FSDP·activation checkpointing 래퍼가 끼우는 접두사도 지운다(`_get_fqns`).
-2. **빈 optimizer 상태 초기화**: 막 만든 AdamW에는 `step`·`exp_avg`·`exp_avg_sq`가 아직 없다. `get_optimizer_state_dict`는 상태가 없으면 모든 파라미터에 0 기울기를 넣고 lr을 잠시 0으로 둔 채 `step()`을 한 번 불러 틀을 만든다(`_init_optim_state`). 이 틀이 있어야 `dcp.load`가 채울 자리가 생긴다(6장 함정 1).
+2. **빈 optimizer 상태 초기화**: 막 만든 AdamW에는 `step`·`exp_avg`·`exp_avg_sq`가 아직 없다. `get_optimizer_state_dict`는 상태가 없으면 모든 파라미터에 0 기울기를 넣고 lr을 잠시 0으로 둔 채 `step()`을 한 번 불러 틀을 만든다(`_init_optim_state`). 이 틀이 있어야 `dcp.load`가 채울 자리가 생긴다(9장 함정 1).
 3. **병렬화 방식을 가린다**: FSDP1·FSDP2·DDP·단일 프로세스 모델 모두 같은 함수로 다룬다. `StateDictOptions`로 전체 텐서 수집(`full_state_dict`), CPU로 내리기(`cpu_offload`), rank 0의 전체 상태를 받아 나눠 주기(`broadcast_from_rank0`)를 고른다.
 
 저장과 불러오기는 다음처럼 짝을 맞춘다.
@@ -436,7 +436,7 @@ ws=4 이어서 step 5 loss 7.110198
 ws=2 이어서 step 5 loss 7.110199
 ```
 
-파라미터 하나에 상태 텐서가 3개(`step`·`exp_avg`·`exp_avg_sq`)이므로 81개가 world size 4에서는 9·9·27·36개, 2에서는 36·45개로 나뉘었다. `ZeroRedundancyOptimizer`는 파라미터를 텐서 단위로 rank에 배정하므로 개수가 고르지 않다. 다음 step의 loss는 world size 4에서 이어 간 값과 1e-6 안에서 같다. 이 경로에는 rank 0이 optimizer 상태 전체를 메모리에 올리는 1장 (A) 방식과 같은 한계가 있다.
+파라미터 하나에 상태 텐서가 3개(`step`·`exp_avg`·`exp_avg_sq`)이므로 81개가 world size 4에서는 9·9·27·36개, 2에서는 36·45개로 나뉘었다. `ZeroRedundancyOptimizer`는 파라미터를 텐서 단위로 rank에 배정하므로 개수가 고르지 않다. 다음 step의 loss는 world size 4에서 이어 간 값과 1e-6 안에서 같다. 이 경로에는 rank 0이 optimizer 상태 전체를 메모리에 올리는 6장 (A) 방식과 같은 한계가 있다.
 
 ## 9. 함정과 체크리스트
 

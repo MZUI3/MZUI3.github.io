@@ -338,7 +338,7 @@ backward 구간: 0.0 ~ 465.8 ms
 
 ### 4.1 `gradient_as_bucket_view`: gradient 메모리 한 벌 줄이기
 
-2장의 `mark_variable_ready_dense`는 `.grad`를 bucket 버퍼로 복사한다. 그러면 `.grad` 한 벌과 bucket 버퍼 한 벌, 즉 gradient 크기의 메모리가 두 벌 생긴다. `gradient_as_bucket_view=True`이면 복사한 뒤 `grad = bucket_view`로 `.grad`가 bucket 버퍼의 view를 가리키게 바꾼다(소스의 `if (gradient_as_bucket_view_) { grad = bucket_view; ...}`). 다음 iteration부터는 `grad.is_alias_of(bucket_view)`가 참이라 복사 없이 버퍼 안에서 바로 나눗셈만 한다.
+3.1절의 `mark_variable_ready_dense`는 `.grad`를 bucket 버퍼로 복사한다. 그러면 `.grad` 한 벌과 bucket 버퍼 한 벌, 즉 gradient 크기의 메모리가 두 벌 생긴다. `gradient_as_bucket_view=True`이면 복사한 뒤 `grad = bucket_view`로 `.grad`가 bucket 버퍼의 view를 가리키게 바꾼다(소스의 `if (gradient_as_bucket_view_) { grad = bucket_view; ...}`). 다음 iteration부터는 `grad.is_alias_of(bucket_view)`가 참이라 복사 없이 버퍼 안에서 바로 나눗셈만 한다.
 
 `.grad`의 storage 주소와 bucket 버퍼 주소를 비교해 확인했다. comm hook으로 bucket 버퍼의 storage 주소를 기록하고, 3 step 뒤 `.grad`의 storage와 비교했다.
 
@@ -441,7 +441,7 @@ def run(rank, world, mode):
 
 `ddp.register_comm_hook(state, hook)`은 3.1절의 `run_comm_hook` 자리에 사용자 함수를 끼운다. hook은 `(state, bucket: dist.GradBucket)`을 받아 `torch.futures.Future[torch.Tensor]`를 돌려준다. `bucket.buffer()`가 그 bucket의 평탄화된 gradient이고, future의 결과가 그 bucket의 최종 gradient가 된다. 3장의 타이밍 hook과 4.1절의 감시 hook도 이 방식으로 만들었다.
 
-hook을 걸면 `Reducer`는 `1/world_size`를 곱하지 않고 gradient를 그대로 bucket에 복사한다(2장 `mark_variable_ready_dense`의 `comm_hook_ == nullptr` 분기). 나눗셈은 hook의 책임이다. 기본 제공 hook(`torch/distributed/algorithms/ddp_comm_hooks/`)은 다음과 같다.
+hook을 걸면 `Reducer`는 `1/world_size`를 곱하지 않고 gradient를 그대로 bucket에 복사한다(3.1절 `mark_variable_ready_dense`의 `comm_hook_ == nullptr` 분기). 나눗셈은 hook의 책임이다. 기본 제공 hook(`torch/distributed/algorithms/ddp_comm_hooks/`)은 다음과 같다.
 
 | hook | 하는 일(소스 기준) | 통신량 |
 |---|---|---|
@@ -636,7 +636,7 @@ _그림 3. `bucket_cap_mb`별 DDP step 시간 중앙값이다. 두 회차를 나
 
 ## 8. 정리
 
-DDP의 backward는 `AccumulateGrad` 노드마다 걸린 hook에서 시작한다. hook은 gradient를 `1/world_size`로 나누며 bucket 버퍼에 복사한다. bucket이 다 차면 번호 순서대로 비동기 all-reduce를 시작하고, `finalize_backward`가 backward 끝에서 모든 future를 기다린다. bucket은 `model.parameters()`의 역순으로 묶이고, PyTorch 2.11은 첫 iteration의 실제 gradient 도착 순서로 한 번 다시 묶는다. 이 덕분에 마지막 층의 gradient 통신이 앞 층의 backward 계산과 겹친다. 이 환경에서는 bucket을 나누기만 해도 step이 약 20~35% 빨라졌다. 다만 통신이 계산보다 길면 겹치기는 통신 시간 아래로 내려가지 못한다.
+DDP의 backward는 `AccumulateGrad` 노드마다 걸린 hook에서 시작한다. hook은 gradient에 `1/world_size`를 곱하며 bucket 버퍼에 복사한다. bucket이 다 차면 번호 순서대로 비동기 all-reduce를 시작하고, `finalize_backward`가 backward 끝에서 모든 future를 기다린다. bucket은 `model.parameters()`의 역순으로 묶이고, PyTorch 2.11은 첫 iteration의 실제 gradient 도착 순서로 한 번 다시 묶는다. 이 덕분에 마지막 층의 gradient 통신이 앞 층의 backward 계산과 겹친다. 이 환경에서는 bucket을 나누기만 해도 step이 약 20~35% 빨라졌다. 다만 통신이 계산보다 길면 겹치기는 통신 시간 아래로 내려가지 못한다.
 
 다음 글은 실제 학습 스크립트를 DDP로 옮기는 방법을 다룬다. [DP에서 DDP로 옮기기]({% post_url 2025-05-29-pytorch-dp-to-ddp-migration %})는 `torchrun`, `DistributedSampler`, rank별 로깅과 저장을 정리한다. gradient accumulation과 미사용 파라미터는 [find_unused_parameters와 no_sync 글]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})이, gradient 외에 optimizer 상태까지 나누는 방법은 [ZeRO 글]({% post_url 2025-09-03-distributed-zero-stages %})이 이어서 다룬다.
 

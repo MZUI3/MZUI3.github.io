@@ -406,7 +406,7 @@ FSDP는 파라미터·기울기·optimizer state를 나누지만 activation은 �
 
 backward에서 블록을 다시 계산하려면 그 블록의 전체 파라미터가 필요하다. `FSDPState._pre_forward`는 이 상황을 직접 처리한다. 상태가 `PRE_BACKWARD`인데 forward가 다시 불리면(재계산) 파라미터가 모여 있는지 확인하고, 없으면 `unshard()`한다. 소스 주석은 "With nested FSDP and multiple forward passes before backward"라고 이 경우를 설명한다. backward pre-hook이 이미 all-gather를 해 두므로 보통은 추가 통신이 없다.
 
-`torch.utils.checkpoint.checkpoint`를 `forward` 안에서 직접 부르는 방식도 동작한다. #19 글에서 본 것처럼 2.11에서는 `use_reentrant`를 명시해야 경고가 없다. PyTorch 문서는 `use_reentrant=False`를 권장한다.
+`torch.utils.checkpoint.checkpoint`를 `forward` 안에서 직접 부르는 방식도 동작한다. Gradient Checkpointing 글에서 본 것처럼 2.11에서는 `use_reentrant`를 명시해야 경고가 없다. PyTorch 문서는 `use_reentrant=False`를 권장한다.
 
 ## 5. 측정: 설정별 GPU 메모리
 
@@ -485,9 +485,9 @@ peak에는 activation과 step 중의 전체 파라미터·기울기가 더해진
 
 bf16 mixed precision은 peak를 616.0 MB 더 줄였다. activation이 bfloat16으로 절반이 되고, all-gather한 전체 파라미터도 bfloat16이다. shard와 optimizer state는 float32로 남으므로 상주 메모리는 그대로 689.9 MB이다.
 
-activation checkpointing은 peak를 775.7 MB 줄였다. 이 모델에서 peak의 대부분이 activation이었다는 뜻이다. 상주 메모리는 1.0 MB 늘었다. CPU offload는 상주 메모리를 17.2 MB로 줄였고 peak도 FSDP2 기본보다 672.4 MB 낮다. 이 차이는 GPU에서 빠진 shard 파라미터와 Adam state의 계산값 672.7 MB와 거의 같다. 대신 매 step shard를 GPU로 올리고 기울기를 내리며, optimizer step을 CPU에서 한다. 이 환경에서는 step이 28.1 s로 가장 느렸다. reduce-scatter 우회가 섞인 수치라 비율은 근거로 쓰지 않지만, CPU 연산과 PCIe 복사가 늘어나는 방향은 실제 환경에서도 같다.
+activation checkpointing은 peak를 775.7 MB 줄였다. 이 모델에서 activation이 peak의 큰 몫을 차지했다는 뜻이다. 상주 메모리는 1.0 MB 늘었다. CPU offload는 상주 메모리를 17.2 MB로 줄였고 peak도 FSDP2 기본보다 672.4 MB 낮다. 이 차이는 GPU에서 빠진 shard 파라미터와 Adam state의 계산값 672.7 MB와 거의 같다. 대신 매 step shard를 GPU로 올리고 기울기를 내리며, optimizer step을 CPU에서 한다. 이 환경에서는 step이 28.1 s로 가장 느렸다. reduce-scatter 우회가 섞인 수치라 비율은 근거로 쓰지 않지만, CPU 연산과 PCIe 복사가 늘어나는 방향은 실제 환경에서도 같다.
 
-FSDP2만으로는 activation이 줄지 않는다. activation이 큰 모델에서는 #19의 checkpointing이나 bf16을 함께 써야 rank 수를 늘린 효과가 peak에 나타난다.
+FSDP2만으로는 activation이 줄지 않는다. activation이 큰 모델에서는 activation checkpointing이나 bf16을 함께 써야 rank 수를 늘린 효과가 peak에 나타난다.
 
 GPU 2장 이상에서 rank 수를 늘리면 상주 메모리는 $$1/N$$로 계속 준다. activation과 계산 중인 블록의 전체 파라미터는 $$N$$과 상관없이 남는다. 이 환경에서는 $$N=2$$까지만 쟀다.
 
@@ -509,7 +509,7 @@ FSDP는 ZeRO-3를 그룹 단위 hook으로 구현한다. forward 직전에 그�
 
 FSDP2는 FSDP1의 `FlatParameter` 대신 파라미터마다 `Shard(0)` DTensor를 쓰고, 통신만 그룹 단위로 묶는다. 그래서 파라미터별 dtype·frozen 설정, 통신 없는 sharded state dict, all-gather 확장이 쉬워졌다. 117.6M 모델 2 rank 측정에서 상주 메모리는 1362.6 MB에서 689.9 MB로 절반이 되었다. peak는 bf16 mixed precision이나 activation checkpointing을 더해야 크게 줄었다.
 
-다음 글 [Tensor Parallel과 Pipeline Parallel]({% post_url 2025-10-05-distributed-tensor-pipeline-parallel %})은 데이터 병렬로 나눌 수 없는 층 하나 크기의 문제를 다룬다. FSDP2를 Tensor Parallel과 2D mesh로 조합할 수 있는 것도 DTensor 덕분이다. DeepSpeed ZeRO와 FSDP의 설정 비교는 [DeepSpeed vs FSDP vs Accelerate]({% post_url 2025-12-11-distributed-deepspeed-fsdp-accelerate %})에서 한다.
+[Tensor Parallel과 Pipeline Parallel]({% post_url 2025-10-05-distributed-tensor-pipeline-parallel %}) 글은 데이터 병렬로 나눌 수 없는 층 하나 크기의 문제를 다룬다. FSDP2를 Tensor Parallel과 2D mesh로 조합할 수 있는 것도 DTensor 덕분이다. DeepSpeed ZeRO와 FSDP의 설정 비교는 [DeepSpeed vs FSDP vs Accelerate]({% post_url 2025-12-11-distributed-deepspeed-fsdp-accelerate %})에서 한다.
 
 ## 참고 자료
 

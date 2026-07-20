@@ -345,7 +345,7 @@ SLURM은 작업 단위(task)마다 환경 변수를 넣는다. `sbatch` 문서�
 | `SLURM_LOCALID` | 노드 안 task 번호 | `LOCAL_RANK` (task = 프로세스일 때) |
 | `SLURM_GPUS_ON_NODE` | 이 노드에 할당된 GPU 수 | `--nproc-per-node` |
 
-마지막 세 줄의 "task = 프로세스일 때"가 두 방식의 갈림길이다.
+표에서 세 줄에 붙은 "task = 프로세스일 때"가 두 방식의 갈림길이다.
 
 ### 5.2 방식 A: 노드당 task 1개 + torchrun
 
@@ -529,7 +529,7 @@ _그림 3. 시도 3의 타임라인이다. node1을 죽인 뒤 node0의 worker�
 
 - **같은 명령에 `--nnodes`만 빠뜨림**: 각 노드가 자기만의 rank 0~N-1로 따로 학습한다. 에러가 나지 않는다. 로그에 찍힌 `WORLD_SIZE`가 노드 수 × GPU 수인지 확인한다.
 - **static에서 `--node-rank` 중복**: 두 번째 노드가 포트 충돌로 죽고 첫 노드는 timeout까지 기다린다(3.5절). SLURM에서는 `SLURM_NODEID`를 쓰거나 c10d로 바꾼다.
-- **`MASTER_ADDR=localhost`를 멀티노드에서 그대로 씀**: 각 노드가 자기 자신에게 접속해 서버가 노드마다 생긴다. 단일 노드에서도 IPv6로 풀릴 수 있어 `127.0.0.1`이 확실하다.
+- **`MASTER_ADDR=localhost`를 멀티노드에서 그대로 씀**: 서버는 node 0에만 있는데 다른 노드는 자기 자신에게 접속하므로 timeout까지 기다리다 실패한다. 단일 노드에서도 IPv6로 풀릴 수 있어 `127.0.0.1`이 확실하다.
 - **c10d의 `MASTER_PORT`는 임시 포트**: 방화벽에서 endpoint 포트 하나만 열면 rendezvous는 끝나도 worker 초기화에서 멈춘다(3.4절).
 - **인터페이스가 여러 개인 노드**: `GLOO_SOCKET_IFNAME`·`NCCL_SOCKET_IFNAME`으로 데이터망을 고정하고 `NCCL_DEBUG=INFO`로 확인한다.
 - **endpoint 노드가 죽으면 작업 전체가 죽는다**: c10d rendezvous 상태는 그 노드의 agent 안에 있다(6.2절 시도 1).

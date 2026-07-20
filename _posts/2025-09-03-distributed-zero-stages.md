@@ -18,7 +18,7 @@ math: true
 
 이 글은 먼저 mixed precision Adam이 파라미터 하나에 16바이트를 쓰는 이유를 따진다. 이어서 Stage별 GPU당 메모리 식과 통신량을 정리한다. 실습에서는 먼저 PyTorch에 들어 있는 ZeRO Stage 1 구현 `ZeroRedundancyOptimizer`를 Gloo 2프로세스로 돌려 rank별 optimizer state 크기를 잰다. 그다음 `reduce_scatter_tensor`와 `all_gather_into_tensor`만으로 Stage 1·2·3를 직접 만들어 메모리와 통신량을 센다. ZeRO-Offload·Infinity와 DeepSpeed 설정은 개념과 설정 예시만 다룬다.
 
-실험 환경은 Windows이고 GPU가 1장이다. NCCL과 여러 GPU를 쓸 수 없으므로 실험에서는 Gloo 백엔드로 원리만 확인한다. 실제 규모의 메모리·처리량 수치는 ZeRO 논문과 DeepSpeed 문서에서 인용한다.
+실험 환경은 Windows이고 GPU가 1장이다. NCCL과 여러 GPU를 쓸 수 없으므로 실험에서는 Gloo 백엔드로 원리만 확인한다. 실제 규모의 메모리·처리량 수치는 ZeRO 계열 논문에서 인용하고, 설정 예시는 DeepSpeed 문서를 따른다.
 
 ## 1. 데이터 병렬 한 rank가 들고 있는 것
 

@@ -119,7 +119,7 @@ out = tp(x); out.square().sum().backward()
 [rank 1] all-reduce 횟수 forward=1 backward=1
 ```
 
-출력과 입력 gradient, 각 rank가 가진 가중치 조각의 gradient가 단일 MLP와 FP32 반올림 오차 수준(1e-7)에서 같다. rank마다 파라미터는 552개 중 280개이다. 두 행렬은 정확히 절반씩이지만 복제된 `b2`(8개) 때문에 전체로는 절반(276)보다 조금 많다. 통신은 forward와 backward에서 all-reduce 한 번씩이다.
+출력과 입력 gradient, 각 rank가 가진 가중치 조각의 gradient가 단일 MLP와 FP32 반올림 오차 수준(최대 9.5e-7)에서 같다. rank마다 파라미터는 552개 중 280개이다. 두 행렬은 정확히 절반씩이지만 복제된 `b2`(8개) 때문에 전체로는 절반(276)보다 조금 많다. 통신은 forward와 backward에서 all-reduce 한 번씩이다.
 
 주의할 점은 논문의 "열로 자른다"가 $$XA$$ 표기 기준이라는 것이다. `nn.Linear`의 weight는 $$[\text{out}, \text{in}]$$ 모양으로 저장되고 $$xW^\top$$을 계산하므로, column parallel은 weight의 dim 0을, row parallel은 dim 1을 자른다. 뒤에 나오는 PyTorch API의 placement도 이 기준을 따른다.
 
@@ -184,7 +184,7 @@ dist.reduce_scatter(out_shard, chunks)              # g-bar: reduce-scatter (seq
 out_shard = out_shard + bo
 ```
 
-앞 출력의 SP 열에서 각 rank는 LayerNorm을 sequence 6개 중 3개(`(2, 3, 16)`)로만 계산했고, 출력도 자기 sequence 조각만 받았다. 이 조각은 단일 블록 결과의 같은 구간과 오차 5e-7 이내로 같다.
+앞 출력의 SP 열에서 각 rank는 LayerNorm을 sequence 6개 중 3개(`(2, 3, 16)`)로만 계산했고, 출력도 자기 sequence 조각만 받았다. 이 조각은 단일 블록 결과의 같은 구간과 오차 5.4e-7 이내로 같다.
 
 SP로 줄어드는 것은 activation 메모리이다. 논문은 층 하나의 activation을 다음처럼 센다($$a$$는 head 수, $$t$$는 TP 크기, 16비트 activation 기준 바이트).
 

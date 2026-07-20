@@ -47,7 +47,7 @@ default_pg_nccl_timeout: None
 Backend.default_device_backend_map: {'cpu': 'gloo', 'cuda': 'nccl', 'xpu': 'xccl', 'mps': 'gloo'}
 ```
 
-Windows용 PyTorch 휠에는 NCCL이 빠져 있다. Gloo만 들어 있고 MPI·UCC도 없다. `default_device_backend_map`은 백엔드 이름 없이 `init_process_group()`을 부를 때 장치별로 고르는 기본값이다. CPU 텐서는 Gloo, CUDA 텐서는 NCCL로 간다. Gloo가 아닌 백엔드의 기본 timeout은 30분이다(`torch/distributed/constants.py`). NCCL 기본 timeout은 C++ 쪽 상수라 NCCL 없이 빌드된 이 환경에서는 `None`으로 나온다. 공식 문서는 NCCL 10분, 나머지 30분이라고 적는다.
+Windows용 PyTorch 휠에는 NCCL이 빠져 있다. Gloo만 들어 있고 MPI·UCC도 없다. `default_device_backend_map`은 백엔드 이름 없이 `init_process_group()`을 부를 때 장치별로 고르는 기본값이다. CPU 텐서는 Gloo, CUDA 텐서는 NCCL로 간다. NCCL이 아닌 백엔드의 기본 timeout은 30분이다(`torch/distributed/constants.py`). NCCL 기본 timeout은 C++ 쪽 상수라 NCCL 없이 빌드된 이 환경에서는 `None`으로 나온다. 공식 문서는 NCCL 10분, 나머지 30분이라고 적는다.
 
 NCCL을 억지로 요청하면 초기화 단계에서 바로 실패한다.
 
@@ -489,7 +489,7 @@ torchfrtrace --prefix "trace_" /shared/fr/
 ## 6. 정리
 
 - NCCL은 NVIDIA GPU용 Linux 백엔드이고 통신을 CUDA 커널로 돌린다. Gloo는 CPU 중심이고 Windows에서도 동작한다. 이 환경의 Windows 휠에는 Gloo만 있고, CUDA 텐서의 Gloo `all_reduce`·`reduce_scatter`는 접근 위반으로 죽었다.
-- collective는 rank별 호출 순서로 짝지어진다. 한 rank만 부르기, 크기 다름, 순서 다름, 한 rank 예외의 네 사례를 재현했다. 기본 설정에서는 "10000ms timeout" 외에 원인을 알려 주는 출력이 없었다. 한 rank만 부른 사례는 hang 전에 틀린 값(1.0 대신 2.0)을 먼저 냈다.
+- collective는 rank별 호출 순서로 짝지어진다. 한 rank만 부르기, 크기 다름, 순서 다름, 한 rank 예외의 네 사례를 재현했다. 기본 설정에서는 죽은 rank의 로그를 빼면 "10000ms timeout"이나 비정상 종료만 보이고, 원인을 알려 주는 출력이 없었다. 한 rank만 부른 사례는 hang 전에 틀린 값(1.0 대신 2.0)을 먼저 냈다.
 - `TORCH_DISTRIBUTED_DEBUG=DETAIL`은 연산 종류·모양 불일치를 0.1초 만에 메시지로 잡았고, 오지 않은 rank의 번호도 알려 줬다. 지문이 같은 collective가 엇갈린 경우는 잡지 못했다. 작은 all-reduce에 약 1.1 ms가 더 붙었다.
 - `monitored_barrier`는 늦은 rank를 지목하고, `py-spy dump`는 재시작 없이 rank별로 멈춘 줄을 보여 줬다.
 - NCCL에서는 watchdog 로그의 `SeqNum`, `TORCH_NCCL_ASYNC_ERROR_HANDLING`, Flight Recorder 덤프가 같은 역할을 한다(문서 인용, 측정하지 못했다).

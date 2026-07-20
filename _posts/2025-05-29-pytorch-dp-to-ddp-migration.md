@@ -15,7 +15,7 @@ description: "단일 GPU·DataParallel 학습 스크립트를 DistributedDataPar
 
 이 글은 CIFAR-10 ResNet-18 학습 스크립트 하나를 DDP로 옮기면서 바뀌는 줄을 모두 짚는다. 각 변경이 왜 필요한지는 실제로 실행한 로그로 확인한다. DDP 내부(bucket, backward와 통신 겹치기)는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서 다루고, 여기서는 "학습 스크립트에서 무엇을 바꾸나"만 다룬다.
 
-이 환경은 GPU가 1장이고 Windows라서 NCCL이 없다. 그래서 모든 실험에서 GPU 1장을 프로세스 2개가 나눠 쓰고 Gloo 백엔드로 통신한다. 원리와 코드 변경은 GPU 여러 장 + NCCL과 같지만, 속도 이득은 이 환경에서 측정할 수 없다. Windows에서만 필요한 우회가 두 가지 있었는데 2장과 8장에 따로 적는다.
+이 환경은 GPU가 1장이고 Windows라서 NCCL이 없다. 그래서 대부분의 실험에서 GPU 1장을 프로세스 2개가 나눠 쓰고 Gloo 백엔드로 통신한다. 원리와 코드 변경은 GPU 여러 장 + NCCL과 같지만, 속도 이득은 이 환경에서 측정할 수 없다. Windows에서만 필요한 우회가 두 가지 있었는데 2장과 8장에 따로 적는다.
 
 ## 1. 바꿀 줄 한눈에 보기
 
@@ -316,7 +316,7 @@ W1219 12:32:52.719000 ... api.py:1031] Unable to shutdown process 52984 via 0, f
 
 1. `shuffle=True`이면 `torch.Generator`를 `seed + self.epoch`로 시드해 `randperm(len(dataset))`을 만든다. 모든 rank가 같은 seed와 epoch를 쓰므로 같은 순열을 얻는다.
 2. `drop_last=False`이면 길이가 `num_replicas`로 나누어떨어지도록 앞쪽 인덱스를 뒤에 다시 붙인다(패딩). `drop_last=True`이면 뒤쪽을 잘라 낸다.
-3. `indices[rank : total_size : num_replicas]`로 rank마다 한 칸씩 건너 가져간다.
+3. `indices[rank : total_size : num_replicas]`로 rank마다 `num_replicas`칸 간격으로 가져간다.
 
 DataLoader에 `sampler=`를 주면 `shuffle=`은 주지 않는다. 섞기는 sampler가 맡는다.
 
@@ -419,7 +419,7 @@ N=10 world=3
   기준: rank 0 단독 전체 평가    : 0.8000  n=10
 ```
 
-10,000장에서는 세 방식이 소수 넷째 자리까지 같다. 패딩된 2장이 10,002장 중 2장이라 차이가 0.0002보다 작기 때문이다. 그래도 (B)의 분모는 `n=10002`로, 없는 샘플 2장을 센 값이다. 테스트 세트가 작거나 rank 수가 많으면 차이가 커진다. 10장을 3 rank로 나눈 경우에는 패딩이 2장 붙어 12장을 세고, 정확도가 0.7500으로 나왔다. 실제 정확도는 0.8000이다. 패딩으로 다시 들어간 샘플이 틀린 샘플이었기 때문에 낮게 나왔고, 맞힌 샘플이 다시 들어가면 높게 나온다. 방향은 데이터 순서에 따라 정해진다.
+10,000장에서는 세 방식이 소수 넷째 자리까지 같다. 패딩된 2장이 10,002장 중 2장이라 차이가 0.0002보다 작기 때문이다. 그래도 (B)의 분모는 `n=10002`로, 샘플 2장을 두 번 센 값이다. 테스트 세트가 작거나 rank 수가 많으면 차이가 커진다. 10장을 3 rank로 나눈 경우에는 패딩이 2장 붙어 12장을 세고, 정확도가 0.7500으로 나왔다. 실제 정확도는 0.8000이다. 패딩으로 다시 들어간 2장에 틀린 샘플이 섞여 있었기 때문에 낮게 나왔고, 2장 모두 맞힌 샘플이면 높게 나온다. 방향은 데이터 순서에 따라 정해진다.
 
 (A)와 (B)가 같은 값인 것은 `DistributedSampler`가 rank별 개수를 똑같이 맞추기 때문이다. 개수가 같으면 rank별 비율의 평균과 합계의 비율이 같다. 패딩을 없애 rank별 개수가 달라지면 두 값이 갈라지므로, 패딩 없는 분할에서는 반드시 (C)처럼 합계를 모은다. 오차의 원인은 "같은 샘플을 두 번 센 것"이고, 패딩 없는 분할과 합계 all-reduce를 함께 쓰면 해결된다. `drop_last=True`는 반대로 샘플을 빼므로 평가에는 쓰지 않는다.
 
@@ -624,7 +624,7 @@ UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb0 in position 147: invali
 
 ## 10. 정리
 
-단일 GPU 스크립트를 DDP로 옮길 때 바뀌는 줄은 diff 기준으로 추가 40줄, 삭제 16줄이다(Windows 우회 줄 포함). 대부분 "프로세스가 여러 개"라는 사실에서 나온다. 데이터는 rank별로 나누고 매 epoch 다시 섞어야 하고, 평가 결과는 합계로 모아야 하고, 저장과 출력은 한 rank만 해야 한다. 오류 없이 결과만 틀리는 실수(`set_epoch` 누락, 패딩된 평가)가 가장 찾기 어렵다. 이 환경에서는 Windows 빌드 때문에 `torchrun` 실행과 Gloo CUDA all-reduce에 우회가 필요했고, elastic 재시작은 끝까지 성공하지 못했다. DDP가 backward 안에서 gradient를 어떻게 bucket으로 묶어 통신과 겹치는지는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, gradient accumulation을 DDP에서 제대로 하는 `no_sync()`는 [find_unused_parameters와 no_sync()]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서 이어 간다. 분산 학습이 멈췄을 때 진단하는 방법은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 다룬다. 학습 도구 전반은 [PyTorch 실전 도구]({% post_url 2025-08-07-pytorch-training-toolkit %})에 정리했다.
+단일 GPU 스크립트를 DDP로 옮길 때 바뀌는 줄은 빈 줄을 뺀 diff 기준으로 추가 40줄, 삭제 16줄이다(Windows 우회 줄 포함). 대부분 "프로세스가 여러 개"라는 사실에서 나온다. 데이터는 rank별로 나누고 매 epoch 다시 섞어야 하고, 평가 결과는 합계로 모아야 하고, 저장과 출력은 한 rank만 해야 한다. 오류 없이 결과만 틀리는 실수(`set_epoch` 누락, 패딩된 평가)가 가장 찾기 어렵다. 이 환경에서는 Windows 빌드 때문에 `torchrun` 실행과 Gloo CUDA all-reduce에 우회가 필요했고, elastic 재시작은 끝까지 성공하지 못했다. DDP가 backward 안에서 gradient를 어떻게 bucket으로 묶어 통신과 겹치는지는 [DDP 동작 원리]({% post_url 2025-05-26-pytorch-ddp-internals %})에서, gradient accumulation을 DDP에서 제대로 하는 `no_sync()`는 [find_unused_parameters와 no_sync()]({% post_url 2025-07-26-pytorch-ddp-no-sync-accumulation %})에서 이어 간다. 분산 학습이 멈췄을 때 진단하는 방법은 [NCCL·Gloo 디버깅]({% post_url 2025-06-02-distributed-nccl-gloo-debugging %})에서 다룬다. 학습 도구 전반은 [PyTorch 실전 도구]({% post_url 2025-08-07-pytorch-training-toolkit %})에 정리했다.
 
 ## 참고 자료
 
