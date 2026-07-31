@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] torch.autograd.Function: 커스텀 forward/backward 구현과 gradcheck 검증"
 date: 2025-04-24 20:42:00 +0900
+last_modified_at: 2026-07-31 22:54:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, autograd, autograd-function, custom-backward, gradcheck, setup-context, once-differentiable, logsumexp]
 description: "torch.autograd.Function으로 직접 미분식을 넣는 방법을 기본 형태와 setup_context 형태로 정리하고, 수치 안정 log-sum-exp와 입력만 저장하는 SiLU를 구현해 gradcheck로 검증한다. ctx 속성 저장·mark_dirty·once_differentiable 같은 함정과 기본 autograd 대비 메모리·속도도 측정한다."

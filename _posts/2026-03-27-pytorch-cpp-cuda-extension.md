@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] C++/CUDA 커스텀 연산 만들기: torch.utils.cpp_extension"
 date: 2026-03-27 22:58:00 +0900
+last_modified_at: 2026-07-31 22:54:00 +0900
 categories: [PyTorch, Custom Ops]
 tags: [pytorch, cpp-extension, cuda, nvrtc, pybind11, aten, autograd, custom-op]
 description: "torch.utils.cpp_extension의 load_inline·load·setup.py 세 경로로 fused bias+GeLU 연산을 C++로 만들고, ATen API·AT_DISPATCH·autograd 연결·gradcheck를 확인한다. nvcc가 없는 Windows 환경에서는 NVRTC로 GPU 커널을 런타임 컴파일해 PyTorch 현재 스트림에 올린다."

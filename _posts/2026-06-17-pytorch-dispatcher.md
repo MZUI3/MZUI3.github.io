@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] PyTorch Dispatcher 구조: dispatch key로 연산이 분기되는 방식"
 date: 2026-06-17 22:00:00 +0900
+last_modified_at: 2026-07-31 22:54:00 +0900
 categories: [PyTorch, Custom Ops]
 tags: [pytorch, dispatcher, dispatch-key, autograd, autocast, torch-dispatch, tensor-subclass, flop-counter]
 description: "torch.add 한 줄이 Autograd·Autocast·vmap·CPU/CUDA 커널을 어떤 순서로 거치는지 dispatch key set 계산식과 실제 출력으로 따라간다. TorchDispatchMode로 aten 호출을 가로채 연산 카운터와 FLOP 카운터를 만들고, 디스패치 오버헤드를 잰다."

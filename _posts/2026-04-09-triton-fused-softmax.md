@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Triton으로 fused softmax 커널 직접 작성하기: 메모리 왕복을 4분의 1로 줄이기"
 date: 2026-04-09 22:30:00 +0900
+last_modified_at: 2026-07-31 22:54:00 +0900
 categories: [PyTorch, Custom Ops]
 tags: [pytorch, triton, cuda, softmax, kernel-fusion, memory-bandwidth, online-softmax, torch-compile]
 description: "softmax를 PyTorch 연산 다섯 개로 쓰면 행렬 전체를 DRAM에서 여덟 번 옮긴다. Triton으로 행 하나를 프로그램 하나가 처리하는 fused 커널을 써서 RTX 3060 이론 대역폭의 89%까지 끌어올리고, 행이 길 때의 한계와 torch.compile이 만든 코드를 비교한다."

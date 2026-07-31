@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] torch.compile 내부: TorchDynamo, AOTAutograd, Inductor와 graph break 잡기"
 date: 2026-01-28 19:16:00 +0900
+last_modified_at: 2026-07-31 22:54:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, torch-compile, torchdynamo, aotautograd, inductor, triton, graph-break, performance]
 description: "torch.compile은 TorchDynamo가 파이썬 바이트코드를 FX 그래프와 guard로 바꾸고, AOTAutograd가 forward·backward를 ATen 그래프로 펼치고, Inductor가 Triton 커널을 만드는 세 단계로 동작한다. 각 단계의 출력을 로그로 직접 읽고, graph break와 재컴파일을 재현해 고치고, 작은 Transformer 블록에서 mode별 속도와 컴파일 시간을 잰다."
