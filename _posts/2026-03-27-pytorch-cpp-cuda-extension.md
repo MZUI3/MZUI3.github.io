@@ -12,19 +12,19 @@ math: true
 > - **다루는 API**: `torch.utils.cpp_extension.load_inline`, `load`, `CppExtension`, `CUDAExtension`, `BuildExtension`, `AT_DISPATCH_FLOATING_TYPES`, `TORCH_CHECK`, `torch::autograd::Function`, `c10::cuda::getCurrentCUDAStream`
 {: .prompt-tip }
 
-> Transformer FFN의 `F.gelu(x + b)` 한 줄은 GPU에서 커널 두 개로 돈다. 첫 커널이 `x + b`를 메모리에 쓰고, 두 번째 커널이 그것을 다시 읽어 GeLU를 계산한다. 두 연산을 커널 하나로 합치고 싶어서 C++ 확장을 만들기 시작하면 곧 질문이 쌓인다. `load_inline`과 `setup.py`는 무엇이 다른가. `at::Tensor`에서 원소에는 어떻게 접근하는가. dtype마다 함수를 따로 써야 하는가. backward는 어디에 붙이는가. 그리고 이 컴퓨터처럼 `nvcc`가 없으면 CUDA 커널은 포기해야 하는가.
+> Transformer FFN의 `F.gelu(x + b)` 한 줄은 GPU에서 커널 두 개로 돈다. 첫 커널이 `x + b`를 메모리에 쓰고, 두 번째 커널이 그 값을 다시 읽어 GeLU를 계산한다. 두 연산을 커널 하나로 합치고 싶어서 C++ 확장을 만들기 시작하면 곧 질문이 쌓인다. `load_inline`과 `setup.py`는 무엇이 다른가. `at::Tensor`에서 원소에는 어떻게 접근하는가. dtype마다 함수를 따로 써야 하는가. backward는 어디에 붙이는가. 그리고 이 컴퓨터처럼 `nvcc`가 없으면 CUDA 커널은 포기해야 하는가.
 
-이 글은 fused bias+GeLU 하나를 예제로 삼아 이 질문에 차례로 답한다. 연산은 다음과 같다. $$x \in \mathbb{R}^{N \times C}$$, $$b \in \mathbb{R}^{C}$$이다.
+이 글은 fused bias+GeLU 하나를 예제로 삼아 이 질문에 차례로 답한다. $$x \in \mathbb{R}^{N \times C}$$, $$b \in \mathbb{R}^{C}$$일 때 연산은 다음과 같다.
 
 $$
 y_{ij} = \mathrm{GeLU}(x_{ij} + b_j) = u \cdot \Phi(u), \quad u = x_{ij} + b_j, \quad \Phi(u) = \tfrac{1}{2}\left(1 + \mathrm{erf}(u/\sqrt{2})\right)
 $$
 
-backward에 필요한 도함수는 $$\mathrm{GeLU}'(u) = \Phi(u) + u\,\phi(u)$$이다. $$\phi(u) = e^{-u^2/2}/\sqrt{2\pi}$$이다. 그러므로 $$\partial L/\partial x_{ij} = g_{ij}\,\mathrm{GeLU}'(u)$$, $$\partial L/\partial b_j = \sum_i \partial L/\partial x_{ij}$$이다.
+backward에 필요한 도함수는 $$\mathrm{GeLU}'(u) = \Phi(u) + u\,\phi(u)$$이고, 여기서 $$\phi(u) = e^{-u^2/2}/\sqrt{2\pi}$$이다. 그러므로 $$\partial L/\partial x_{ij} = g_{ij}\,\mathrm{GeLU}'(u)$$, $$\partial L/\partial b_j = \sum_i \partial L/\partial x_{ij}$$이다.
 
 ## 1. 빌드 경로 세 가지
 
-`torch.utils.cpp_extension`(소스: `torch/utils/cpp_extension.py`)은 C++/CUDA 소스를 PyTorch 헤더·라이브러리와 함께 컴파일해 파이썬 모듈(Windows에서는 `.pyd`)로 만든다. 들어가는 입구는 세 가지이다.
+`torch.utils.cpp_extension`(소스: `torch/utils/cpp_extension.py`)은 C++/CUDA 소스를 PyTorch 헤더·라이브러리와 함께 컴파일해 파이썬 모듈(Windows에서는 `.pyd`)로 만든다. 입구는 세 가지이다.
 
 | 방식 | 입력 | 빌드 시점 | 주 용도 |
 |---|---|---|---|
@@ -39,7 +39,7 @@ _그림 1. 세 입구는 build.ninja에서 만나고, .cpp는 cl.exe가, .cu는 
 
 ### 1.1 load_inline: 문자열에서 바로
 
-가장 짧은 경로이다. C++ 함수를 문자열로 주고, `functions`에 바인딩할 이름을 적는다.
+가장 짧은 경로이다. C++ 함수를 문자열로 주고 `functions`에 바인딩할 이름을 적는다.
 
 ```python
 from torch.utils.cpp_extension import load_inline
@@ -89,7 +89,7 @@ module file: inline_demo.pyd
 ...
 ```
 
-첫 실행의 23.67 s는 거의 전부 `torch/extension.h`를 컴파일하는 시간이다. 이 헤더는 ATen 전체와 pybind11, autograd API를 끌어온다. 두 번째 실행의 0.34 s는 해시 비교와 `.pyd` import 시간이다. 이 수치는 다른 작업과 CPU를 나눠 쓰는 상태에서 한 번 잰 값이라 대략의 크기로만 읽어야 한다.
+첫 실행의 23.67 s는 거의 전부 `torch/extension.h`를 컴파일하는 시간이다. 이 헤더는 ATen 전체와 pybind11, autograd API를 끌어온다. 두 번째 실행의 0.34 s는 해시 비교와 `.pyd` import 시간이다. 이 수치는 다른 작업과 CPU를 나눠 쓰는 상태에서 한 번 잰 값이라 대략의 크기로만 봐야 한다.
 
 빌드 폴더의 `main.cpp`를 열면 `load_inline`이 덧붙인 코드가 보인다.
 
@@ -121,7 +121,7 @@ ext = load(name="fused_gelu_cpu", sources=[os.path.join(HERE, "csrc", "fused_gel
 
 `build_directory`를 주지 않으면 `_get_build_directory`가 정한 위치를 쓴다. 환경 변수 `TORCH_EXTENSIONS_DIR`가 있으면 그 아래, 없으면 사용자 캐시 폴더(`torch_extensions`) 아래 `py312_cu128/<name>` 같은 폴더이다. 파이썬 버전과 CUDA 버전이 폴더 이름에 들어가므로 둘을 바꾸면 다시 빌드된다.
 
-JIT 경로의 재빌드 판단은 `_jit_compile`이 한다. `JIT_EXTENSION_VERSIONER.bump_version_if_changed`가 소스 파일 내용과 빌드 인자(`extra_cflags`, `extra_ldflags`, include 경로)를 해시한다. 해시가 바뀌면 버전을 올리고 모듈 이름을 `<name>_v1`처럼 바꿔 새로 빌드한다. 이미 import한 모듈은 같은 프로세스에서 다시 불러올 수 없기 때문이다. 여러 프로세스가 같은 확장을 동시에 빌드하지 않도록 빌드 폴더에 `lock` 파일(`FileBaton`)도 잡는다. `torchrun`으로 프로세스 여러 개를 띄울 때 한 프로세스만 빌드하고 나머지는 기다리는 것이 이 잠금 덕분이다. 빌드 도중 죽은 프로세스가 `lock`을 남기면 다음 실행이 영원히 기다린다. 이때는 그 파일을 지우면 된다.
+JIT 경로의 재빌드 판단은 `_jit_compile`이 한다. `JIT_EXTENSION_VERSIONER.bump_version_if_changed`가 소스 파일 내용과 빌드 인자(`extra_cflags`, `extra_ldflags`, include 경로)를 해시한다. 해시가 바뀌면 버전을 올리고 모듈 이름을 `<name>_v1`처럼 바꿔 새로 빌드한다. 이미 import한 모듈은 같은 프로세스에서 다시 불러올 수 없기 때문이다. 여러 프로세스가 같은 확장을 동시에 빌드하지 않도록 빌드 폴더에 `lock` 파일(`FileBaton`)도 잡는다. `torchrun`으로 프로세스 여러 개를 띄울 때 한 프로세스만 빌드하고 나머지는 기다리는 것도 이 잠금 덕분이다. 빌드 도중 죽은 프로세스가 `lock`을 남기면 다음 실행이 영원히 기다린다. 이때는 그 파일을 지우면 된다.
 
 ### 1.3 setup.py: 배포용
 
@@ -145,7 +145,7 @@ setup(
 )
 ```
 
-`CppExtension`은 `setuptools.Extension`에 PyTorch include 경로와 링크 라이브러리(`c10`, `torch`, `torch_cpu`, `torch_python`)를 채워 주는 함수이다. `CUDAExtension`은 여기에 `cudart`, `c10_cuda`, `torch_cuda`를 더한다. `BuildExtension`은 컴파일러를 고르고 `.cu` 파일을 nvcc로 보내며, 기본으로 ninja를 쓴다.
+`CppExtension`은 `setuptools.Extension`에 PyTorch include 경로와 링크 라이브러리(`c10`, `torch`, `torch_cpu`, `torch_python`)를 채워 주는 함수이다. `CUDAExtension`은 여기에 `cudart`, `c10_cuda`, `torch_cuda`를 더한다. `BuildExtension`은 컴파일러를 고르고 `.cu` 파일을 nvcc로 보내며 기본으로 ninja를 쓴다.
 
 이 환경에서 처음 실행하면 바로 멈춘다.
 
@@ -194,7 +194,7 @@ void check_inputs(const at::Tensor& x, const at::Tensor& b) {
 }
 ```
 
-`TORCH_CHECK(cond, ...)`는 조건이 거짓이면 뒤의 인자를 이어 붙여 `c10::Error`를 던진다. 인자는 `operator<<`로 출력할 수 있으면 무엇이든 된다. `IntArrayRef`(`sizes()`)와 `ScalarType`도 사람이 읽는 형태로 찍힌다. 커스텀 연산의 오류 메시지는 대개 shape·dtype·device 검사에서 나오므로 여기서 값을 같이 찍어 두면 디버깅이 짧아진다.
+`TORCH_CHECK(cond, ...)`는 조건이 거짓이면 뒤의 인자를 이어 붙여 `c10::Error`를 던진다. 인자는 `operator<<`로 출력할 수 있으면 무엇이든 된다. `IntArrayRef`(`sizes()`)와 `ScalarType`도 사람이 읽을 수 있는 형태로 찍힌다. 커스텀 연산의 오류 메시지는 대개 shape·dtype·device 검사에서 나오므로 여기서 값을 같이 찍어 두면 디버깅이 짧아진다.
 
 `at::Tensor`와 `torch::Tensor`는 같은 타입이다. `torch/extension.h`가 둘 다 쓸 수 있게 한다.
 
@@ -302,7 +302,7 @@ class FusedBiasGelu(torch.autograd.Function):
         return gx, gb
 ```
 
-backward의 C++ 쪽은 `grad_x`를 원소별로 계산하고, `grad_b`는 `gx.sum(0)`으로 ATen에 맡긴다. 열 방향 reduction을 직접 짜면 스레드 사이 합산을 따로 처리해야 하는데, 이미 있는 연산을 쓰는 편이 짧고 빠르다.
+backward의 C++ 쪽은 `grad_x`를 원소별로 계산하고, `grad_b`는 `gx.sum(0)`으로 ATen에 맡긴다. 열 방향 reduction을 직접 짜면 스레드 사이 합산을 따로 처리해야 한다. 이미 있는 연산을 쓰는 편이 짧고 빠르다.
 
 ```cpp
 std::vector<at::Tensor> fused_bias_gelu_backward(const at::Tensor& g_in, const at::Tensor& x_in,
@@ -390,9 +390,9 @@ gradcheck python Function: True
 gradcheck C++ Function   : True
 ```
 
-float32에서 차이는 $$10^{-7}$$ 수준이다. PyTorch CPU의 GeLU 커널은 SIMD 벡터화된 erf 구현을 쓰고, 이 확장은 스칼라 `std::erf`를 쓴다. 마지막 비트가 다른 이유는 이것으로 보인다. `grad_b`의 차이(7.63e-06)가 조금 큰 것은 행 256개를 더하는 순서가 다르기 때문이다. `gradcheck`는 float64 입력에서 유한 차분으로 만든 수치 Jacobian과 backward가 만든 해석 Jacobian을 비교한다. float32로 돌리면 유한 차분 오차 때문에 정상 구현도 실패하므로 float64로 돌린다. `AT_DISPATCH_FLOATING_TYPES`가 double을 포함하는 것이 여기서 쓸모가 있다.
+float32에서 차이는 $$10^{-7}$$ 수준이다. PyTorch CPU의 GeLU 커널은 SIMD 벡터화된 erf 구현을 쓰고, 이 확장은 스칼라 `std::erf`를 쓴다. 마지막 비트가 다른 것은 이 때문으로 보인다. `grad_b`의 차이(7.63e-06)가 조금 큰 것은 행 256개를 더하는 순서가 다르기 때문이다. `gradcheck`는 float64 입력에서 유한 차분으로 만든 수치 Jacobian과 backward가 만든 해석 Jacobian을 비교한다. float32로 돌리면 유한 차분 오차 때문에 정상 구현도 실패하므로 float64로 돌린다. `AT_DISPATCH_FLOATING_TYPES`가 double을 포함하는 것이 여기서 쓸모가 있다.
 
-출력의 `grad_fn` 이름이 두 방식의 차이를 보인다. 파이썬 방식은 클래스 이름에 `Backward`가 붙은 `FusedBiasGeluBackward` 노드를 만든다. C++ 방식은 `CppFunction`이라는 이름의 노드를 만든다.
+출력의 `grad_fn` 이름에서 두 방식의 차이가 드러난다. 파이썬 방식은 클래스 이름에 `Backward`가 붙은 `FusedBiasGeluBackward` 노드를 만들고, C++ 방식은 `CppFunction`이라는 이름의 노드를 만든다.
 
 | | 파이썬 `autograd.Function` | C++ `torch::autograd::Function` |
 |---|---|---|
@@ -401,13 +401,13 @@ float32에서 차이는 $$10^{-7}$$ 수준이다. PyTorch CPU의 GeLU 커널은 
 | 디버깅 | `pdb`, print | C++ 디버거 |
 | `torch.compile` 호환 | 이 상태로는 graph break 가능 | 불투명한 호출 |
 
-두 방식 모두 `torch.compile`이 안을 들여다보지 못한다. 컴파일러와 같이 쓰려면 `torch.library`로 연산자를 등록하고 fake 구현(shape 추론)을 붙여야 한다. 이것은 [torch.library로 커스텀 op 등록]({% post_url 2026-07-31-pytorch-torch-library-custom-op %})에서 다룬다. 등록된 연산자가 CPU·CUDA·Autograd 키로 나뉘어 호출되는 구조는 [PyTorch Dispatcher 구조]({% post_url 2026-06-17-pytorch-dispatcher %})의 주제이다.
+두 방식 모두 `torch.compile`이 안을 들여다보지 못한다. 컴파일러와 같이 쓰려면 `torch.library`로 연산자를 등록하고 fake 구현(shape 추론)을 붙여야 한다. 이 내용은 [torch.library로 커스텀 op 등록]({% post_url 2026-07-31-pytorch-torch-library-custom-op %})에서 다룬다. 등록된 연산자가 CPU·CUDA·Autograd 키로 나뉘어 호출되는 구조는 [PyTorch Dispatcher 구조]({% post_url 2026-06-17-pytorch-dispatcher %})에 정리했다.
 
 ## 4. CUDA 커널
 
 ### 4.1 정식 경로: CUDAExtension과 .cu 파일
 
-GPU 버전은 보통 `.cu` 파일에 커널과 launch 코드를 같이 쓴다. 아래는 이 글을 위해 쓴 `csrc/fused_gelu_cuda.cu`이다.
+GPU 버전은 보통 `.cu` 파일에 커널과 launch 코드를 같이 쓴다. 아래는 이 글에 쓰려고 작성한 `csrc/fused_gelu_cuda.cu`이다.
 
 ```cpp
 #include <torch/extension.h>
@@ -483,7 +483,7 @@ _find_cuda_home()  : D:\pytorch-blog-lab\.venv\Lib\site-packages\nvidia\cuda_nvc
 RuntimeError: ninja: build stopped: subcommand failed.
 ```
 
-빌드 폴더의 로그에는 `CreateProcess failed: The system cannot find the file specified.`가 남는다. 대신 이때 만들어진 `build.ninja`가 `CUDAExtension`이 nvcc에 넘기는 것을 그대로 보여 준다. 관련 줄만 줄여 옮긴다.
+빌드 폴더의 로그에는 `CreateProcess failed: The system cannot find the file specified.`가 남는다. 대신 이때 만들어진 `build.ninja`를 보면 `CUDAExtension`이 nvcc에 무엇을 넘기는지 그대로 알 수 있다. 관련 줄만 줄여 옮긴다.
 
 ```text
 nvcc = D:\pytorch-blog-lab\.venv\Lib\site-packages\nvidia\cuda_nvcc\bin\nvcc
@@ -498,7 +498,7 @@ ldflags = /DLL c10.lib c10_cuda.lib torch_cpu.lib torch_cuda.lib -INCLUDE:?warp_
 
 `-gencode` 두 줄은 `_get_cuda_arch_flags`가 만든다. `TORCH_CUDA_ARCH_LIST`가 없으면 지금 꽂힌 GPU의 compute capability(RTX 3060은 8.6)를 읽어 `sm_86` 기계어(SASS)와 `compute_86` PTX를 같이 넣는다. 배포용 휠을 만들 때는 `TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9+PTX"`처럼 대상 GPU를 모두 적어야 한다. 빌드한 컴퓨터의 GPU만 들어가면 다른 GPU에서 `no kernel image is available for execution on the device`가 난다. `__CUDA_NO_HALF_OPERATORS__` 등은 CUDA의 `__half` 연산자를 끄고 PyTorch의 `c10::Half`를 쓰게 하는 정의이다.
 
-이 환경에서 CUDA Toolkit을 시스템에 설치하지는 않았다(실험 규칙상 시스템 프로그램 설치를 하지 않았다). Toolkit이 있으면 위 `.cu`는 `load(..., sources=["fused_gelu_cuda.cu"])` 한 줄, 또는 `CUDAExtension(name, ["fused_gelu_cuda.cu"])`로 빌드된다. 이 경로는 이 글에서 실행하지 않았다.
+이 실험은 시스템에 프로그램을 설치하지 않고 진행했으므로 CUDA Toolkit도 설치하지 않았다. Toolkit이 있으면 위 `.cu`는 `load(..., sources=["fused_gelu_cuda.cu"])` 한 줄, 또는 `CUDAExtension(name, ["fused_gelu_cuda.cu"])`로 빌드된다. 이 경로는 이 글에서 실행하지 않았다.
 
 ### 4.3 대체 실험: C++ 확장 + NVRTC
 
@@ -549,7 +549,7 @@ std::string init(const std::string& nvrtc_dll) {
 }
 ```
 
-컴파일은 dtype과 GPU 아키텍처 조합마다 한 번 하고 결과를 캐시한다. 템플릿 커널은 C++ 이름 맹글링 때문에 심볼 이름을 미리 알 수 없다. `nvrtcAddNameExpression`으로 `"bias_gelu_fwd<float>"`를 등록하면 NVRTC가 그 인스턴스를 만들고, `nvrtcGetLoweredName`이 맹글링된 실제 이름을 알려 준다. `AT_DISPATCH`가 컴파일 시점에 하던 템플릿 인스턴스화를 런타임에 하는 셈이다.
+컴파일은 dtype과 GPU 아키텍처 조합마다 한 번 하고 결과를 캐시한다. 템플릿 커널은 C++ 이름 맹글링 때문에 심볼 이름을 미리 알 수 없다. `nvrtcAddNameExpression`으로 `"bias_gelu_fwd<float>"`를 등록하면 NVRTC가 그 인스턴스를 만들고, `nvrtcGetLoweredName`이 맹글링된 실제 이름을 알려 준다. `AT_DISPATCH`가 컴파일 시점에 하던 템플릿 인스턴스화를 여기서는 런타임에 한다.
 
 ```cpp
 const std::string T = dtype == at::kFloat ? "float" : "double";
@@ -593,7 +593,7 @@ at::Tensor forward(const at::Tensor& x_in, const at::Tensor& b_in) {
 }
 ```
 
-Driver API는 현재 CUDA context가 필요하다. PyTorch는 Runtime API로 장치마다 primary context를 쓰고, `DeviceGuard`가 `cudaSetDevice`를 부르면 그 context가 현재 스레드에 잡힌다. `cuModuleLoadData`로 올린 모듈도 같은 primary context에 속하므로 PyTorch가 할당한 메모리 포인터를 그대로 쓸 수 있다.
+Driver API는 현재 CUDA context가 필요하다. PyTorch는 Runtime API로 장치마다 primary context를 쓴다. `DeviceGuard`가 `cudaSetDevice`를 부르면 그 context가 현재 스레드에 잡힌다. `cuModuleLoadData`로 올린 모듈도 같은 primary context에 속하므로 PyTorch가 할당한 메모리 포인터를 그대로 쓸 수 있다.
 
 파이썬 쪽 빌드는 `load`에 헤더 경로와 `c10_cuda.lib`만 더한다. `.cu` 파일이 없으므로 `with_cuda`는 거짓이고 nvcc를 찾지 않는다.
 
@@ -610,7 +610,7 @@ ext = load(name="nvrtc_gelu", sources=[os.path.join(HERE, "csrc", "nvrtc_gelu.cp
 print(ext.init(NVRTC_DLL))
 ```
 
-이 구성이 빌드되기까지 오류 세 개를 거쳤다. 세 개 모두 Windows에서 C++ 확장을 쓸 때 다시 만날 수 있는 것이라 6장 체크리스트에 옮겼다.
+이 구성이 빌드되기까지 오류 세 개를 거쳤다. 모두 Windows에서 C++ 확장을 쓸 때 다시 만날 수 있는 오류라 6장 체크리스트에 옮겼다.
 
 1. `cuda_runtime.h(82): fatal error C1083: 'crt/host_config.h'`: `cuda_runtime.h`가 nvcc 휠의 `include/crt`를 찾는다. include 경로에 `cuda_nvcc/include`를 더해 해결했다.
 2. `error C2065`(`stream`이 선언되지 않았다는 오류)와 `fatal error C1075`(`{`의 짝이 없다는 오류): 코드에는 문제가 없었다. MSVC는 BOM 없는 소스를 시스템 코드 페이지(cp949)로 읽는다. 그러면 한글로 끝나는 `//` 주석의 마지막 바이트가 줄바꿈과 엮여 다음 줄까지 주석이 된다. `cpp_extension`이 기본으로 넣는 `/wd4819`가 그 경고(C4819)를 숨긴다. `/utf-8`을 주어 해결했다.
@@ -653,7 +653,7 @@ custom stream result ok: True
 RuntimeError: only float32/float64
 ```
 
-GPU에서는 차이가 0이다. CUDA의 `erff`는 PyTorch GPU GeLU 커널이 쓰는 함수와 같고, 연산 순서도 같기 때문으로 보인다. 첫 호출의 NVRTC 컴파일은 dtype당 약 0.1 s이다. 같은 프로세스에서 두 번째 호출부터는 캐시된 `CUfunction`을 쓰므로 이 비용이 없다. 프로세스를 새로 띄우면 다시 컴파일한다. 학습처럼 오래 도는 프로그램에서는 무시할 크기이고, 짧은 CLI 도구에서는 체감된다. 사용자 스트림 안의 `torch.randn` 결과를 같은 스트림의 커널이 읽었고 값이 맞았다.
+GPU에서는 차이가 0이다. CUDA의 `erff`는 PyTorch GPU GeLU 커널이 쓰는 함수와 같고, 연산 순서도 같기 때문으로 보인다. 첫 호출의 NVRTC 컴파일은 dtype당 약 0.1 s이다. 같은 프로세스에서 두 번째 호출부터는 캐시된 `CUfunction`을 쓰므로 이 비용이 없다. 프로세스를 새로 띄우면 다시 컴파일한다. 학습처럼 오래 도는 프로그램에서는 무시할 크기이지만 짧은 CLI 도구에서는 체감된다. 사용자 스트림 안의 `torch.randn` 결과를 같은 스트림의 커널이 읽었고 값이 맞았다.
 
 같은 방식을 파이썬에서 쓰는 비공개 API도 PyTorch 2.11에 있다. `torch.cuda._compile_kernel`(`torch/cuda/__init__.py`)은 NVRTC로 컴파일한 커널을 파이썬 호출 객체로 돌려준다.
 
@@ -688,7 +688,7 @@ allclose: True max diff: 0.0
 
 ## 5. 측정: 파이썬 조합 vs 커스텀 연산
 
-측정은 RTX 3060 12GB(PyTorch 2.11, CUDA 12.8), float32에서 했다. GPU는 워밍업 20회 뒤 `torch.cuda.Event`로 200회(forward+backward는 50회) 평균을 5묶음 재고 중앙값을 적었다. CPU는 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=1.0)`의 중앙값이고 스레드는 8개이다. 실험실 잠금을 잡고 다른 작업 없이 쟀다.
+측정은 RTX 3060 12GB(PyTorch 2.11, CUDA 12.8), float32에서 했다. GPU는 워밍업 20회 뒤 `torch.cuda.Event`로 200회(forward+backward는 50회) 평균을 5묶음 재고 중앙값을 적었다. CPU는 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=1.0)`의 중앙값이고 스레드는 8개이다. 다른 작업이 돌지 않는 상태에서 쟀다.
 
 ### 5.1 GPU: 커널 두 개 → 하나
 
@@ -706,7 +706,7 @@ ext: 1 kernels -> ['_Z13bias_gelu_fwdIfEvPKT_S2_PS0_xx']
 | 4096×4096 | 1.0198 ms | **0.5568 ms** | 0.4999 ms | 2.7348 ms | **2.2712 ms** |
 | 8192×8192 | 4.0147 ms | **2.2339 ms** | 2.0010 ms | 10.8760 ms | **9.0493 ms** |
 
-GB/s는 forward가 `x`를 한 번 읽고 `y`를 한 번 쓴다고 보고 계산한 실효 대역폭이다(`b`는 무시). 프로파일러가 센 커널 수는 파이썬 조합 2개, 확장 1개이다. 큰 크기에서 forward는 약 1.8배 빨라졌고, 확장의 시간은 `x + b` 하나(커널 1개, 같은 양의 메모리 이동)와 거의 같다. 이 연산은 메모리 대역폭이 시간을 정하므로, 중간 텐서 `x + b`를 쓰고 다시 읽는 왕복을 없앤 만큼 빨라진 것으로 읽어야 한다. forward+backward의 이득은 약 17%로 작다. backward에서 `grad_b = gx.sum(0)` reduction과 autograd의 기울기 누적 커널이 그대로 남기 때문이다.
+GB/s는 forward가 `x`를 한 번 읽고 `y`를 한 번 쓴다고 보고 계산한 실효 대역폭이다(`b`는 무시). 프로파일러가 센 커널 수는 파이썬 조합 2개, 확장 1개이다. 큰 크기에서 forward는 약 1.8배 빨라졌고, 확장의 시간은 `x + b` 하나(커널 1개, 같은 양의 메모리 이동)와 거의 같다. 이 연산은 메모리 대역폭에 따라 시간이 정해지므로, 중간 텐서 `x + b`를 쓰고 다시 읽는 왕복을 없앤 만큼 빨라진 것으로 봐야 한다. forward+backward의 이득은 약 17%로 작다. backward에서 `grad_b = gx.sum(0)` reduction과 autograd의 기울기 누적 커널이 그대로 남기 때문이다.
 
 ### 5.2 CPU: 합쳐도 느릴 수 있다
 
@@ -739,7 +739,7 @@ ATen  torch.erf(x)       median    8.032 ms
 C++   loop erf(x + b)    median  132.407 ms
 ```
 
-erf가 없는 덧셈 루프는 ATen과 비슷한 시간(10.1 ms 대 7.9 ms)이다. 덧셈은 메모리 대역폭이 시간을 정하기 때문이다. erf를 넣으면 ATen은 거의 그대로(8.0 ms)이고 스칼라 루프는 132 ms로 늘어난다. 커널 수를 줄여 아끼는 메모리 왕복보다 erf 벡터화를 잃은 손해가 훨씬 크다. CPU용 fused 연산은 `at::vec::Vectorized<scalar_t>`나 `at::native::cpu_kernel_vec` 같은 ATen의 벡터화 도구로 써야 이득을 기대할 수 있다.
+erf가 없는 덧셈 루프는 ATen과 비슷한 시간이 걸린다(10.1 ms 대 7.9 ms). 덧셈은 메모리 대역폭에 따라 시간이 정해지기 때문이다. erf를 넣으면 ATen은 거의 그대로(8.0 ms)이고 스칼라 루프는 132 ms로 늘어난다. 커널 수를 줄여 아끼는 메모리 왕복보다 erf 벡터화를 잃은 손해가 훨씬 크다. CPU용 fused 연산은 `at::vec::Vectorized<scalar_t>`나 `at::native::cpu_kernel_vec` 같은 ATen의 벡터화 도구로 써야 이득을 기대할 수 있다.
 
 ![측정 결과](/assets/img/posts/pytorch-cpp-cuda-extension/bench.webp)
 _그림 3. GPU에서는 fused 커널이 forward 시간을 약 절반으로 줄였고, CPU에서는 스칼라 루프 확장이 ATen 벡터화 커널보다 크게 느렸다. 세로축은 로그 축이다. (출처: 직접 작성)_
@@ -772,12 +772,12 @@ C++ 코드
 
 ## 7. 정리
 
-- `load_inline`·`load`·`setup.py`는 같은 ninja 빌드로 모이고, 차이는 소스 입력과 빌드 시점이다. JIT 경로는 소스·플래그 해시로 재빌드를 판단하고 빌드 폴더 잠금을 잡는다.
+- `load_inline`·`load`·`setup.py`는 같은 ninja 빌드로 모이고, 차이는 소스 입력 방식과 빌드 시점에 있다. JIT 경로는 소스·플래그 해시로 재빌드를 판단하고 빌드 폴더 잠금을 잡는다.
 - C++ 본문은 `TORCH_CHECK`로 입력을 막고, `AT_DISPATCH_*`로 dtype별 템플릿을 만들고, accessor나 `data_ptr`로 원소를 다룬다.
 - autograd는 파이썬 `autograd.Function`으로 감싸거나 C++ `torch::autograd::Function`으로 붙인다. 어느 쪽이든 `gradcheck`(float64)로 확인한다.
 - CUDA 커널은 nvcc가 있으면 `CUDAExtension`으로 빌드한다. 이 환경처럼 nvcc가 없으면 NVRTC로 런타임 컴파일하고 Driver API로 PyTorch 현재 스트림에 올리는 방법이 동작했다.
 
-커널 하나를 CUDA C++로 직접 쓰는 비용은 크다. 블록 크기, 메모리 접근, reduction을 모두 손으로 맞춰야 한다. 다음 글 [Triton으로 fused softmax 커널 작성]({% post_url 2026-04-09-triton-fused-softmax %})은 같은 fused 커널을 파이썬 문법의 Triton으로 쓴다. 이 글의 연산을 `torch.compile`과 함께 쓰려면 [torch.library로 커스텀 op 등록]({% post_url 2026-07-31-pytorch-torch-library-custom-op %})이 필요하다.
+커널 하나를 CUDA C++로 직접 쓰는 비용은 크다. 블록 크기, 메모리 접근, reduction을 모두 손으로 맞춰야 한다. 다음 글 [Triton으로 fused softmax 커널 작성]({% post_url 2026-04-09-triton-fused-softmax %})에서는 같은 fused 커널을 파이썬 문법의 Triton으로 쓴다. 이 글의 연산을 `torch.compile`과 함께 쓰려면 [torch.library로 커스텀 op 등록]({% post_url 2026-07-31-pytorch-torch-library-custom-op %})이 필요하다.
 
 ## 참고 자료
 

@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `triton.jit`, `tl.program_id`, `tl.arange`, `tl.load`/`tl.store`(mask), `tl.max`/`tl.sum`, `triton.testing.do_bench`
 {: .prompt-tip }
 
-> softmax를 수식 그대로 `x.max()`, `x - max`, `exp`, `sum`, 나눗셈으로 쓰면 결과는 `torch.softmax`와 같다. 그런데 4096×4096 float32 행렬에서 걸리는 시간은 네 배이다. GPU가 계산을 못 해서 느린 것이 아니다. 연산 다섯 개가 각자 행렬 전체를 DRAM에서 읽고 다시 쓰기 때문이다. 이 글은 그 왕복을 한 번으로 줄이는 커널을 Triton으로 직접 쓰고, 어디까지 빨라지며 어디서 막히는지 잰다.
+> softmax를 수식 그대로 `x.max()`, `x - max`, `exp`, `sum`, 나눗셈으로 쓰면 결과는 `torch.softmax`와 같다. 그런데 4096×4096 float32 행렬에서 걸리는 시간은 네 배이다. GPU의 계산이 느려서가 아니라 연산 다섯 개가 각자 행렬 전체를 DRAM에서 읽고 다시 쓰기 때문이다. 이 글에서는 그 왕복을 한 번으로 줄이는 커널을 Triton으로 직접 쓰고 어디까지 빨라지는지, 어디서 막히는지 잰다.
 
 ## 1. 문제 재현: 연산 다섯 개짜리 softmax
 
@@ -57,7 +57,7 @@ triton: CUDA 커널 1개
    softmax_kernel                                                           417.4 us
 ```
 
-naive는 커널 5개에 합계 약 1666µs가 걸린다. 3장에서 만들 Triton 커널(`triton_softmax`)은 한 개로 417µs이다. 눈여겨볼 숫자는 개별 커널 시간이다. 리덕션 커널(max, sum)은 MN을 읽고 M만 써서 약 215µs이고, 원소별 커널(빼기, exp, 나누기)은 MN을 읽고 MN을 써서 약 410µs이다. fused 커널 하나도 MN을 읽고 MN을 쓰므로 원소별 커널 하나와 시간이 같다. 시간이 계산량이 아니라 옮긴 바이트 수를 따라간다는 뜻이다.
+naive는 커널 5개에 합계 약 1666µs가 걸린다. 3장에서 만들 Triton 커널(`triton_softmax`)은 한 개로 417µs이다. 커널별로 보면 리덕션 커널(max, sum)은 MN을 읽고 M만 써서 약 215µs이고, 원소별 커널(빼기, exp, 나누기)은 MN을 읽고 MN을 써서 약 410µs이다. fused 커널 하나도 MN을 읽고 MN을 쓰므로 원소별 커널 하나와 시간이 같다. 시간이 계산량이 아니라 옮긴 바이트 수를 따라간다는 뜻이다.
 
 ### 1.1 메모리 이동량 계산
 
@@ -70,7 +70,7 @@ $$N \gg 1$$이면 약 $$8MN$$ 원소이다. 행 하나를 한 번 읽어 결과�
 ![naive softmax와 fused softmax의 DRAM 이동량 비교](/assets/img/posts/triton-fused-softmax/memory-traffic.webp)
 _그림 1. naive는 연산마다 DRAM에서 읽고 쓴다. fused 커널은 행을 한 번 읽어 중간값을 레지스터에 둔 채 결과만 쓴다. (출처: 직접 작성)_
 
-softmax의 산술 강도(arithmetic intensity)는 원소당 exp 1번과 덧셈·뺄셈·비교·나눗셈 몇 번이다. 4바이트당 FLOP 수가 한 자릿수라서 RTX 3060에서 계산 유닛이 먼저 포화될 일은 없다. 그래서 이 글의 성능 지표는 FLOP/s가 아니라 유효 대역폭(GB/s)이다. 유효 대역폭은 꼭 필요한 이동량 $$2 \cdot M \cdot N \cdot 4$$바이트를 걸린 시간으로 나눈 값으로 정의한다. naive처럼 실제로 더 많이 옮기는 구현은 이 값이 낮게 나온다.
+softmax의 산술 강도(arithmetic intensity)를 따져 보면 연산은 원소당 exp 1번과 덧셈·뺄셈·비교·나눗셈 몇 번이다. 4바이트당 FLOP 수가 한 자릿수라서 RTX 3060에서 계산 유닛이 먼저 포화될 일은 없다. 그래서 이 글에서는 성능을 FLOP/s가 아니라 유효 대역폭(GB/s)으로 나타낸다. 유효 대역폭은 꼭 필요한 이동량 $$2 \cdot M \cdot N \cdot 4$$바이트를 걸린 시간으로 나눈 값으로 정의한다. naive처럼 실제로 더 많이 옮기는 구현은 이 값이 낮게 나온다.
 
 RTX 3060의 이론 대역폭은 Triton이 돌려주는 장치 정보로 계산했다.
 
@@ -87,7 +87,7 @@ print({k: props[k] for k in props})
 
 ## 2. Triton 프로그래밍 모델
 
-CUDA C++에서는 스레드 하나가 할 일을 쓰고, 스레드 블록 안의 협력(shared memory, `__syncthreads`, warp shuffle)을 직접 짠다. Triton은 한 단계 위에서 프로그램(program) 하나가 할 일을 블록 단위 텐서 연산으로 쓴다. 프로그램 하나가 CUDA의 스레드 블록 하나에 대응하고, 블록 안에서 스레드에 일을 나누는 방법과 리덕션의 shared memory 사용은 컴파일러가 정한다(Triton 공식 문서 "Introduction"의 설명).
+CUDA C++에서는 스레드 하나가 할 일을 쓰고, 스레드 블록 안의 협력(shared memory, `__syncthreads`, warp shuffle)을 직접 짠다. Triton에서는 한 단계 위에서 프로그램(program) 하나가 할 일을 블록 단위 텐서 연산으로 쓴다. 프로그램 하나가 CUDA의 스레드 블록 하나에 대응하고, 블록 안에서 스레드에 일을 나누는 방법과 리덕션의 shared memory 사용은 컴파일러가 정한다(Triton 공식 문서 "Introduction"의 설명).
 
 용어를 정리하면 다음과 같다.
 
@@ -147,9 +147,9 @@ def triton_softmax(x, num_warps=None):
     return y
 ```
 
-몇 가지를 짚는다.
+몇 가지 짚고 넘어간다.
 
-- `in_ptr`는 텐서를 넘기면 Triton 런처가 `data_ptr()`로 바꿔 넣는다. 포인터 산술은 원소 단위이다(`float*`에 1을 더하면 4바이트 이동).
+- `in_ptr` 자리에 텐서를 넘기면 Triton 런처가 `data_ptr()`로 바꿔 넣는다. 포인터 산술은 원소 단위이다(`float*`에 1을 더하면 4바이트 이동).
 - 행 시작 위치를 `n_cols`가 아니라 `stride(0)`로 계산한다. 그래야 `base[:, :1000]` 같은 view에서도 맞다. 열 방향은 연속(`stride(1) == 1`)이라고 가정했다. 열 stride가 1이 아닌 입력은 `.contiguous()`로 바꿔 넘겨야 한다.
 - `BLOCK_SIZE`는 `tl.constexpr`이라 값이 바뀔 때마다 새로 컴파일된다. 열 수 781과 1000은 둘 다 1024로 올라가므로 같은 바이너리를 쓴다.
 - `tl.max`와 `tl.sum`의 결과는 스칼라이고, `x - 스칼라`는 블록 전체로 브로드캐스트된다. 중간값 `x`, `num`은 DRAM에 쓰이지 않는다. 행 하나를 프로그램 하나가 맡았기 때문에 행 리덕션을 위해 프로그램 사이에 데이터를 주고받을 필요가 없다.
@@ -236,16 +236,16 @@ N= 16384 w1=  45.0 w2= 247.9 w4= 319.9 w8= 321.1 w16= 321.3 w32= 320.9
 | 8192 | 256 | 287.4 | **320.9** | **320.9** | 320.5 |
 | 16384 | 512 | 45.0 | 319.9 | **321.3** | 320.9 |
 
-해석은 두 방향이다.
+대역폭이 떨어지는 경우는 두 가지이다.
 
 - warp가 너무 적으면 스레드 하나가 블록의 원소를 너무 많이 맡는다. N=16384에서 warp 1개(스레드 32개)이면 스레드당 512개 float을 들고 있어야 한다. SM의 레지스터는 65536개이고 스레드당 최대 255개라서 넘치는 값은 로컬 메모리로 밀려난다(register spill). 로컬 메모리는 DRAM에 있으므로 2MN 이동이라는 전제가 깨지고 대역폭이 45GB/s로 떨어진다.
-- warp가 너무 많으면 블록이 작은데 스레드만 많다. N=1024, w=32이면 스레드 1024개가 원소 1개씩 맡는다. 리덕션의 warp 간 단계가 길어지고, 스레드 1024개짜리 프로그램은 SM 하나(최대 1536 스레드)에 하나밖에 못 올라가 점유율(occupancy)이 떨어진다. 대역폭이 137.7GB/s로 반 아래가 된다.
+- warp가 너무 많으면 블록이 작은데 스레드만 많다. N=1024, w=32이면 스레드 1024개가 원소 1개씩 맡는다. 리덕션의 warp 간 단계가 길어지고, 스레드 1024개짜리 프로그램은 SM 하나(최대 1536 스레드)에 하나밖에 못 올라가 점유율(occupancy)이 떨어진다. 대역폭은 절반에도 못 미치는 137.7GB/s이다.
 
 그 사이 넓은 구간은 거의 평평하다. 이 커널은 원소당 일이 적어서 "스레드당 원소 4~64개" 정도면 어떤 warp 수든 대역폭 천장에 닿는다. `pick_num_warps` 규칙(1024→4, 8192→16)은 평평한 구간 안에 있다. 다른 GPU에서는 평평한 구간의 위치가 다를 수 있으므로, 실제로는 `triton.autotune`에 후보 몇 개를 주고 고르게 하는 편이 안전하다.
 
 ## 5. 측정: 열 수별 유효 대역폭
 
-다섯 가지 구현을 행 수 4096, float32에서 열 수를 256부터 16384까지 바꿔 쟀다(`bench.py`, 측정 조건은 4장과 같다). `torch.compile`은 열 수마다 `torch._dynamo.reset()` 뒤 `dynamic=False`로 새로 컴파일했다. 처음에는 하나의 컴파일 함수를 모든 크기에 썼는데, 크기가 바뀔 때마다 재컴파일하다가 `recompile_limit (8)`에 걸려 N=12288부터 eager로 돌아가 버렸다. 재컴파일 한도는 [torch.compile 내부]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 다룬다.
+다섯 가지 구현을 행 수 4096, float32에서 열 수를 256부터 16384까지 바꿔 쟀다(`bench.py`, 측정 조건은 4장과 같다). `torch.compile`은 열 수마다 `torch._dynamo.reset()` 뒤 `dynamic=False`로 새로 컴파일했다. 처음에는 컴파일 함수 하나를 모든 크기에 썼는데, 크기가 바뀔 때마다 재컴파일하다가 `recompile_limit (8)`에 걸려 N=12288부터 eager로 돌아가 버렸다. 재컴파일 한도는 [torch.compile 내부]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 다룬다.
 
 ```python
 fns = {"naive": naive_softmax, "torch.softmax": lambda x: torch.softmax(x, 1),
@@ -292,11 +292,11 @@ _그림 3. 행 수 4096, float32. fused 커널은 N=2048 이상에서 약 320GB/
 
 결과를 정리한다.
 
-- naive와 fused의 비율은 N=4096에서 318.0 / 78.9 = 4.0배이다. 1.1절의 이동량 계산(8MN 대 2MN)과 맞는다. naive의 "유효 대역폭" 80GB/s는 실제로 옮긴 양으로 환산하면 약 4배인 320GB/s이다. naive 역시 커널 하나하나는 대역폭 천장에서 돌고 있고, 옮기는 양이 많을 뿐이다.
+- naive와 fused의 비율은 N=4096에서 318.0 / 78.9 = 4.0배이다. 1.1절의 이동량 계산(8MN 대 2MN)과 맞는다. naive의 "유효 대역폭" 80GB/s는 실제로 옮긴 양으로 환산하면 약 4배인 320GB/s이다. naive도 커널 하나하나는 대역폭 천장에서 돈다. 옮기는 양이 많을 뿐이다.
 - fused 커널은 이론 대역폭의 89%에서 멈춘다. 같은 GPU에서 다른 구현(`torch.compile`)도 같은 값에서 멈추므로, 이 근처가 이 카드에서 읽기·쓰기 스트림이 낼 수 있는 실효 상한으로 보인다. DRAM 리프레시, 읽기·쓰기 전환 비용 등으로 실효 대역폭은 보통 이론값보다 낮다.
 - N=256, 512에서는 모두 천장보다 낮다. 행이 1KB이면 프로그램 하나가 할 일이 적어서 프로그램 시작·종료 비용과 리덕션의 동기화가 상대적으로 커진다. 행 여러 개를 한 프로그램이 처리하면(2차원 블록) 나아질 여지가 있다. Inductor의 `XBLOCK`이 그 역할을 한다(7장).
 - `torch.softmax`는 N=12288 이상에서 떨어진다. PyTorch의 CUDA softmax(`aten/src/ATen/native/cuda/SoftMax.cu`)는 열 수가 1024 이하이면 warp 하나가 행 하나를 레지스터에 두는 persistent 경로를 쓴다(`ATen/native/cuda/PersistentSoftmax.cuh`의 `dispatch_softmax_forward`, 주석과 assert에 "element_count <= 1024"가 있다). 그보다 긴 행은 스레드 블록이 행을 맡는 다른 경로로 간다. 글쓴이는 이 경로가 긴 행에서 입력을 여러 번 읽고, 그 읽기가 L2 캐시(RTX 3060은 3MB)를 벗어나면서 이동량이 늘어난 것으로 해석했다. 커널별 DRAM 바이트를 직접 잰 것은 아니다(Nsight Compute가 이 환경에 없다).
-- 측정은 다른 프로그램(화면 출력)과 GPU를 같이 쓰는 상태에서 했다. 같은 스크립트를 두 번 돌렸을 때 `torch.compile` N=256이 274.2와 165.3, `torch.softmax` N=8192가 237.8과 316.6으로 크게 달랐다. 이렇게 한 지점만 튀는 값은 한 번의 측정으로 결론을 내지 않는다. Triton fused 커널의 값은 두 번 모두 1GB/s 안쪽으로 같았다.
+- 측정은 다른 프로그램(화면 출력)과 GPU를 같이 쓰는 상태에서 했다. 같은 스크립트를 두 번 돌렸을 때 `torch.compile` N=256이 274.2와 165.3, `torch.softmax` N=8192가 237.8과 316.6으로 크게 달랐다. 이렇게 한 지점만 튀는 값은 한 번만 재고 결론을 내지 않는다. Triton fused 커널의 값은 두 번의 차이가 1GB/s 안쪽이었다.
 
 ## 6. 한계: 행이 SRAM보다 길 때
 
@@ -325,7 +325,7 @@ M=256 N=131072 {'torch.softmax': 163.1, 'triton(1블록)': 65.5, 'online': 216.3
 
 warp 16개(스레드 512개)로 N=131072 행을 들면 스레드당 256개 float이다. 스레드당 레지스터 상한 255개를 넘으므로 spill이 일어나고 65.5GB/s로 떨어진다. 컴파일 자체는 성공하고 결과도 맞기 때문에 성능 저하가 오류로 드러나지 않는다.
 
-해결책은 행을 타일로 잘라 여러 번 도는 것이다. 단순하게 짜면 최댓값을 구하는 패스, 합을 구하는 패스, 출력 패스로 입력을 세 번 읽는다. online softmax(Milakov & Gimelshein, 2018)는 최댓값과 합을 한 패스에서 같이 구한다. 타일을 볼 때마다 지금까지의 최댓값 $$m$$이 $$m'$$으로 바뀌면, 지금까지의 합 $$d$$를 $$e^{m - m'}$$만큼 줄여 새 기준에 맞춘다.
+이럴 때는 행을 타일로 잘라 여러 번 돈다. 단순하게 짜면 최댓값을 구하는 패스, 합을 구하는 패스, 출력 패스로 입력을 세 번 읽는다. online softmax(Milakov & Gimelshein, 2018)는 최댓값과 합을 한 패스에서 같이 구한다. 타일을 볼 때마다 지금까지의 최댓값 $$m$$이 $$m'$$으로 바뀌면, 지금까지의 합 $$d$$를 $$e^{m - m'}$$만큼 줄여 새 기준에 맞춘다.
 
 $$m' = \max(m, x_j), \qquad d' = d \cdot e^{m - m'} + e^{x_j - m'}$$
 
@@ -415,7 +415,7 @@ def triton_per_fused__softmax_exp_prepare_softmax_online_sub_0(in_ptr0, out_ptr2
 - 이름의 `per`는 persistent reduction이다. 리덕션 차원 전체(`R0_BLOCK = 1024`)를 한 번에 올린다. 3장 커널과 같은 방식이다.
 - 블록이 2차원 `[XBLOCK, R0_BLOCK]`이다. 프로그램 하나가 행 `XBLOCK`개를 맡을 수 있고, `XBLOCK`은 autotune으로 정한다. 행이 짧을 때 프로그램당 일을 늘리는 장치이다.
 - 크기를 상수로 박고 mask를 `None`으로 둔다. `dynamic=False`로 컴파일해 1024가 2의 거듭제곱인 것을 알기 때문이다. 3장 커널은 mask를 항상 계산한다.
-- `exp(x - max)`를 두 번 계산한다(`tmp7`, `tmp12`). 레지스터에 `exp` 결과를 들고 있는 대신 다시 계산하는 쪽을 택한 것이다. 메모리 대역폭에 묶인 커널에서는 계산을 한 번 더 해도 시간이 거의 늘지 않는다.
+- `exp(x - max)`를 두 번 계산한다(`tmp7`, `tmp12`). 레지스터에 `exp` 결과를 들고 있는 대신 다시 계산하는 쪽을 택했다. 메모리 대역폭에 묶인 커널에서는 계산을 한 번 더 해도 시간이 거의 늘지 않는다.
 
 N=16384에서는 이름이 `triton_red_...`로 바뀌고 리덕션이 루프가 된다(`inductor_16384.py`의 일부).
 
@@ -446,13 +446,13 @@ N=16384에서는 이름이 `triton_red_...`로 바뀌고 리덕션이 루프가 
         tl.store(out_ptr2 + (r0_1 + 16384*x0), tmp7, r0_mask)
 ```
 
-6장에서 손으로 쓴 online softmax와 같은 2패스 구조이다. 커널 이름의 `prepare_softmax_online`이 그 표시이다. 몇 가지가 더 있다.
+6장에서 손으로 쓴 online softmax와 같은 2패스 구조이다. 커널 이름의 `prepare_softmax_online`이 그 표시이다. 볼 점이 몇 가지 더 있다.
 
 - 막힌 칸은 `tl.where(r0_mask, 새 값, 이전 값)`으로 갱신을 건너뛴다. 6.1절의 `nan` 문제를 mask로 막는 방식이다. `torch/_inductor/runtime/triton_helpers.py`의 `online_softmax_combine`도 `out_max == float("-inf")`인 칸에서 배율을 1로 둔다.
-- 1차 패스 load는 `eviction_policy='evict_last'`, 2차 패스는 `'evict_first'`이다. 1차 패스에서 읽은 행을 L2에 오래 남기라고 힌트를 주고, 2차 패스에서 그 행을 L2에서 다시 읽기를 기대하는 것이다. 행 하나가 64KB(16384×4바이트)이고 동시에 도는 프로그램이 수십 개이면 L2 3MB 안에 들어갈 수 있다.
-- 5장 측정에서 `torch.compile`은 N=16384에서 318.8GB/s로 3장의 1블록 커널(319.3)과 같았다. 2패스인데도 2MN 기준으로 천장에 닿았으므로, 두 번째 읽기가 대부분 L2에서 처리된 것으로 보인다. 6장의 손 커널(타일 4096, `eviction_policy` 없음)이 215GB/s에 머문 것과 대비된다.
+- 1차 패스 load는 `eviction_policy='evict_last'`, 2차 패스는 `'evict_first'`이다. 1차 패스에서 읽은 행을 L2에 오래 남기라는 힌트를 주고, 2차 패스가 그 행을 L2에서 다시 읽기를 기대한다. 행 하나가 64KB(16384×4바이트)이고 동시에 도는 프로그램이 수십 개이면 L2 3MB 안에 들어갈 수 있다.
+- 5장 측정에서 `torch.compile`은 N=16384에서 318.8GB/s로 3장의 1블록 커널(319.3)과 같았다. 2패스인데도 2MN 기준으로 천장에 닿았으므로, 두 번째 읽기가 대부분 L2에서 처리된 것으로 보인다. 6장에서 손으로 쓴 커널(타일 4096, `eviction_policy` 없음)이 215GB/s에 머문 것과 대비된다.
 
-Inductor가 persistent와 loop 리덕션을 고르는 기준은 `torch/_inductor/choices.py`의 `should_use_persistent_reduction`에 있다. PyTorch 2.11 기준으로 안쪽 차원 리덕션(`ReductionHint.INNER`)은 리덕션 크기 1024가 문턱이다. 그래서 N=1024는 `per`, N=16384는 `red` 커널이 되었다. 손으로 쓴 커널은 이 선택과 `XBLOCK`, `num_warps`, eviction 힌트를 직접 정해야 한다. 같은 연산이라면 `torch.compile`이 이 글의 손 커널과 같은 대역폭을 내므로, Triton을 직접 쓸 이유는 Inductor가 합치지 못하는 연산(커스텀 마스킹, 양자화된 입력, 특수한 리덕션)을 만들 때로 좁혀진다.
+Inductor가 persistent와 loop 리덕션을 고르는 기준은 `torch/_inductor/choices.py`의 `should_use_persistent_reduction`에 있다. PyTorch 2.11 기준으로 안쪽 차원 리덕션(`ReductionHint.INNER`)은 리덕션 크기 1024가 문턱이다. 그래서 N=1024는 `per`, N=16384는 `red` 커널이 되었다. 손으로 쓴 커널은 이 선택과 `XBLOCK`, `num_warps`, eviction 힌트를 직접 정해야 한다. 같은 연산이라면 `torch.compile`이 이 글에서 손으로 쓴 커널과 같은 대역폭을 내므로, Triton을 직접 쓸 이유는 Inductor가 합치지 못하는 연산(커스텀 마스킹, 양자화된 입력, 특수한 리덕션)을 만들 때로 좁혀진다.
 
 ## 8. 함정과 체크리스트
 
@@ -460,7 +460,7 @@ Inductor가 persistent와 loop 리덕션을 고르는 기준은 `torch/_inductor
 - **mask의 `other` 값은 연산에 맞게**: 최댓값 리덕션이면 `-inf`, 합 리덕션이면 `0`이다. softmax는 `-inf`가 둘 다 만족한다. 잘못 고르면 막힌 칸이 결과에 섞인다.
 - **`-inf - (-inf) = nan`**: online 방식의 누산기를 `-inf`로 초기화하면 전부 막힌 칸에서 `nan`이 난다. 유한한 큰 음수로 초기화하거나 `tl.where`로 막는다. 행 길이가 타일의 배수인 입력만으로 시험하면 이 버그가 숨는다.
 - **stride를 커널에 넘긴다**: 행 시작을 `row * n_cols`로 계산하면 슬라이스한 view에서 틀린다. 열 stride가 1이 아닌 입력은 미리 `.contiguous()`로 바꾼다.
-- **`num_warps`는 스레드당 원소 수로 생각한다**: 블록 크기 / (32 × `num_warps`)가 너무 크면 register spill(4장 N=16384, w=1: 45GB/s), 너무 작으면 점유율 저하(N=1024, w=32: 137.7GB/s)이다.
+- **`num_warps`는 스레드당 원소 수로 생각한다**: 블록 크기 / (32 × `num_warps`)가 너무 크면 register spill이 일어나고(4장 N=16384, w=1: 45GB/s), 너무 작으면 점유율이 떨어진다(N=1024, w=32: 137.7GB/s).
 - **행이 길면 1블록 방식이 조용히 느려진다**: 결과는 맞고 오류도 없다. 행 길이 상한을 정해 두고, 넘으면 online 커널로 분기한다.
 - **`constexpr` 값마다 재컴파일**: 열 수가 다양한 입력에서 `BLOCK_SIZE` 종류만큼 컴파일이 일어난다. 첫 호출이 느린 것은 컴파일 때문이다. `torch.compile`도 크기마다 재컴파일하다가 `recompile_limit`에 걸리면 eager로 돌아간다(5장).
 - **측정은 `do_bench`나 `torch.cuda.Event`로**: Triton 커널 런치도 비동기이다. 파이썬 시계로 재면 런치 시간만 잰다([CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})).
@@ -469,11 +469,11 @@ Inductor가 persistent와 loop 리덕션을 고르는 기준은 `torch/_inductor
 
 ## 9. 정리
 
-- naive softmax는 연산 다섯 개가 각자 DRAM을 왕복해 $$8MN$$ 원소를 옮긴다. fused 커널은 $$2MN$$이다. RTX 3060에서 측정한 속도 차이는 4.0배로 이동량 비율과 같다.
+- naive softmax는 연산 다섯 개가 각자 DRAM을 왕복해 $$8MN$$ 원소를 옮긴다. fused 커널은 $$2MN$$을 옮긴다. RTX 3060에서 측정한 속도 차이는 4.0배로 이동량 비율과 같다.
 - Triton에서는 행 하나를 프로그램 하나에 주고, `tl.arange` + mask로 블록을 만들고, `tl.max`·`tl.sum`으로 블록 리덕션을 쓴다. 커널 본문은 열 줄 남짓이다.
 - 이 커널은 N=2048~16384에서 315~320GB/s, 이론 대역폭 360GB/s의 89%를 냈다. `torch.compile`도 같은 값에 닿았다.
 - 행이 레지스터에 들어가지 않을 만큼 길면(N=131072) 1블록 방식은 65.5GB/s로 떨어진다. online softmax는 최댓값과 합을 한 패스에서 구해 3MN 이동으로 버틴다. 같은 아이디어가 FlashAttention의 바탕이다.
-- Inductor는 같은 softmax에 대해 짧은 행은 persistent reduction, 긴 행은 online 2패스 루프를 만든다. 막힌 칸을 `tl.where`로 처리하고, L2 eviction 힌트로 두 번째 읽기를 캐시에서 받는다.
+- Inductor는 같은 softmax라도 짧은 행에는 persistent reduction, 긴 행에는 online 2패스 루프를 만든다. 막힌 칸을 `tl.where`로 처리하고, L2 eviction 힌트로 두 번째 읽기를 캐시에서 받는다.
 
 다음 글은 `torch.add` 한 줄이 CPU·CUDA 커널, autograd, autocast를 어떻게 거쳐 가는지 다루는 [PyTorch Dispatcher 구조]({% post_url 2026-06-17-pytorch-dispatcher %})이다.
 
