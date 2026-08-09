@@ -14,7 +14,7 @@ math: true
 
 > WGAN-GP 논문대로 gradient penalty 항을 loss에 더했는데 학습 곡선이 penalty가 없을 때와 똑같았다. 오류도 경고도 없었다. 원인은 `torch.autograd.grad` 호출에 `create_graph=True`를 빠뜨린 한 줄이었다. penalty 값은 제대로 계산되고 로그에도 찍히지만, 그 값이 critic 파라미터로 이어지는 그래프가 없어서 gradient가 0으로 더해진다. 기울기의 기울기가 필요한 코드는 이렇게 조용히 틀리기 쉽다.
 
-이 글은 gradient를 다시 미분하는 고차 미분(higher-order gradient)을 다룬다. 먼저 `create_graph=True`가 autograd 엔진 안에서 무엇을 바꾸는지 확인한다. 그다음 Hessian-vector product, WGAN-GP의 gradient penalty, MAML의 inner loop를 차례로 구현하고 해석해와 대조한다. 마지막으로 2차 미분의 시간·메모리 비용을 재고, double backward를 지원하지 않는 연산이 어떤 식으로 실패하는지 본다.
+이 글은 gradient를 다시 미분하는 고차 미분(higher-order gradient)을 다룬다. 먼저 `create_graph=True`가 autograd 엔진 안에서 무엇을 바꾸는지 확인한다. 그다음 Hessian-vector product, WGAN-GP의 gradient penalty, MAML의 inner loop를 차례로 구현하고 해석해와 대조한다. 마지막으로 2차 미분의 시간·메모리 비용을 재고 double backward를 지원하지 않는 연산이 어떤 식으로 실패하는지 본다.
 
 ## 1. backward()와 autograd.grad(), create_graph, retain_graph
 
@@ -81,7 +81,7 @@ d3y/dx3 = 6.0 (해석해 6)
 
 ### 1.3 retain_graph의 기본값
 
-`retain_graph`의 기본값은 `create_graph`의 값을 따른다(`torch/autograd/__init__.py`의 `grad`에서 `retain_graph is None`이면 `create_graph`로 채운다). 그래서 `create_graph=False`로 한 번 미분하면 그래프의 저장 텐서가 해제되고, 같은 그래프를 다시 미분하면 오류가 난다.
+`retain_graph`의 기본값은 `create_graph`의 값을 따른다(`torch/autograd/__init__.py`의 `grad`에서 `retain_graph is None`이면 `create_graph`로 채운다). 그래서 `create_graph=False`로 한 번 미분하면 그래프의 저장 텐서가 해제되고 같은 그래프를 다시 미분하면 오류가 난다.
 
 ```python
 y = x ** 3
@@ -96,13 +96,13 @@ except RuntimeError as e:
 두 번째 grad: Trying to backward through the graph a second time (or directly access saved tensors after ...
 ```
 
-`create_graph=True`이면 `retain_graph`도 `True`가 된다. 2차 미분은 1차 backward가 쓴 forward 그래프의 저장 텐서를 다시 읽어야 하므로 이 기본값은 자연스럽다. 반대로 `retain_graph=True`만 주고 `create_graph=False`로 두면 그래프는 남지만 gradient는 여전히 상수이다. 두 인자는 역할이 다르다. `retain_graph`는 "기존 그래프를 지우지 않는다"이고, `create_graph`는 "backward 계산을 새 그래프로 기록한다"이다.
+`create_graph=True`이면 `retain_graph`도 `True`가 된다. 2차 미분은 1차 backward가 쓴 forward 그래프의 저장 텐서를 다시 읽어야 하므로 이 기본값은 자연스럽다. 반대로 `retain_graph=True`만 주고 `create_graph=False`로 두면 그래프는 남지만 gradient는 여전히 상수이다. 두 인자는 역할이 다르다. `retain_graph`는 "기존 그래프를 지우지 않는다"는 뜻이고, `create_graph`는 "backward 계산을 새 그래프로 기록한다"는 뜻이다.
 
 ### 1.4 backward 계산이 새 그래프가 되는 과정
 
-`create_graph=True`의 효과는 엔진이 backward 노드를 실행하는 동안 grad 모드를 켜 두는 것이다. `torch/csrc/autograd/engine.cpp`의 `GraphTask` 생성자는 `grad_mode` 인자를 받아 `thread_locals_.set_grad_mode(grad_mode)`로 스레드 로컬 상태에 넣고, `Engine::execute`가 이 인자에 `create_graph`를 넘긴다. grad 모드가 켜진 상태에서 `SinBackward0` 같은 노드가 `cos(x) * grad_output`을 계산하면, 그 곱셈과 cos가 일반 순전파처럼 그래프에 기록된다.
+`create_graph=True`를 주면 엔진은 grad 모드를 켜 둔 채 backward 노드를 실행한다. `torch/csrc/autograd/engine.cpp`의 `GraphTask` 생성자는 `grad_mode` 인자를 받아 `thread_locals_.set_grad_mode(grad_mode)`로 스레드 로컬 상태에 넣고, `Engine::execute`가 이 인자에 `create_graph`를 넘긴다. grad 모드가 켜진 상태에서 `SinBackward0` 같은 노드가 `cos(x) * grad_output`을 계산하면, 그 곱셈과 cos가 일반 순전파처럼 그래프에 기록된다.
 
-[계산 그래프 글]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})에서 쓴 방법으로 `grad_fn`을 따라가면 확인할 수 있다. 아래 `walk`는 `next_functions`를 재귀로 따라가며, 이미 출력한 노드는 다시 적지 않는다.
+[계산 그래프 글]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})에서 쓴 방법으로 `grad_fn`을 따라가면 확인할 수 있다. 아래 `walk`는 `next_functions`를 재귀로 따라가며 이미 출력한 노드는 다시 적지 않는다.
 
 ```python
 def walk(fn, depth=0, seen=None):
@@ -148,13 +148,13 @@ forward 그래프에는 `MulBackward0`과 `SinBackward0`뿐이다. `dy/dx`의 �
 ![create_graph 유무에 따른 그래프](/assets/img/posts/pytorch-higher-order-gradients/create-graph.webp)
 _그림 1. create_graph=False이면 backward가 grad 모드를 끈 채 돌아 결과가 상수가 된다. create_graph=True이면 backward의 연산이 새 그래프(녹색)로 기록되고 원래 leaf에 연결된다. (출처: 직접 작성)_
 
-이 구조에서 비용의 출처도 보인다. 2차 미분을 하려면 forward 그래프와 그 저장 텐서, backward가 새로 만든 그래프와 그 저장 텐서를 모두 붙잡고 있어야 한다. 메모리는 대략 forward 한 번 분량이 더 늘고, 2차 backward는 이 두 그래프를 모두 거슬러 올라간다.
+이 구조를 보면 비용이 어디서 나오는지도 알 수 있다. 2차 미분을 하려면 forward 그래프와 그 저장 텐서, backward가 새로 만든 그래프와 그 저장 텐서를 모두 붙잡고 있어야 한다. 메모리는 대략 forward 한 번 분량이 더 늘고, 2차 backward는 이 두 그래프를 모두 거슬러 올라간다.
 
 ## 2. Hessian-vector product
 
 ### 2.1 Hessian을 만들지 않고 곱만 구하기
 
-파라미터가 $$n$$개이면 Hessian $$H = \nabla^2 f$$는 $$n \times n$$ 행렬이다. 파라미터 100만 개짜리 모델이면 float32로 4 TB이다. 그래서 Newton 방법, 곡률 분석, influence function 같은 응용은 Hessian 전체 대신 벡터와의 곱 $$Hv$$만 쓴다. 이 곱은 Pearlmutter(1994)의 관찰대로 gradient와 $$v$$의 내적을 한 번 더 미분하면 나온다.
+파라미터가 $$n$$개이면 Hessian $$H = \nabla^2 f$$는 $$n \times n$$ 행렬이다. 파라미터 100만 개짜리 모델이면 float32로 4 TB이다. 그래서 Newton 방법, 곡률 분석, influence function 같은 응용은 Hessian 전체 대신 벡터를 곱한 $$Hv$$만 쓴다. 이 곱은 Pearlmutter(1994)의 관찰대로 gradient와 $$v$$의 내적을 한 번 더 미분하면 나온다.
 
 $$
 Hv = \nabla_x \left( \nabla_x f(x)^\top v \right)
@@ -162,7 +162,7 @@ $$
 
 $$v$$는 상수이므로 괄호 안은 스칼라이고, 이 스칼라의 gradient는 backward 한 번이면 된다. 1차 gradient를 `create_graph=True`로 구해 두어야 괄호 안을 다시 미분할 수 있다.
 
-해석해를 아는 함수로 확인한다. $$f(x) = \tfrac{1}{2} x^\top A x + \tfrac{1}{4}\sum_i x_i^4$$의 Hessian은 $$H = A + \mathrm{diag}(3x^2)$$이다. 세 방법을 비교한다. (1) 위 식대로 double backward, (2) `torch.func`의 forward-over-reverse(`jvp(grad(f))`), (3) `torch.func.hessian`으로 전체 행렬을 만든 뒤 곱하기이다.
+해석해를 아는 함수로 확인한다. $$f(x) = \tfrac{1}{2} x^\top A x + \tfrac{1}{4}\sum_i x_i^4$$의 Hessian은 $$H = A + \mathrm{diag}(3x^2)$$이다. 세 방법을 비교한다. (1) 위 식대로 double backward를 하는 방법, (2) `torch.func`의 forward-over-reverse(`jvp(grad(f))`)를 쓰는 방법, (3) `torch.func.hessian`으로 전체 행렬을 만든 뒤 곱하는 방법이다.
 
 ```python
 from torch.func import grad, jvp, hessian
@@ -204,11 +204,11 @@ hessian(f) @ v   max|err| = 2.49e-14
 Hessian 크기: (500, 500) 1.9 MiB (float64)
 ```
 
-세 방법 모두 float64 반올림 수준에서 해석해와 같다. $$n = 500$$에서는 Hessian이 1.9 MiB라 전체를 만들어도 되지만, 메모리는 $$n^2$$으로 늘어난다. `torch.func.hessian`은 내부에서 `jacfwd(jacrev(f))`를 쓰므로 $$n$$번의 JVP에 해당하는 계산을 한다. 이 변환들은 [torch.func 글]({% post_url 2025-05-09-pytorch-torch-func-vmap %})에서 자세히 다룬다.
+세 방법 모두 float64 반올림 수준에서 해석해와 같다. $$n = 500$$에서는 Hessian이 1.9 MiB라 전체를 만들어도 되지만, 메모리는 $$n^2$$으로 늘어난다. `torch.func.hessian`은 내부에서 `jacfwd(jacrev(f))`를 쓰므로 JVP $$n$$번에 해당하는 계산을 한다. 이 변환들은 [torch.func 글]({% post_url 2025-05-09-pytorch-torch-func-vmap %})에서 자세히 다룬다.
 
 ### 2.2 HVP의 비용: gradient 한 번의 몇 배인가
 
-MLP(512→1024→1024→1024→10, Tanh, 파라미터 263만 개)에서 배치 256으로 cross-entropy loss의 gradient만 구하는 시간과 파라미터 전체에 대한 HVP 시간을 쟀다. double backward 버전은 1차 gradient와 무작위 벡터 $$v$$의 내적을 다시 미분하고, `jvp(grad)` 버전은 `functional_call`로 모듈을 함수로 바꿔 `torch.func.jvp`에 넣는다. 측정 코드의 핵심은 다음과 같다(모델·데이터 준비는 생략).
+MLP(512→1024→1024→1024→10, Tanh, 파라미터 263만 개)에서 배치 256으로 cross-entropy loss의 gradient만 구하는 시간과 파라미터 전체에 대한 HVP 시간을 쟀다. double backward 버전은 1차 gradient와 무작위 벡터 $$v$$의 내적을 다시 미분하고, `jvp(grad)` 버전은 `functional_call`로 모듈을 함수로 바꿔 `torch.func.jvp`에 넣는다. 측정하는 함수만 옮기면 다음과 같다(모델·데이터 준비는 생략).
 
 ```python
 def only_grad():
@@ -227,7 +227,7 @@ def hvp_fwd_over_rev():
     return jvp(grad(loss_fn), (params,), (vec,))[1]
 ```
 
-각 함수를 5번 워밍업한 뒤, peak 메모리는 `torch.cuda.max_memory_allocated()`에서 호출 직전 할당량을 뺀 값으로 쟀다. 시간은 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`의 중앙값이다. float32이고 실험실 잠금 모드로 돌렸다.
+각 함수를 5번 워밍업한 뒤 쟀다. peak 메모리는 `torch.cuda.max_memory_allocated()`에서 호출 직전 할당량을 뺀 값이고, 시간은 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`의 중앙값이다. float32이고 다른 GPU 작업 없이 돌렸다.
 
 ```text
 파라미터 수: 2634762
@@ -243,7 +243,7 @@ HVP: jvp(grad)            6.01 ms  (x4.43)  추가 peak    42.1 MiB
 | HVP: double backward | 4.81 | 3.55배 | 31.1 |
 | HVP: `jvp(grad)` | 6.01 | 4.43배 | 42.1 |
 
-HVP는 gradient의 약 3.5배 시간과 약 3배 메모리가 들었다. 비용이 파라미터 수의 제곱이 아니라 gradient의 상수배라는 점이 HVP를 쓰는 이유이다. 이 모델과 크기에서는 double backward가 `jvp(grad)`보다 빠르고 메모리도 적게 썼다. `torch.func.hessian`의 docstring은 forward-over-reverse(`jacfwd(jacrev(f))`)를 "성능이 좋은 기본값"으로 소개하지만(`torch/_functorch/eager_transforms.py`), HVP 하나를 구하는 이 측정에서는 reverse-over-reverse인 double backward가 앞섰다. 모델 구조와 크기에 따라 순위가 바뀔 수 있으므로 쓰려는 모델에서 직접 재는 편이 안전하다.
+HVP에는 gradient의 약 3.5배 시간과 약 3배 메모리가 들었다. 비용이 파라미터 수의 제곱이 아니라 gradient의 상수배이기 때문에 HVP를 쓴다. 이 모델과 크기에서는 double backward가 `jvp(grad)`보다 빠르고 메모리도 적게 썼다. `torch.func.hessian`의 docstring은 forward-over-reverse(`jacfwd(jacrev(f))`)를 "성능이 좋은 기본값"으로 소개하지만(`torch/_functorch/eager_transforms.py`), HVP 하나를 구하는 이 측정에서는 reverse-over-reverse인 double backward가 앞섰다. 모델 구조와 크기에 따라 순위가 바뀔 수 있으므로 쓰려는 모델에서 직접 재는 편이 안전하다.
 
 ## 3. WGAN-GP의 gradient penalty
 
@@ -255,7 +255,7 @@ $$
 L = \mathbb{E}[D(\tilde{x})] - \mathbb{E}[D(x)] + \lambda\, \mathbb{E}_{\hat{x}}\left[ \left( \lVert \nabla_{\hat{x}} D(\hat{x}) \rVert_2 - 1 \right)^2 \right]
 $$
 
-penalty 항에는 입력 $$\hat{x}$$에 대한 gradient가 들어 있고, 학습은 이 항을 critic 파라미터 $$\theta$$로 미분한다. 즉 $$\nabla_\theta \lVert \nabla_{\hat{x}} D \rVert$$를 구해야 하고, 이것은 입력과 파라미터에 대한 혼합 2차 미분이다. 구현은 다음과 같다.
+penalty 항에는 입력 $$\hat{x}$$에 대한 gradient가 들어 있고, 학습은 이 항을 critic 파라미터 $$\theta$$로 미분한다. 즉 $$\nabla_\theta \lVert \nabla_{\hat{x}} D \rVert$$를 구해야 하는데, 이는 입력과 파라미터에 대한 혼합 2차 미분이다. 구현은 다음과 같다.
 
 ```python
 def gradient_penalty(critic, real, fake, create_graph):
@@ -270,7 +270,7 @@ def gradient_penalty(critic, real, fake, create_graph):
 
 ### 3.2 create_graph를 빠뜨리면
 
-도입에서 말한 버그를 재현한다. 2→64→64→1 Tanh MLP critic에서 같은 `eps`로 세 경우의 파라미터 gradient를 비교한다. 비교 코드의 핵심은 다음과 같다(데이터 준비는 생략).
+도입에서 말한 버그를 재현한다. 2→64→64→1 Tanh MLP critic에서 같은 `eps`로 세 경우의 파라미터 gradient를 비교한다. 비교하는 부분만 옮기면 다음과 같다(데이터 준비는 생략).
 
 ```python
 def critic_grads(lam, create_graph):
@@ -301,11 +301,11 @@ GP 없음 vs create_graph=False 차이: 0.0
 GP 없음 vs create_graph=True  차이: 4.914583206176758
 ```
 
-`create_graph=False`일 때 penalty 값은 0.7737로 정상 계산된다. 하지만 `requires_grad=False`인 상수라서 loss에 더해도 파라미터 gradient가 penalty가 없을 때와 정확히 같다(차이 0.0). `loss.backward()`는 loss 쪽에 그래프가 있으므로 오류를 내지 않는다. 학습 루프에서 penalty 값을 로그로 찍어 보면 숫자가 나오기 때문에 버그를 알아채기 어렵다. 이런 버그는 `assert gp.requires_grad`를 한 줄 넣어 두면 잡힌다.
+`create_graph=False`일 때 penalty 값은 0.7737로 정상 계산된다. 하지만 `requires_grad=False`인 상수라서 loss에 더해도 파라미터 gradient가 penalty가 없을 때와 정확히 같다(차이 0.0). `loss.backward()`는 loss 쪽에 그래프가 있으므로 오류를 내지 않는다. 학습 루프에서 penalty 값을 로그로 찍어 봐도 숫자가 나오기 때문에 버그를 알아채기 어렵다. 이런 버그는 `assert gp.requires_grad`를 한 줄 넣어 두면 잡힌다.
 
 ### 3.3 penalty가 gradient norm을 1로 묶는 모습
 
-critic만 학습해 효과를 확인한다. 진짜 분포는 반지름 2인 원 위의 가우시안 8개, 가짜 분포는 고정된 $$\mathcal{N}(0, 0.5^2 I)$$이다. critic은 2→128→128→1 ReLU MLP, Adam(lr $$10^{-4}$$, betas (0.5, 0.9)), 배치 256으로 2000번 갱신했다. 매 갱신에서 보간점의 gradient norm을 기록했다.
+critic만 학습해 효과를 확인한다. 진짜 분포는 반지름 2인 원 위의 가우시안 8개, 가짜 분포는 고정된 $$\mathcal{N}(0, 0.5^2 I)$$이다. critic은 2→128→128→1 ReLU MLP이고, Adam(lr $$10^{-4}$$, betas (0.5, 0.9))과 배치 256으로 2000번 갱신했다. 갱신할 때마다 보간점의 gradient norm을 기록했다.
 
 ```python
 for it in range(steps + 1):
@@ -335,7 +335,7 @@ lambda=10.0 it= 2000 |grad|=1.071±0.030  W_est=1.487
 ![gradient penalty 유무에 따른 critic의 gradient norm](/assets/img/posts/pytorch-higher-order-gradients/gp-grad-norm.webp)
 _그림 2. penalty가 없으면 critic 출력 차이와 gradient norm이 계속 커진다. λ=10이면 보간점의 gradient norm이 1.07 근처에 묶이고 Wasserstein 추정값도 약 1.5에서 멈춘다. (출처: 직접 작성)_
 
-penalty가 없으면 critic은 출력의 크기를 키우는 것만으로 loss를 줄일 수 있다. 그래서 2000번 뒤 gradient norm이 약 100, 출력 차이가 141까지 커졌다. $$\lambda = 10$$이면 500번 안에 gradient norm이 1 근처로 모이고 표준편차도 0.03까지 줄었다. 이 곡선이 그려진다는 사실 자체가 혼합 2차 미분이 파라미터까지 흘렀다는 증거이다. 3.2절의 버그가 있었다면 두 곡선은 같았을 것이다.
+penalty가 없으면 critic은 출력의 크기를 키우는 것만으로 loss를 줄일 수 있다. 그래서 2000번 뒤 gradient norm이 약 100, 출력 차이가 141까지 커졌다. $$\lambda = 10$$이면 500번 안에 gradient norm이 1 근처로 모이고 표준편차도 0.03까지 줄었다. 이런 곡선이 나온 것 자체가 혼합 2차 미분이 파라미터까지 흘렀다는 증거이다. 3.2절의 버그가 있었다면 두 곡선은 같았을 것이다.
 
 ## 4. MAML: functional_call로 inner loop 쓰기
 
@@ -357,7 +357,7 @@ $$
 
 ### 4.2 inner loop를 함수형으로 쓰기
 
-inner loop의 어려움은 모듈의 파라미터를 직접 바꾸면 안 된다는 데 있다. `p.data -= alpha * g`나 `optimizer.step()`은 in-place 갱신이라 $$\theta'$$와 $$\theta$$ 사이의 그래프를 끊는다. 해결책은 파라미터를 dict로 들고 다니며 `torch.func.functional_call(module, params, args)`로 "그 파라미터로 실행한 forward"를 얻는 것이다. `functional_call`은 모듈의 파라미터를 잠시 주어진 텐서로 바꿔 끼운 채 forward를 실행하고 원래대로 돌려 놓는다(`torch/nn/utils/stateless.py`).
+inner loop에서 까다로운 점은 모듈의 파라미터를 직접 바꾸면 안 된다는 것이다. `p.data -= alpha * g`나 `optimizer.step()`은 in-place 갱신이라 $$\theta'$$와 $$\theta$$ 사이의 그래프를 끊는다. 그래서 파라미터를 dict로 들고 다니며 `torch.func.functional_call(module, params, args)`로 "그 파라미터로 실행한 forward"를 얻는다. `functional_call`은 모듈의 파라미터를 잠시 주어진 텐서로 바꿔 끼운 채 forward를 실행하고 원래대로 돌려놓는다(`torch/nn/utils/stateless.py`).
 
 ```python
 import math, torch, torch.nn as nn
@@ -386,7 +386,7 @@ def meta_loss(net, params, batch, steps, alpha, first_order):
 
 ### 4.3 meta-gradient를 해석식과 대조
 
-autograd가 만든 2차 meta-gradient가 4.1절 식과 같은지 확인한다. 해석식 쪽은 $$u = \nabla_{\theta'} L^{\text{qry}}$$를 구한 뒤, 2장의 HVP로 $$\nabla^2 L^{\text{sup}} u$$를 계산해 $$u - \alpha H u$$를 만든다.
+autograd가 만든 2차 meta-gradient가 4.1절 식과 같은지 확인한다. 해석식 쪽에서는 $$u = \nabla_{\theta'} L^{\text{qry}}$$를 구한 뒤, 2장의 HVP로 $$\nabla^2 L^{\text{sup}} u$$를 계산해 $$u - \alpha H u$$를 만든다.
 
 ```python
 def meta_grad(first_order):
@@ -414,7 +414,7 @@ FOMAML과 2차 meta-gradient: cos=0.9967, 상대오차=0.1554
 
 ### 4.4 학습 결과: 2차 MAML vs FOMAML
 
-세 방식을 같은 조건으로 학습했다. 2차 MAML, FOMAML, 그리고 메타 학습 없이 모든 과제의 점을 한 모델로 회귀하는 기준선(pretrain)이다. meta batch는 과제 10개, outer 최적화는 Adam(lr $$10^{-3}$$)으로 4000번, inner step은 학습 때 1번이다. 평가는 처음 보는 과제 300개(모든 방식에 같은 과제)에서 support 10점으로 0·1·10 step 미세조정한 뒤 query MSE를 쟀다. 평가의 미세조정은 학습률 $$\alpha = 0.01$$인 SGD이다. 학습 루프의 핵심은 다음과 같다(평가 함수와 과제 샘플러는 생략).
+세 방식을 같은 조건으로 학습했다. 2차 MAML, FOMAML, 그리고 메타 학습 없이 모든 과제의 점을 한 모델로 회귀하는 기준선(pretrain)이다. meta batch는 과제 10개이고 outer 최적화는 Adam(lr $$10^{-3}$$)으로 4000번 돌렸다. inner step은 학습 때 1번이다. 평가할 때는 처음 보는 과제 300개(모든 방식에 같은 과제)에서 support 10점으로 0·1·10 step 미세조정한 뒤 query MSE를 쟀다. 이 미세조정에는 학습률 $$\alpha = 0.01$$인 SGD를 썼다. 학습 루프만 옮기면 다음과 같다(평가 함수와 과제 샘플러는 생략).
 
 ```python
 def train(mode, seed=0):
@@ -446,13 +446,13 @@ pretrain 학습 4000회    3.7s (0.92 ms/iter) | query MSE: 0step 2.958, 1step 2
 
 _query MSE, 시드 3개의 평균 ± 표준편차. 낮을수록 좋다._
 
-미세조정 전(0 step)에는 세 방식이 모두 MSE 약 3이다. 진폭과 위상이 과제마다 달라서 한 함수로는 평균 근처밖에 맞출 수 없기 때문이다. pretrain은 support 10점으로 10 step을 미세조정해도 1.857에 머문다. MAML과 FOMAML은 1 step만에 1 아래로 내려간다. 이 차이는 메타 학습이 "미세조정이 잘 되는 초기값"을 찾았다는 뜻이다. 2차 MAML은 FOMAML보다 1 step에서 약 21%(0.745 대 0.939), 10 step에서 약 20% 낮았고, 세 시드 모두 같은 순서였다.
+미세조정 전(0 step)에는 세 방식이 모두 MSE 약 3이다. 진폭과 위상이 과제마다 달라서 한 함수로는 평균 근처밖에 맞출 수 없기 때문이다. pretrain은 support 10점으로 10 step을 미세조정해도 1.857에 머문다. MAML과 FOMAML은 1 step 만에 1 아래로 내려간다. 이 차이는 메타 학습이 "미세조정이 잘 되는 초기값"을 찾았다는 뜻이다. 2차 MAML은 FOMAML보다 1 step에서 약 21%(0.745 대 0.939), 10 step에서 약 20% 낮았고, 세 시드 모두 같은 순서였다.
 
-논문이 FOMAML과 2차 MAML이 비슷하다고 보고한 것은 MiniImagenet 분류였다. 이 사인 회귀 실험에서는 차이가 시드 간 표준편차보다 컸다. 다만 학습이 4000번으로 짧고 meta batch도 10개(논문의 사인 회귀 설정은 25개)이므로, 학습을 더 오래 하면 차이가 달라질 수 있다. 이 환경에서 그 규모의 학습은 돌리지 않았다. CPU 학습 시간은 2차 MAML이 FOMAML보다 길었지만 다른 세션과 CPU를 나눠 쓴 탓에 시드마다 흔들렸다(2차 MAML 51.1~78.1초). 그래서 비용 비교는 다음 절의 GPU 측정으로 한다.
+논문이 FOMAML과 2차 MAML이 비슷하다고 보고한 것은 MiniImagenet 분류였다. 이 사인 회귀 실험에서는 차이가 시드 간 표준편차보다 컸다. 다만 학습이 4000번으로 짧고 meta batch도 10개(논문의 사인 회귀 설정은 25개)이므로, 학습을 더 오래 하면 차이가 달라질 수 있다. 이 환경에서 그 규모의 학습은 돌리지 않았다. CPU 학습 시간은 2차 MAML이 FOMAML보다 길었지만 다른 작업과 CPU를 나눠 쓴 탓에 시드마다 흔들렸다(2차 MAML 51.1~78.1초). 그래서 비용 비교는 다음 절의 GPU 측정으로 한다.
 
 ### 4.5 inner step 수에 따른 시간·메모리
 
-학습 시간은 CPU에서 다른 세션과 섞여 흔들리므로, 비용은 GPU에서 따로 쟀다. 모델 폭을 512로 넓혀(1→512→512→1, 파라미터 26만 개) 과제 4개, 과제당 support·query 1024점으로 meta-step 한 번(`meta_loss` + `backward()`)을 실행했다. 3번 워밍업 후 peak 메모리는 `max_memory_allocated()`의 증가분, 시간은 `Timer.blocked_autorange(min_run_time=1.0)`의 중앙값이다. float32, 잠금 모드이다.
+CPU에서 잰 학습 시간은 다른 작업과 섞여 흔들리므로, 비용은 GPU에서 따로 쟀다. 모델 폭을 512로 넓혀(1→512→512→1, 파라미터 26만 개) 과제 4개, 과제당 support·query 1024점으로 meta-step 한 번(`meta_loss` + `backward()`)을 실행했다. 3번 워밍업한 뒤 쟀다. peak 메모리는 `max_memory_allocated()`의 증가분이고, 시간은 `Timer.blocked_autorange(min_run_time=1.0)`의 중앙값이다. 측정 조건은 float32, 다른 GPU 작업이 없는 상태이다.
 
 ```python
 def step(steps, fo):
@@ -483,7 +483,7 @@ inner 10  FOMAML    75.59 ms  peak +   28.1 MiB
 ![inner step 수에 따른 MAML과 FOMAML의 메모리·시간](/assets/img/posts/pytorch-higher-order-gradients/maml-cost.webp)
 _그림 3. 2차 MAML의 peak 메모리는 inner step마다 약 28 MiB씩 선형으로 늘고, FOMAML은 step 수와 관계없이 약 28 MiB이다. 시간은 두 방식 모두 step 수에 비례하고 MAML이 약 1.8~2.4배이다. (출처: 직접 작성)_
 
-메모리 차이가 두 방식의 구조 차이를 그대로 보여 준다. 2차 MAML은 inner step마다 forward 그래프와 `create_graph=True`로 만든 backward 그래프를 모두 남겨야 outer backward가 그 길을 되돌아갈 수 있다. 그래서 step이 1에서 10으로 늘 때 메모리가 51 MiB에서 303 MiB로 약 6배 늘었다. FOMAML은 inner gradient가 상수라 이전 step의 그래프를 붙잡을 이유가 없고, 마지막 query forward의 그래프만 남는다. 시간은 FOMAML도 inner step 수에 비례하지만, 2차 MAML은 outer backward가 inner backward 그래프까지 거슬러 가므로 FOMAML의 1.8~2.4배가 걸렸다.
+메모리 차이가 두 방식의 구조 차이를 그대로 보여 준다. 2차 MAML은 inner step마다 forward 그래프와 `create_graph=True`로 만든 backward 그래프를 모두 남겨야 outer backward가 그 길을 되돌아갈 수 있다. 그래서 step이 1에서 10으로 늘 때 메모리가 51 MiB에서 303 MiB로 약 6배 늘었다. FOMAML은 inner gradient가 상수라 이전 step의 그래프를 붙잡을 이유가 없고, 마지막 query forward의 그래프만 남는다. 시간은 FOMAML도 inner step 수에 비례하지만, 2차 MAML은 outer backward가 inner backward 그래프까지 거슬러 올라가므로 FOMAML의 1.8~2.4배가 걸렸다.
 
 이 비용 때문에 inner step이 많거나 모델이 큰 경우에는 FOMAML, Reptile, inner loop에 implicit differentiation을 쓰는 iMAML(Rajeswaran et al., 2019) 같은 대안이 쓰인다.
 
@@ -491,7 +491,7 @@ _그림 3. 2차 MAML의 peak 메모리는 inner step마다 약 28 MiB씩 선형�
 
 ### 5.1 내장 연산
 
-PyTorch의 내장 연산은 대부분 backward가 다시 미분 가능한 연산으로 쓰여 있어 double backward가 된다. 각 연산의 미분식은 `tools/autograd/derivatives.yaml`에 있고, backward 함수의 미분이 구현되지 않은 항목은 호출할 때 "not implemented" 오류를 낸다. 몇 가지 연산에서 1차 gradient의 제곱합을 다시 미분해 보았다(float64, CPU).
+PyTorch의 내장 연산은 대부분 backward가 다시 미분할 수 있는 연산으로 작성되어 있어 double backward가 된다. 각 연산의 미분식은 `tools/autograd/derivatives.yaml`에 있고, backward 함수의 미분이 구현되지 않은 항목은 호출할 때 "not implemented" 오류를 낸다. 몇 가지 연산에서 1차 gradient의 제곱합을 다시 미분해 보았다(float64, CPU).
 
 ```python
 def try_double(name, f, *shapes):
@@ -586,7 +586,7 @@ for cls in (SquareNoGraph, SquareNumpy, SquareDiff):
 
 `SquareNoGraph`와 `SquareNumpy`는 2차 항을 통째로 잃고 $$2x$$를 돌려준다. 3.2절의 `create_graph` 누락과 같은 종류의 조용한 버그이다.
 
-`@once_differentiable`은 이런 경우 오류를 내도록 설계되어 있다. `torch/autograd/function.py`의 구현은 backward를 `torch.no_grad()` 안에서 실행한 뒤, 입력 중 `requires_grad=True`인 것이 있으면 결과를 `DelayedError` 노드에 연결해 "trying to differentiate twice a function that was marked with @once_differentiable" 오류를 늦게 내게 한다. 하지만 이 검사는 backward의 인자, 즉 `grad_output`만 본다. 소스 주석도 이 검사가 `requires_grad`의 근사일 뿐이며 `ctx.saved_tensors`를 통한 의존은 알 수 없다고 적고 있다. 위 예에서 `grad_output`은 `y.sum()`에서 온 상수 1이라 검사를 통과하고, 저장된 `x`를 통한 2차 경로는 아무 경고 없이 사라졌다.
+`@once_differentiable`은 이런 경우 오류를 내도록 설계되어 있다. `torch/autograd/function.py`의 구현은 backward를 `torch.no_grad()` 안에서 실행한 뒤, 입력 중 `requires_grad=True`인 것이 있으면 결과를 `DelayedError` 노드에 연결해 "trying to differentiate twice a function that was marked with @once_differentiable" 오류를 나중에 내게 한다. 하지만 이 검사는 backward의 인자인 `grad_output`만 본다. 소스 주석도 이 검사가 `requires_grad`의 근사일 뿐이며 `ctx.saved_tensors`를 거친 의존은 알 수 없다고 적고 있다. 위 예에서 `grad_output`은 `y.sum()`에서 온 상수 1이라 검사를 통과하고, 저장된 `x`를 거치는 2차 경로는 아무 경고 없이 사라졌다.
 
 `grad_output`이 그래프를 갖도록 출력 뒤에 `sin`을 붙이면 다른 오류가 난다.
 
@@ -608,20 +608,20 @@ for cls in (SquareNoGraph, SquareNumpy, SquareDiff):
   SquareDiff     d/dx sum(g) = [-8.031451233043034, 1.9629747029761353, 19.046493785082642]
 ```
 
-`SquareNoGraph`는 `DelayedError`가 입력을 `detach()`한 별칭에 연결되는 탓에 `x`까지 가는 경로가 없어 "not have been used in the graph"가 났다. 기대한 `once_differentiable` 메시지는 아니지만 적어도 멈춘다. `SquareNumpy`는 값을 내지만 `SquareDiff`의 정답과 다르다. `sin`을 거치는 경로만 남고 저장된 `x`를 통한 경로가 빠졌기 때문이다.
+`SquareNoGraph`는 `DelayedError`가 입력을 `detach()`한 별칭에 연결되는 탓에 `x`까지 가는 경로가 없어 "not have been used in the graph" 오류가 났다. 기대한 `once_differentiable` 메시지는 아니지만 적어도 멈춘다. `SquareNumpy`는 값을 내지만 `SquareDiff`의 정답과 다르다. `sin`을 거치는 경로만 남고 저장된 `x`를 거치는 경로가 빠졌기 때문이다.
 
-정리하면 커스텀 Function을 고차 미분과 함께 쓸 때는 `torch.autograd.gradgradcheck`로 검증해야 한다. 위 출력에서 `SquareNumpy`는 `gradgradcheck`가 "Jacobian mismatch"로 잡아냈다. double backward를 의도적으로 지원하지 않으려면 `@once_differentiable`을 붙이되, 위처럼 경로가 조용히 끊기는 경우가 있다는 점을 문서에 남긴다. `backward`를 미분 가능하게 쓰는 방법은 PyTorch 튜토리얼 "Double Backward with Custom Functions"에 정리되어 있다.
+커스텀 Function을 고차 미분과 함께 쓸 때는 `torch.autograd.gradgradcheck`로 검증해야 한다. 위 출력에서 `SquareNumpy`는 `gradgradcheck`가 "Jacobian mismatch"로 잡아냈다. double backward를 의도적으로 지원하지 않으려면 `@once_differentiable`을 붙이되, 위처럼 경로가 조용히 끊기는 경우가 있다고 문서에 남긴다. `backward`를 미분 가능하게 쓰는 방법은 PyTorch 튜토리얼 "Double Backward with Custom Functions"에 정리되어 있다.
 
 ## 6. 함정과 체크리스트
 
 - **`create_graph=True` 누락**: penalty·meta-loss 값은 계산되지만 파라미터로 흐르지 않는다. 2차 항을 만든 직후 `assert term.requires_grad`를 넣는다.
 - **`backward(create_graph=True)`**: 파라미터와 `.grad` 사이 참조 순환으로 메모리가 샐 수 있다. `autograd.grad`를 쓰거나, 쓴 뒤 `.grad`를 `None`으로 돌린다.
 - **inner loop의 in-place 갱신**: `optimizer.step()`이나 `p.data -= ...`는 meta-gradient 경로를 끊는다. 파라미터 dict와 `functional_call`을 쓴다.
-- **샘플을 섞는 층**: 입력 gradient를 `out.sum()`으로 구하는 트릭은 BatchNorm이 있으면 샘플 간 항이 섞인다. WGAN-GP critic에는 LayerNorm이나 정규화 없음을 쓴다.
+- **샘플을 섞는 층**: 입력 gradient를 `out.sum()`으로 구하는 트릭을 쓸 때 BatchNorm이 있으면 샘플 간 항이 섞인다. WGAN-GP critic에는 LayerNorm을 쓰거나 정규화를 넣지 않는다.
 - **ReLU의 2차 도함수**: ReLU는 거의 모든 점에서 2차 도함수가 0이다. 입력에 대한 Hessian이 필요한 문제(물리 기반 신경망 등)에는 Tanh·SiLU처럼 매끄러운 활성화가 필요하다. 파라미터에 대한 2차 항(MAML)은 층 사이 곱 때문에 0이 아니다.
 - **double backward 미지원 연산**: `grid_sample`, `cdist`, `ctc_loss`(PyTorch 2.11 기준)는 오류를 낸다. 미리 작은 입력으로 `try_double` 같은 검사를 돌린다.
 - **커스텀 Function**: `gradgradcheck`(float64)로 검증한다. `once_differentiable`이 모든 경우에 오류를 내지는 않는다.
-- **메모리**: 2차 미분은 forward 그래프와 backward 그래프를 함께 붙잡는다. 메모리가 모자라면 FOMAML, inner step 축소, 2차 항 계산을 일부 배치로 제한하는 방법(StyleGAN2가 penalty를 16번에 한 번만 계산한 lazy regularization 등)을 쓴다.
+- **메모리**: 2차 미분은 forward 그래프와 backward 그래프를 함께 붙잡는다. 메모리가 모자라면 FOMAML을 쓰거나, inner step을 줄이거나, 2차 항 계산을 일부 배치로 제한한다(StyleGAN2가 penalty를 16번에 한 번만 계산한 lazy regularization 등).
 
 ## 7. 정리
 

@@ -12,13 +12,13 @@ math: true
 > - **다루는 API**: `torch.utils.checkpoint.checkpoint`, `checkpoint_sequential`, `create_selective_checkpoint_contexts`, `CheckpointPolicy`
 {: .prompt-tip }
 
-> 24층 Transformer를 batch 8로 학습하는데 GPU 메모리가 4 GiB를 넘는다. 파라미터는 300 MiB 남짓이고 AdamW state를 더해도 1.2 GiB가 안 된다. 나머지 3 GiB는 forward가 backward를 위해 붙잡아 둔 중간 결과이다. 이것을 버리고 backward 때 다시 계산하면 메모리는 줄어든다. 그 대가로 연산이 얼마나 늘어나는지가 이 글의 질문이다.
+> 24층 Transformer를 batch 8로 학습하는데 GPU 메모리가 4 GiB를 넘는다. 파라미터는 300 MiB 남짓이고 AdamW state를 더해도 1.2 GiB가 안 된다. 나머지 3 GiB는 forward가 backward에서 쓰려고 붙잡아 둔 중간 결과이다. 이것을 버리고 backward 때 다시 계산하면 메모리는 줄어든다. 그 대가로 연산이 얼마나 늘어나는지가 이 글의 질문이다.
 
-이 글은 먼저 학습 메모리를 파라미터·gradient·optimizer state·activation으로 나눠 잰다. 이어서 gradient checkpointing(activation checkpointing이라고도 한다)이 무엇을 저장하고 무엇을 다시 계산하는지를 `torch/utils/checkpoint.py` 소스로 확인한다. `use_reentrant`의 두 구현 차이, dropout과 RNG 상태, selective activation checkpointing을 실험으로 비교하고, 마지막으로 구간 크기별 peak memory와 step 시간을 표로 정리한다.
+먼저 학습 메모리를 파라미터·gradient·optimizer state·activation으로 나눠 잰다. 이어서 gradient checkpointing(activation checkpointing이라고도 한다)이 무엇을 저장하고 무엇을 다시 계산하는지를 `torch/utils/checkpoint.py` 소스로 확인한다. `use_reentrant`의 두 구현 차이, dropout과 RNG 상태, selective activation checkpointing을 실험으로 비교하고, 마지막으로 구간 크기별 peak memory와 step 시간을 표로 정리한다.
 
 ## 1. 학습 메모리는 어디에 쓰이는가
 
-실험 모델은 GPT 스타일 pre-LN Transformer 블록을 N층 쌓은 것이다. 블록 하나는 LayerNorm → QKV 행렬곱 → `scaled_dot_product_attention` → 출력 행렬곱 → dropout·residual, 그리고 LayerNorm → FFN(4배 확장, GELU) → dropout·residual로 구성한다. 2~5장의 모든 실험이 이 파일을 쓴다.
+실험 모델로는 GPT 스타일 pre-LN Transformer 블록을 N층 쌓아 쓴다. 블록 하나는 LayerNorm → QKV 행렬곱 → `scaled_dot_product_attention` → 출력 행렬곱 → dropout·residual, 그리고 LayerNorm → FFN(4배 확장, GELU) → dropout·residual로 이루어진다. 2~5장의 모든 실험이 이 파일을 쓴다.
 
 ```python
 # model.py
@@ -97,18 +97,18 @@ layers=12  params=  156.1 MiB  grads=  144.3 MiB  adam=  288.6 MiB  activation= 
 layers=24  params=  302.4 MiB  grads=  288.6 MiB  adam=  577.2 MiB  activation= 3164.5 MiB  (131.9 MiB/layer)
 ```
 
-`params` 값에는 입력 `x`(8 × 512 × 512 × 4 B = 8 MiB)가 같이 잡혔다. 이것을 빼면 파라미터와 gradient가 같은 크기이고, AdamW state(`exp_avg`, `exp_avg_sq`)는 그 두 배이다. 이 세 항목은 파라미터 수에만 비례한다. activation은 층마다 약 131 MiB씩 늘어나고, batch와 시퀀스 길이에도 비례한다. 24층에서는 activation이 전체의 약 73%를 차지한다.
+`params` 값에는 입력 `x`(8 × 512 × 512 × 4 B = 8 MiB)가 같이 잡혔다. 이것을 빼면 파라미터와 gradient는 크기가 같고, AdamW state(`exp_avg`, `exp_avg_sq`)는 그 두 배이다. 이 세 항목은 파라미터 수에만 비례한다. activation은 층마다 약 131 MiB씩 늘어나고 batch와 시퀀스 길이에도 비례한다. 24층에서는 activation이 전체의 약 73%를 차지한다.
 
 ![학습 메모리 구성](/assets/img/posts/pytorch-gradient-checkpointing/memory-breakdown.webp)
 _그림 1. 층 수를 늘리면 네 항목이 모두 늘지만, activation이 가장 크고 batch·시퀀스 길이에도 비례한다. (출처: 직접 작성)_
 
-블록 하나가 131 MiB를 저장하는 이유는 블록 입력(8 MiB)의 몇 배에 이르는 중간값을 여러 개 남기기 때문이다. `fc1` 출력과 GELU 입력은 4배 폭이라 각각 32 MiB이고, LayerNorm 출력, QKV(24 MiB), attention 출력, dropout mask가 더해진다. 어떤 노드가 어떤 텐서를 저장하는지는 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})의 `saved_tensors_hooks` 실험에서 직접 꺼내 봤다. 이 글에서 중요한 숫자는 두 개이다. 블록 경계(블록 입력)는 8 MiB이고, 블록 내부에 저장되는 값은 그 약 16배이다.
+블록 하나가 131 MiB를 저장하는 이유는 블록 입력(8 MiB)의 몇 배에 이르는 중간값을 여러 개 남기기 때문이다. `fc1` 출력과 GELU 입력은 4배 폭이라 각각 32 MiB이고, LayerNorm 출력, QKV(24 MiB), attention 출력, dropout mask가 더해진다. 어떤 노드가 어떤 텐서를 저장하는지는 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})의 `saved_tensors_hooks` 실험에서 직접 꺼내 봤다. 이 글에서 중요한 숫자는 두 개이다. 블록 경계(블록 입력)는 8 MiB이고, 블록 내부에 저장되는 값은 그 16배 정도이다.
 
 ## 2. checkpointing의 원리: 경계만 남기고 다시 계산한다
 
-backward는 출력 쪽 층부터 gradient를 계산한다. 층 $$i$$의 gradient를 계산하려면 그 층의 forward 중간값이 필요하다. 일반 학습은 forward에서 모든 층의 중간값을 저장해 두고, backward가 그 층을 지나간 뒤에 해제한다. 그래서 forward가 끝난 순간 메모리가 가장 크고, 그 크기는 층 수 $$n$$에 비례한다.
+backward는 출력 쪽 층부터 gradient를 계산한다. 층 $$i$$의 gradient를 계산하려면 그 층의 forward 중간값이 필요하다. 일반적인 학습은 forward에서 모든 층의 중간값을 저장해 두고 backward가 그 층을 지나간 뒤에 해제한다. 그래서 forward가 끝난 순간 메모리가 가장 크고 그 크기는 층 수 $$n$$에 비례한다.
 
-gradient checkpointing은 네트워크를 구간(segment)으로 나누고 forward에서 구간의 입력만 저장한다. 구간 안의 중간값은 forward가 지나가면 버린다. backward가 어떤 구간에 도착하면 저장해 둔 구간 입력에서 그 구간의 forward를 한 번 더 실행해 중간값을 되살리고, 곧바로 그 구간의 backward를 진행한다.
+gradient checkpointing은 네트워크를 구간(segment)으로 나누고 forward에서 구간의 입력만 저장한다. 구간 안의 중간값은 forward가 지나가면 버린다. backward가 어떤 구간에 도착하면 저장해 둔 구간 입력으로 그 구간의 forward를 한 번 더 실행해 중간값을 되살리고 곧바로 그 구간의 backward를 진행한다.
 
 ![checkpointing 원리](/assets/img/posts/pytorch-gradient-checkpointing/checkpoint-principle.webp)
 _그림 2. 구간 4개로 나눈 checkpointing. forward는 구간 입력(●)만 남기고, backward는 필요한 구간 하나만 다시 계산한다. (출처: 직접 작성)_
@@ -119,11 +119,11 @@ $$
 M(k) \approx a\left(k + \frac{n}{k}\right), \qquad \min_k M(k) = 2a\sqrt{n} \;\; (k = \sqrt{n})
 $$
 
-Chen et al.(2016)은 이 분할로 $$n$$층 네트워크의 학습 메모리를 $$O(\sqrt{n})$$으로 줄이고, 그 대가가 mini-batch마다 forward 한 번을 더 하는 정도라고 보였다. 같은 논문은 구간 안을 다시 재귀적으로 나누면 메모리를 $$O(\log n)$$까지 줄일 수 있지만 forward 연산이 $$O(n \log n)$$으로 늘어난다고 적었다.
+Chen et al.(2016)은 이 분할로 $$n$$층 네트워크의 학습 메모리를 $$O(\sqrt{n})$$으로 줄이고, 그 대가는 mini-batch마다 forward를 한 번 더 하는 정도임을 보였다. 같은 논문은 구간 안을 다시 재귀적으로 나누면 메모리를 $$O(\log n)$$까지 줄일 수 있지만 forward 연산이 $$O(n \log n)$$으로 늘어난다고 적었다.
 
-연산 비용은 구간 크기와 거의 무관하다. 어떻게 나누든 마지막 구간을 뺀 모든 층의 forward를 한 번씩 더 실행하기 때문이다. backward는 행렬곱 기준으로 forward의 약 2배 연산이므로, forward 한 번을 더 하면 step 시간이 이론상 약 1/3(33%) 늘어난다. 5장에서 이 값을 잰다.
+연산 비용은 구간 크기와 거의 무관하다. 어떻게 나누든 마지막 구간을 뺀 모든 층의 forward를 한 번씩 더 실행하기 때문이다. backward의 연산량은 행렬곱 기준으로 forward의 약 2배이므로, forward 한 번을 더 하면 step 시간이 이론상 약 1/3(33%) 늘어난다. 5장에서 이 값을 잰다.
 
-Transformer에는 위 식을 그대로 적용하지 않는다. 식은 경계와 내부 중간값의 크기가 같다고 가정한다. 1장에서 본 것처럼 Transformer 블록은 경계(8 MiB)가 내부(약 131 MiB)보다 훨씬 작다. 그래서 블록 경계마다 checkpoint를 두는 편이 메모리가 가장 작다. 경계를 하나 더 저장하는 비용이 내부 중간값을 버려 얻는 이득보다 훨씬 작기 때문이다. 블록 $$N$$개, 경계 $$b$$, 블록 내부 $$c$$, 구간당 블록 $$k$$개이면 대략 다음과 같다.
+Transformer에는 위 식을 그대로 적용하지 않는다. 식은 경계와 내부 중간값의 크기가 같다고 가정한다. 1장에서 본 것처럼 Transformer 블록은 경계(8 MiB)가 내부(약 131 MiB)보다 훨씬 작다. 그래서 블록 경계마다 checkpoint를 둘 때 메모리가 가장 작다. 경계를 하나 더 저장하는 비용이 내부 중간값을 버려 얻는 이득보다 훨씬 작기 때문이다. 블록 $$N$$개, 경계 $$b$$, 블록 내부 $$c$$, 구간당 블록 $$k$$개이면 대략 다음과 같다.
 
 $$
 M(k) \approx \frac{N}{k}\,b + k\,c
@@ -161,11 +161,11 @@ $$b \ll c$$이면 최솟값은 $$k=1$$ 근처에 있다. 5장의 측정이 이�
         torch.autograd.backward(outputs_with_grad, args_with_grad)
 ```
 
-이 구조에서 세 가지 제약이 나온다. 출력의 `requires_grad`는 `autograd.Function`의 규칙을 따르므로 텐서 입력 중 하나라도 grad가 필요해야 출력도 grad가 필요해진다. 또 바깥 backward가 `torch.autograd.grad`나 `backward(inputs=...)`처럼 대상을 지정하면 안쪽 `torch.autograd.backward`가 그 지정을 모른다. 그리고 구간 전체를 항상 처음부터 끝까지 다시 실행한다.
+이 구조 때문에 제약이 세 가지 생긴다. 출력의 `requires_grad`는 `autograd.Function`의 규칙을 따르므로 텐서 입력 중 하나라도 grad가 필요해야 출력도 grad가 필요해진다. 또 바깥 backward가 `torch.autograd.grad`나 `backward(inputs=...)`처럼 대상을 지정하면 안쪽 `torch.autograd.backward`가 그 지정을 모른다. 그리고 구간 전체를 항상 처음부터 끝까지 다시 실행한다.
 
 ### 3.2 non-reentrant 구현: saved_tensors_hooks로 저장을 가로챈다
 
-`use_reentrant=False`는 `_checkpoint_without_reentrant_generator`가 맡는다. 이 구현은 `function`을 grad 모드 그대로 실행해 정상적인 그래프를 만든다. 대신 `_checkpoint_hook`이라는 `torch.autograd.graph.saved_tensors_hooks`를 걸어 두고, 노드가 텐서를 저장하려 할 때마다 텐서 대신 빈 `_Holder` 객체를 저장하게 한다.
+`use_reentrant=False`는 `_checkpoint_without_reentrant_generator`가 맡는다. 이 구현은 `function`을 grad 모드 그대로 실행해 정상적인 그래프를 만든다. 다만 `_checkpoint_hook`이라는 `torch.autograd.graph.saved_tensors_hooks`를 걸어 두고, 노드가 텐서를 저장하려 할 때마다 텐서 대신 빈 `_Holder` 객체를 저장하게 한다.
 
 ```python
 # torch/utils/checkpoint.py, _checkpoint_hook (2.11, 발췌)
@@ -200,7 +200,7 @@ class _checkpoint_hook(torch.autograd.graph.saved_tensors_hooks):
             return ret
 ```
 
-구간 입력은 `_NoopSaveInputs`라는 빈 `autograd.Function`이 저장한다. backward가 구간 안의 노드에 도착해 저장 텐서를 꺼내려 하면 `unpack_hook`이 불린다. 그 구간이 아직 재계산되지 않았으면, 저장된 입력으로 `recompute_fn`을 실행한다. 재계산 중에는 `_recomputation_hook`이 걸려서, 새로 저장되는 텐서를 순서대로 원래 `_Holder` 자리에 채운다. 저장 텐서 개수가 forward 때와 같아지면 `_StopRecomputationError`를 던져 재계산을 중간에 멈춘다. 소스 주석은 이것을 "Rule 5. Stop recomputation as soon as we've recomputed the saved tensors we need"로 설명한다. `early_stop=True`(기본값)가 이 동작이다.
+구간 입력은 `_NoopSaveInputs`라는 빈 `autograd.Function`이 저장한다. backward가 구간 안의 노드에 도착해 저장 텐서를 꺼내려 하면 `unpack_hook`이 불린다. 그 구간이 아직 재계산되지 않았으면 저장된 입력으로 `recompute_fn`을 실행한다. 재계산 중에는 `_recomputation_hook`이 걸려서, 새로 저장되는 텐서를 순서대로 원래 `_Holder` 자리에 채운다. 저장 텐서 개수가 forward 때와 같아지면 `_StopRecomputationError`를 던져 재계산을 중간에 멈춘다. 소스 주석은 이것을 "Rule 5. Stop recomputation as soon as we've recomputed the saved tensors we need"로 설명한다. `early_stop=True`(기본값)가 이 동작이다.
 
 `check_recomputed_tensors_match`는 `determinism_check="default"`일 때 재계산한 텐서의 shape·dtype·device가 forward 때와 같은지 비교한다. 값까지 비교하지는 않는다.
 
@@ -257,7 +257,7 @@ use_reentrant=True: out.requires_grad=False, grad가 None인 파라미터 12/12
 use_reentrant=False: out.requires_grad=True, grad가 None인 파라미터 0/12
 ```
 
-reentrant 구현에서는 블록의 파라미터 12개가 모두 gradient를 받지 못했다. 파라미터는 `function`이 클로저로 쓰는 값이라 `CheckpointFunction`의 입력이 아니고, 텐서 입력은 grad가 필요 없으니 출력도 grad가 필요 없다고 판단한 것이다. 경고 한 줄만 나오고 학습은 계속 돌기 때문에, 첫 층이 학습되지 않는 버그로 이어진다. 예전에는 입력에 `requires_grad_()`를 억지로 붙여 피했다. non-reentrant 구현은 일반 그래프를 만들기 때문에 이 문제가 없다.
+reentrant 구현에서는 블록의 파라미터 12개가 모두 gradient를 받지 못했다. 파라미터는 `function`이 클로저로 쓰는 값이라 `CheckpointFunction`의 입력이 아니고, 텐서 입력은 grad가 필요 없으니 출력도 grad가 필요 없다고 판단한 것이다. 경고 한 줄만 나오고 학습은 계속 돌기 때문에 첫 층이 학습되지 않는 버그로 이어진다. 예전에는 입력에 `requires_grad_()`를 억지로 붙여 피했다. non-reentrant 구현은 일반 그래프를 만들기 때문에 이 문제가 없다.
 
 `torch.autograd.grad`로 gradient를 구하면 이렇다. gradient penalty나 [고차 미분]({% post_url 2025-05-04-pytorch-higher-order-gradients %})을 쓰는 코드가 이 경로를 탄다.
 
@@ -317,13 +317,13 @@ non-reentrant                    {'_scaled_dot_product_efficient_attention.defau
 non-reentrant(early_stop=False)  {'_scaled_dot_product_efficient_attention.default': 1, 'addmm.default': 4, 'gelu.default': 1}
 ```
 
-reentrant와 `early_stop=False`는 블록 전체를 다시 실행했다. 기본 non-reentrant는 `addmm`을 3번만 실행했다. 블록의 마지막 행렬곱 `fc2`의 backward에 필요한 값은 입력(GELU 출력)과 가중치뿐이다. 출력으로 보면 그 입력이 저장되는 시점에 필요한 텐서가 모두 모였고, 재계산이 그 자리에서 멈춰 `fc2` 행렬곱 자체는 실행되지 않았다. 이 실험에서 `p=0.0`이라 dropout은 아무것도 저장하지 않는다. 구간 끝에 출력을 저장하지 않는 연산이 많을수록 early stop이 아끼는 양이 커진다. attention은 FP32 입력이라 `_scaled_dot_product_efficient_attention`(memory-efficient 커널)이 선택됐다.
+reentrant와 `early_stop=False`는 블록 전체를 다시 실행했다. 기본 non-reentrant는 `addmm`을 3번만 실행했다. 블록의 마지막 행렬곱 `fc2`의 backward에 필요한 값은 입력(GELU 출력)과 가중치뿐이다. 출력으로 보면 그 입력이 저장되는 시점에 필요한 텐서가 모두 모였고, 재계산이 그 자리에서 멈춰 `fc2` 행렬곱 자체는 실행되지 않았다. 이 실험은 `p=0.0`이라 dropout은 아무것도 저장하지 않는다. 구간 끝에 출력을 저장하지 않는 연산이 많을수록 early stop이 아끼는 양이 커진다. attention은 FP32 입력이라 `_scaled_dot_product_efficient_attention`(memory-efficient 커널)이 선택됐다.
 
 ## 4. RNG 상태 보존: dropout을 같은 mask로 다시 계산하기
 
 재계산은 forward와 똑같은 값을 만들어야 한다. dropout처럼 난수를 쓰는 연산이 구간 안에 있으면, 재계산할 때 RNG 상태가 forward 때와 달라 다른 mask가 나온다. 그러면 forward에서 쓴 mask와 backward에서 쓴 mask가 어긋난다.
 
-`checkpoint`는 기본값 `preserve_rng_state=True`일 때 구간에 들어가기 직전의 CPU RNG 상태(`torch.get_rng_state()`)와, CUDA가 초기화돼 있으면 입력 텐서가 놓인 장치의 RNG 상태(`get_device_states`)를 저장한다. 재계산 때는 `torch.random.fork_rng`로 현재 상태를 보관해 두고, 저장한 상태를 되돌린 뒤 구간을 실행한다. 재계산이 끝나면 보관해 둔 상태로 돌아가므로 바깥의 난수 흐름은 바뀌지 않는다. 두 구현이 이 부분을 같은 방식으로 처리한다.
+`checkpoint`는 기본값 `preserve_rng_state=True`일 때 구간에 들어가기 직전의 CPU RNG 상태(`torch.get_rng_state()`)와, CUDA가 초기화돼 있으면 입력 텐서가 놓인 장치의 RNG 상태(`get_device_states`)를 저장한다. 재계산 때는 `torch.random.fork_rng`로 현재 상태를 보관해 두고, 저장한 상태로 되돌린 뒤 구간을 실행한다. 재계산이 끝나면 보관해 둔 상태로 돌아가므로 바깥의 난수 흐름은 바뀌지 않는다. 두 구현이 이 부분을 같은 방식으로 처리한다.
 
 dropout p=0.1 블록으로 checkpoint 없는 결과와 비교한다. 세 실행 모두 같은 시드에서 시작한다.
 
@@ -359,7 +359,7 @@ ckpt                             출력 차이=0.000e+00  입력 grad 차이=0.0
 ckpt(preserve_rng_state=False)   출력 차이=0.000e+00  입력 grad 차이=1.107e-05  fc1.weight grad 상대오차=2.954e-01
 ```
 
-기본 설정은 출력과 gradient가 비트 단위로 같았다. `preserve_rng_state=False`는 출력이 같은데 gradient가 달라졌다. forward는 그대로이고, backward에서만 다른 dropout mask로 재계산한 값을 썼기 때문이다. `fc1.weight` gradient는 상대오차가 약 30%로, 다른 mask에서 나온 전혀 다른 값이다. 오류나 경고는 없었다. 출력 shape·dtype이 같으니 `determinism_check`도 잡지 못한다.
+기본 설정에서는 출력과 gradient가 비트 단위로 같았다. `preserve_rng_state=False`에서는 출력은 같은데 gradient가 달라졌다. forward는 그대로이고, backward에서만 다른 dropout mask로 재계산한 값을 썼기 때문이다. `fc1.weight` gradient는 상대오차가 약 30%로, 다른 mask에서 나온 전혀 다른 값이다. 오류나 경고는 없었다. 출력 shape·dtype이 같으니 `determinism_check`도 잡지 못한다.
 
 `preserve_rng_state=False`는 RNG 상태를 저장·복원하는 비용을 아끼는 옵션이다. 구간 안에 난수 연산이 없을 때만 끈다. 같은 이유로, 구간 함수가 전역 변수나 `self.training` 같은 바깥 상태에 따라 다르게 동작하고 그 상태가 forward와 backward 사이에 바뀌면 재계산 결과가 달라진다. `checkpoint` 문서도 이 경우 오류가 나거나 조용히 틀린 gradient가 나올 수 있다고 경고한다.
 
@@ -367,7 +367,7 @@ ckpt(preserve_rng_state=False)   출력 차이=0.000e+00  입력 grad 차이=1.1
 
 ### 5.1 측정 방법
 
-학습 1 step(forward, backward, `AdamW.step`, `zero_grad(set_to_none=True)`)을 워밍업 3회 뒤 10회 반복한다. 시간은 `torch.cuda.Event`로 재서 중앙값과 표준편차를 적는다. 메모리는 측정 직전의 `memory_allocated()`(파라미터 + AdamW state, gradient는 `None`)를 상주 메모리로 두고, 10회 동안의 `max_memory_allocated()`에서 그 값을 뺀 것을 "추가 메모리"로 적는다. 추가 메모리에는 activation, backward 중에 생기는 gradient, 임시 버퍼가 모두 들어간다. 모두 FP32이고, GPU 잠금을 잡아 다른 작업 없이 쟀다.
+학습 1 step(forward, backward, `AdamW.step`, `zero_grad(set_to_none=True)`)을 워밍업 3회 뒤 10회 반복한다. 시간은 `torch.cuda.Event`로 재서 중앙값과 표준편차를 적는다. 메모리는 측정 직전의 `memory_allocated()`(파라미터 + AdamW state, gradient는 `None`)를 상주 메모리로 두고, 10회 동안의 `max_memory_allocated()`에서 그 값을 뺀 것을 "추가 메모리"로 적는다. 추가 메모리에는 activation, backward 중에 생기는 gradient, 임시 버퍼가 모두 들어간다. 모두 FP32이고, GPU에서 다른 작업을 돌리지 않고 쟀다.
 
 ```python
 # bench.py
@@ -442,7 +442,7 @@ _그림 3. 같은 크기 층 64개의 체인. 추가 메모리는 구간 8개(�
 
 시간은 checkpoint 없음보다 구간 8개에서 31%, 구간 64개에서 36% 늘었다. 이론값 33%와 비슷하다. 구간 수가 늘수록 조금씩 느려지는 것은 구간마다 RNG 상태 저장, hook 설치, 커널 호출 같은 고정 비용이 붙기 때문으로 보인다.
 
-`checkpoint_sequential`의 마지막 구간은 checkpoint하지 않는다. 소스는 `for start in range(0, segment_size * (segments - 1), segment_size)`로 앞 구간들만 `checkpoint`로 감싸고, 마지막 구간은 그냥 실행한다(주석: "the last chunk has to be non-volatile"). 마지막 구간은 forward가 끝나자마자 backward가 시작되므로 다시 계산해도 얻는 것이 없다.
+`checkpoint_sequential`의 마지막 구간은 checkpoint하지 않는다. 소스는 `for start in range(0, segment_size * (segments - 1), segment_size)`로 앞 구간들만 `checkpoint`로 감싸고 마지막 구간은 그냥 실행한다(주석: "the last chunk has to be non-volatile"). 마지막 구간은 forward가 끝나자마자 backward가 시작되므로 다시 계산해도 얻는 것이 없다.
 
 ### 5.3 Transformer 24층: 구간 크기 스윕
 
@@ -484,7 +484,7 @@ seg=24  peak=   4114 MiB  (base 대비 +  3215 MiB)  step= 526.2 ± 1.8 ms
 | 12 | 2692 | 1780 | 55% | 526.0 ± 1.5 | +32% |
 | 24 | 4114 | 3215 | 99% | 526.2 ± 1.8 | +32% |
 
-$$k=1$$과 $$k=2$$가 약 600 MiB로 가장 작았고, 그 뒤로는 $$k$$에 비례해 늘었다. $$k=3$$부터는 $$k$$가 하나 늘 때 추가 메모리가 약 120 MiB씩 늘었다. 1장에서 잰 블록당 activation 131 MiB와 비슷하다. 재계산 중인 구간의 중간값 $$k\,c$$ 항이 늘어난 몫이다. 반대로 $$k$$를 줄여 경계를 더 저장하는 비용은 경계 하나에 8 MiB라 거의 보이지 않는다. 2장에서 $$b \ll c$$일 때 예상한 결과이다. 24층에 $$\sqrt{24} \approx 5$$를 기계적으로 적용하면 $$k=4$$~$$6$$ 근처를 고르게 되는데, 이 모델에서는 블록마다 두는 것보다 추가 메모리를 37~77% 더 쓴다.
+$$k=1$$과 $$k=2$$가 약 600 MiB로 가장 작았고 그 뒤로는 $$k$$에 비례해 늘었다. $$k=3$$부터는 $$k$$가 하나 늘 때 추가 메모리가 약 120 MiB씩 늘었다. 1장에서 잰 블록당 activation 131 MiB와 비슷하다. 재계산 중인 구간의 중간값 $$k\,c$$ 항이 늘어난 몫이다. 반대로 $$k$$를 줄여 경계를 더 저장하는 비용은 경계 하나에 8 MiB라 거의 보이지 않는다. 2장에서 $$b \ll c$$일 때 예상한 결과이다. 24층에 $$\sqrt{24} \approx 5$$를 기계적으로 적용하면 $$k=4$$~$$6$$ 근처를 고르게 되는데, 이 모델에서는 블록마다 두는 것보다 추가 메모리를 37~77% 더 쓴다.
 
 $$k=1$$의 600 MiB를 어림으로 나누면 gradient 289 MiB, 경계 24개 × 8 MiB = 192 MiB, 재계산 중인 블록 하나 약 131 MiB가 된다. 합은 612 MiB로 측정값과 비슷하다.
 
@@ -492,9 +492,9 @@ $$k=24$$는 모델 전체를 한 구간으로 묶은 경우이다. backward가 �
 
 ### 5.4 selective activation checkpointing
 
-블록마다 checkpoint를 두면 메모리는 크게 줄지만 시간이 30% 늘어난다. 재계산하는 연산 중에는 비싼 것(행렬곱, attention)과 싼 것(LayerNorm, GELU, dropout, 덧셈)이 섞여 있다. 싼 연산만 다시 계산하고 비싼 연산의 출력은 저장해 두면 시간 증가를 줄일 수 있다. 이 아이디어를 Korthikanti et al.(2022)이 selective activation recomputation으로 제안했다. 이들은 attention의 softmax·dropout처럼 메모리는 크고 연산은 싼 부분만 재계산하고, sequence parallelism과 함께 써서 activation 메모리를 5배 줄이면서 재계산 때문에 늘어나는 실행 시간을 90% 넘게 줄였다고 보고했다.
+블록마다 checkpoint를 두면 메모리는 크게 줄지만 시간이 30% 늘어난다. 재계산하는 연산 중에는 비싼 것(행렬곱, attention)과 싼 것(LayerNorm, GELU, dropout, 덧셈)이 섞여 있다. 싼 연산만 다시 계산하고 비싼 연산의 출력은 저장해 두면 시간 증가를 줄일 수 있다. 이 아이디어는 Korthikanti et al.(2022)이 selective activation recomputation이라는 이름으로 제안했다. 이들은 attention의 softmax·dropout처럼 메모리는 크고 연산은 싼 부분만 재계산했다. 이것을 sequence parallelism과 함께 써서 activation 메모리를 5배 줄이고, 재계산 때문에 늘어나는 실행 시간을 90% 넘게 줄였다고 보고했다.
 
-PyTorch 2.x는 이를 연산 단위로 고르는 API로 제공한다. `create_selective_checkpoint_contexts(policy_fn)`이 돌려주는 컨텍스트 두 개를 `checkpoint`의 `context_fn`으로 넘긴다. `policy_fn(ctx, op, *args, **kwargs)`는 aten 연산마다 불리고 `CheckpointPolicy`를 돌려준다. `MUST_SAVE`·`PREFER_SAVE`는 그 연산의 출력을 forward에서 저장하고, `MUST_RECOMPUTE`·`PREFER_RECOMPUTE`는 재계산한다. `MUST_*`는 `torch.compile` 같은 다른 시스템이 덮어쓰지 못하게 하는 표시이다. 이 기능은 `use_reentrant=False`에서만 쓸 수 있다(`context_fn`을 reentrant 구현에 넘기면 `ValueError`).
+PyTorch 2.x에는 이것을 연산 단위로 고르는 API가 있다. `create_selective_checkpoint_contexts(policy_fn)`이 돌려주는 컨텍스트 두 개를 `checkpoint`의 `context_fn`으로 넘긴다. `policy_fn(ctx, op, *args, **kwargs)`는 aten 연산마다 불리고 `CheckpointPolicy`를 돌려준다. `MUST_SAVE`·`PREFER_SAVE`는 그 연산의 출력을 forward에서 저장하고, `MUST_RECOMPUTE`·`PREFER_RECOMPUTE`는 재계산한다. `MUST_*`는 `torch.compile` 같은 다른 시스템이 덮어쓰지 못하게 하는 표시이다. 이 기능은 `use_reentrant=False`에서만 쓸 수 있다(`context_fn`을 reentrant 구현에 넘기면 `ValueError`).
 
 ```python
 # e5_sac.py (import 생략)
@@ -537,14 +537,14 @@ SAC: attention+matmul 출력 저장      peak=   3102 MiB  (+  2202 MiB)  step= 
 | SAC: attention 출력 저장 | **592** | 502.0 ± 1.1 | +26% |
 | SAC: attention+matmul 출력 저장 | 2202 | 415.4 ± 1.0 | +4% |
 
-attention 출력만 저장하면 메모리는 전체 재계산과 같은 수준이고 step이 16.6 ms 빨라졌다. attention 출력은 블록 입력과 같은 8 MiB이고, memory-efficient attention은 $$T \times T$$ 행렬을 만들지 않으므로 저장 비용이 작다. 메모리가 오히려 8 MiB 적게 나온 것은 재계산 때 attention 커널이 쓰던 임시 버퍼가 사라진 차이로 보이지만, 이 글에서는 확인하지 않았다.
+attention 출력만 저장했을 때 메모리는 전체 재계산과 같은 수준이고 step은 16.6 ms 빨라졌다. attention 출력은 블록 입력과 같은 8 MiB이고, memory-efficient attention은 $$T \times T$$ 행렬을 만들지 않으므로 저장 비용이 작다. 메모리가 오히려 8 MiB 적게 나온 것은 재계산 때 attention 커널이 쓰던 임시 버퍼가 사라진 차이로 보이지만, 이 글에서는 확인하지 않았다.
 
-행렬곱 출력까지 저장하면 시간 증가가 4%로 줄었고 메모리는 checkpoint 없음보다 1030 MiB(32%) 적었다. 이때 저장하는 것은 행렬곱 출력 4개(qkv 24 MiB, proj 8 MiB, fc1 32 MiB, fc2 8 MiB)와 attention 출력이고, LayerNorm·GELU·dropout의 결과는 다시 계산한다. 추가 메모리에서 gradient 289 MiB를 빼고 24층으로 나누면 블록당 약 80 MiB로, 저장하는 값의 합과 비슷하다.
+행렬곱 출력까지 저장하자 시간 증가가 4%로 줄었고 메모리는 checkpoint 없음보다 1030 MiB(32%) 적었다. 이때 저장하는 것은 행렬곱 출력 4개(qkv 24 MiB, proj 8 MiB, fc1 32 MiB, fc2 8 MiB)와 attention 출력이고, LayerNorm·GELU·dropout의 결과는 다시 계산한다. 추가 메모리에서 gradient 289 MiB를 빼고 24층으로 나누면 블록당 약 80 MiB로, 저장하는 값의 합과 비슷하다.
 
 ![Transformer 메모리-시간 트레이드오프](/assets/img/posts/pytorch-gradient-checkpointing/transformer-tradeoff.webp)
-_그림 4. Transformer 24층의 설정별 추가 메모리와 step 시간. 파란 선은 구간 크기 k를 바꾼 결과이고, SAC는 그 사이의 점을 고를 수 있게 한다. (출처: 직접 작성)_
+_그림 4. Transformer 24층의 설정별 추가 메모리와 step 시간. 파란 선은 구간 크기 k를 바꾼 결과이고, SAC로는 그 사이의 점을 고를 수 있다. (출처: 직접 작성)_
 
-그림 4에서 구간 크기를 바꾸는 방법(파란 선)은 시간을 거의 바꾸지 못하고 메모리만 바꾼다. 시간을 줄이려면 무엇을 재계산할지를 바꿔야 하고, 그것이 SAC가 여는 축이다. 실제 모델에서는 블록마다 checkpoint를 두고, 메모리 여유에 맞춰 저장할 연산을 늘리는 순서가 자연스럽다. `torch.compile`은 `torch._functorch.config.activation_memory_budget`(기본값 1.0)으로 이 선택을 자동화하는 옵션을 제공한다. 소스 주석은 메모리 예산 아래에서 재계산을 최소화하는 0-1 knapsack 문제로 푼다고 설명한다. 이 글에서는 측정하지 않았다.
+그림 4에서 구간 크기를 바꾸는 방법(파란 선)은 시간을 거의 바꾸지 못하고 메모리만 바꾼다. 시간을 줄이려면 무엇을 재계산할지를 바꿔야 하는데, SAC로 이것을 조절할 수 있다. 실제 모델에서는 블록마다 checkpoint를 두고, 메모리 여유에 맞춰 저장할 연산을 늘리는 순서가 자연스럽다. `torch.compile`에는 이 선택을 자동화하는 옵션 `torch._functorch.config.activation_memory_budget`(기본값 1.0)이 있다. 소스 주석은 메모리 예산 아래에서 재계산을 최소화하는 0-1 knapsack 문제로 푼다고 설명한다. 이 글에서는 측정하지 않았다.
 
 ## 6. 함정과 체크리스트
 
@@ -553,17 +553,17 @@ _그림 4. Transformer 24층의 설정별 추가 메모리와 step 시간. 파�
 - **`torch.autograd.grad`, `backward(inputs=...)`** 는 reentrant 구현과 함께 쓸 수 없다.
 - **구간 안에 dropout이 있으면 `preserve_rng_state=True`(기본값)를 유지한다.** 끄면 오류 없이 gradient가 틀린다(4장).
 - **구간 함수는 forward와 재계산에서 같게 동작해야 한다.** 바깥 상태(전역 플래그, `self.training`, 캐시)에 의존하지 않게 한다. `determinism_check`는 shape·dtype·device만 본다.
-- **구간 크기는 모델 구조로 정한다.** 같은 크기 층의 체인이면 $$\sqrt{n}$$ 분할이 맞지만, Transformer처럼 블록 경계가 내부보다 작으면 블록마다 두는 편이 메모리가 가장 작다(5.3절).
+- **구간 크기는 모델 구조로 정한다.** 같은 크기 층의 체인이면 $$\sqrt{n}$$ 분할이 맞지만, Transformer처럼 블록 경계가 내부보다 작으면 블록마다 둘 때 메모리가 가장 작다(5.3절).
 - **모델 전체를 하나로 감싸지 않는다.** $$k=N$$은 메모리를 거의 줄이지 못하고 시간만 늘린다. 마지막 구간도 마찬가지라서 `checkpoint_sequential`은 마지막 구간을 감싸지 않는다.
 - **시간은 약 30% 늘어난다고 잡는다.** 구간 크기로는 거의 줄지 않는다. 줄이려면 SAC로 비싼 연산의 출력을 저장한다.
 - **BatchNorm 같은 상태 갱신 연산**은 재계산 때 running statistics를 한 번 더 갱신할 수 있다. checkpoint 구간에 넣을 때 확인한다. 이 글의 모델에는 BatchNorm이 없어 측정하지 않았다.
-- **분산 학습과 함께 쓸 때**는 모듈 단위로 감싸는 `torch.distributed.algorithms._checkpoint.checkpoint_wrapper`의 `apply_activation_checkpointing`을 쓸 수 있다. FSDP와 조합은 [FSDP2]({% post_url 2025-11-19-pytorch-fsdp2 %}) 글에서 다룬다.
+- **분산 학습과 함께 쓸 때**는 모듈 단위로 감싸는 `torch.distributed.algorithms._checkpoint.checkpoint_wrapper`의 `apply_activation_checkpointing`을 쓸 수 있다. FSDP와 조합하는 방법은 [FSDP2]({% post_url 2025-11-19-pytorch-fsdp2 %}) 글에서 다룬다.
 
 ## 7. 정리
 
-학습 메모리에서 파라미터·gradient·optimizer state는 파라미터 수에 비례하고, activation은 층 수·batch·시퀀스 길이에 비례한다. 이 글의 24층 Transformer에서는 activation이 전체의 약 73%였다. gradient checkpointing은 구간 경계만 저장하고 backward에서 구간을 다시 계산해 이 몫을 줄인다. RTX 3060에서 블록마다 checkpoint를 두면 추가 메모리가 3232 MiB에서 600 MiB로 줄었고, step 시간은 30% 늘었다. 같은 크기 층의 체인에서는 $$\sqrt{n}$$ 분할이 최소 메모리를 냈지만, 경계가 작은 Transformer 블록에서는 블록 단위가 최소였다.
+학습 메모리에서 파라미터·gradient·optimizer state는 파라미터 수에 비례하고, activation은 층 수·batch·시퀀스 길이에 비례한다. 이 글의 24층 Transformer에서는 activation이 전체의 약 73%였다. gradient checkpointing은 구간 경계만 저장하고 backward에서 구간을 다시 계산해 이 몫을 줄인다. RTX 3060에서 블록마다 checkpoint를 두자 추가 메모리가 3232 MiB에서 600 MiB로 줄었고, step 시간은 30% 늘었다. 같은 크기 층의 체인에서는 $$\sqrt{n}$$ 분할일 때 메모리가 가장 작았지만, 경계가 작은 Transformer 블록에서는 블록 단위로 나눌 때 가장 작았다.
 
-PyTorch 2.11의 `checkpoint`는 `use_reentrant=False`일 때 `saved_tensors_hooks`로 저장 텐서를 가로채는 구현을 쓴다. 이 구현은 데이터 입력, `torch.autograd.grad`, early stop, selective checkpointing을 지원한다. SAC로 attention과 행렬곱 출력을 저장하면 시간 증가가 4%로 줄었고, 메모리는 checkpoint 없음보다 32% 적었다.
+PyTorch 2.11의 `checkpoint`는 `use_reentrant=False`일 때 `saved_tensors_hooks`로 저장 텐서를 가로채는 구현을 쓴다. 이 구현은 데이터 입력, `torch.autograd.grad`, early stop, selective checkpointing을 지원한다. SAC로 attention과 행렬곱 출력을 저장하자 시간 증가가 4%로 줄었고, 메모리는 checkpoint 없음보다 32% 적었다.
 
 다음 글 [고차 미분과 create_graph=True]({% post_url 2025-05-04-pytorch-higher-order-gradients %})는 backward 그래프를 다시 미분하는 경우를 다룬다. 3.3절 [C]처럼 `torch.autograd.grad`를 쓰는 코드에서 checkpoint를 함께 쓸 때도 non-reentrant 구현이 필요하다.
 

@@ -58,7 +58,7 @@ def loop_per_sample(model, data, target):
     return {k: torch.stack(v) for k, v in grads.items()}
 ```
 
-결과는 맞지만 커널을 샘플 수만큼 띄운다. 배치 크기 1짜리 conv·matmul은 GPU를 거의 채우지 못한다. 6장에서 이 루프가 배치 256에서 471 ms 걸리는 것을 잰다.
+결과는 맞지만 커널을 샘플 수만큼 띄운다. 배치 크기 1짜리 conv·matmul은 GPU를 거의 채우지 못한다. 6장에서 재 보면 이 루프는 배치 256에서 471 ms가 걸린다.
 
 ## 2. 함수 변환으로 보는 관점
 
@@ -170,7 +170,7 @@ vmap 밖 결과 shape: (2, 3)
 grad 안 repr : GradTrackingTensor(lvl=1, value=     tensor([1., 1.]) )
 ```
 
-`vmap` 안의 `v`는 `shape`가 `(3,)`으로 보이지만 실제 값은 `[2, 3]` 전체이다. `BatchedTensor`는 배치 축 위치(`bdim=0`)를 기억하고 그 축을 바깥에 숨긴다. `v * 2` 같은 연산이 들어오면 dispatcher의 `FuncTorchBatched` 키가 가로채 해당 연산의 batching rule을 실행한다. batching rule은 숨긴 축을 고려해 원래 연산을 한 번 부른다. 곱셈은 `[2, 3]` 텐서에 곱셈 한 번이고, conv는 배치 차원이 붙은 conv 한 번이다. 연산별 규칙은 C++ `aten/src/ATen/functorch/BatchRules*.cpp`에 있다. 규칙이 없는 연산은 샘플마다 연산을 반복하는 fallback(`BatchedFallback.cpp`)으로 처리되고 성능 경고를 낸다.
+`vmap` 안의 `v`는 `shape`가 `(3,)`으로 보이지만 실제 값은 `[2, 3]` 전체이다. `BatchedTensor`는 배치 축 위치(`bdim=0`)를 기억하고 그 축을 바깥에 숨긴다. `v * 2` 같은 연산이 들어오면 dispatcher의 `FuncTorchBatched` 키가 가로채 해당 연산의 batching rule을 실행한다. batching rule은 숨긴 축을 고려해 원래 연산을 한 번 부른다. 곱셈은 `[2, 3]` 텐서에 곱셈 한 번으로, conv는 배치 차원이 붙은 conv 한 번으로 끝난다. 연산별 규칙은 C++ `aten/src/ATen/functorch/BatchRules*.cpp`에 있다. 규칙이 없는 연산은 샘플마다 연산을 반복하는 fallback(`BatchedFallback.cpp`)으로 처리되고 성능 경고를 낸다.
 
 `vmap`의 파이썬 쪽 흐름은 `torch/_functorch/vmap.py`의 `_flat_vmap`에서 보인다.
 
@@ -185,7 +185,7 @@ def _flat_vmap(func, batch_size, flat_in_dims, flat_args, args_spec, out_dims, r
         return _unwrap_batched(batched_outputs, out_dims, vmap_level, batch_size, func)
 ```
 
-레벨을 하나 올리고(`vmap_increment_nesting`), 입력에 `_add_batch_dim`으로 그 레벨의 `BatchedTensor`를 씌운다. 함수를 한 번만 호출하고, 출력에서 같은 레벨의 배치 축을 꺼내 `out_dims` 위치에 붙인다. 파이썬 함수는 샘플 수와 상관없이 한 번 실행된다.
+레벨을 하나 올리고(`vmap_increment_nesting`), 입력에 `_add_batch_dim`으로 그 레벨의 `BatchedTensor`를 씌운다. 함수는 한 번만 호출하고 출력에서 같은 레벨의 배치 축을 꺼내 `out_dims` 위치에 붙인다. 파이썬 함수는 샘플 수와 상관없이 한 번 실행된다.
 
 `grad`는 `torch/_functorch/eager_transforms.py`의 `grad_and_value_impl`이 구현한다.
 
@@ -202,7 +202,7 @@ with grad_increment_nesting() as level:
         flat_grad_input = _autograd_grad(flat_outputs, flat_diff_args, create_graph=True)
 ```
 
-입력을 `GradTrackingTensor`로 감싸 레벨별 autograd를 켜고, 일반 autograd 엔진으로 기울기를 구한다. `create_graph=True`이므로 바깥 변환이 이 기울기를 다시 미분하거나 배치 처리할 수 있다. 출력이 스칼라가 아니면 "Expected f(*args) to return a scalar Tensor" 오류를 낸다.
+입력을 `GradTrackingTensor`로 감싸 레벨별 autograd를 켜고 일반 autograd 엔진으로 기울기를 구한다. `create_graph=True`이므로 바깥 변환이 이 기울기를 다시 미분하거나 배치 처리할 수 있다. 출력이 스칼라가 아니면 "Expected f(*args) to return a scalar Tensor" 오류를 낸다.
 
 두 변환을 겹치면 래퍼도 겹친다. per-sample gradient 함수 안에서 입력과 파라미터를 출력하면 다음과 같다(5장의 `vmap(grad(compute_loss))` 안에서 출력했다).
 
@@ -211,7 +211,7 @@ vmap(grad) 안 sample  : GradTrackingTensor(lvl=2) > BatchedTensor(lvl=1)
 vmap(grad) 안 파라미터: GradTrackingTensor(lvl=2)
 ```
 
-바깥 `vmap`이 레벨 1, 안쪽 `grad`가 레벨 2이다. 샘플은 배치 축을 숨긴 `BatchedTensor` 위에 미분 추적 래퍼가 씌워져 있다. 파라미터는 `in_dims=None`이라 배치 래퍼가 없고 미분 래퍼만 있다. 연산이 들어오면 바깥 레벨 순서대로 래퍼를 하나씩 벗기며 처리한다. 레벨 번호가 있어서 `grad(grad(f))`처럼 같은 변환을 겹쳐도 어느 미분이 어느 텐서에 대한 것인지 섞이지 않는다.
+바깥 `vmap`이 레벨 1, 안쪽 `grad`가 레벨 2이다. 샘플에는 배치 축을 숨긴 `BatchedTensor` 위에 미분 추적 래퍼가 씌워져 있다. 파라미터는 `in_dims=None`이라 배치 래퍼가 없고 미분 래퍼만 있다. 연산이 들어오면 바깥 레벨 순서대로 래퍼를 하나씩 벗기며 처리한다. 레벨 번호가 있어서 `grad(grad(f))`처럼 같은 변환을 겹쳐도 어느 미분이 어느 텐서에 대한 것인지 섞이지 않는다.
 
 ![vmap(grad(f)) 중첩 구조](/assets/img/posts/pytorch-torch-func-vmap/vmap-grad-nesting.webp)
 _그림 1. vmap(grad(compute_loss))는 샘플 하나용 손실 함수를 레벨 두 개의 래퍼로 감싼다. 연산은 batching rule을 거쳐 배치 연산 한 번으로 실행되고, 출력은 파라미터마다 [B, *param.shape]이다. (출처: 직접 작성)_
@@ -248,7 +248,7 @@ hessian(h)(x):
 
 $$\partial(x_0 x_1)/\partial x = (x_1, x_0, 0) = (2, 1, 0)$$이고 $$e^3 = 20.0855$$이다. Hessian 대각은 $$6x_i$$이고 $$(0,1)$$ 성분은 1이다.
 
-두 함수는 값이 같고 계산 방향이 다르다. `jacrev`는 역방향 모드(reverse-mode)이다. vector-Jacobian product $$v^\top J$$ 한 번이 Jacobian 한 행을 준다. 소스(`eager_transforms.py`의 `jacrev`)는 출력 크기만큼의 단위 벡터 묶음 `basis`를 만들고 `vmap(vjp_fn)(basis)`로 행 $$M$$개를 한 번에 구한다. `jacfwd`는 순방향 모드(forward-mode)이다. Jacobian-vector product $$Jv$$ 한 번이 한 열을 주고, `vmap(push_jvp, randomness=randomness)(basis)`로 열 $$N$$개를 구한다. `vmap` 덕분에 두 방식 모두 파이썬 루프가 없다. 대신 단위 벡터 개수만큼의 배치를 한 번에 계산한다.
+두 함수의 값은 같지만 계산 방향이 다르다. `jacrev`는 역방향 모드(reverse-mode)이다. vector-Jacobian product $$v^\top J$$ 한 번이 Jacobian 한 행을 준다. 소스(`eager_transforms.py`의 `jacrev`)는 출력 크기만큼의 단위 벡터 묶음 `basis`를 만들고 `vmap(vjp_fn)(basis)`로 행 $$M$$개를 한 번에 구한다. `jacfwd`는 순방향 모드(forward-mode)이다. Jacobian-vector product $$Jv$$ 한 번이 한 열을 준다. 열 $$N$$개는 `vmap(push_jvp, randomness=randomness)(basis)`로 구한다. `vmap` 덕분에 두 방식 모두 파이썬 루프가 없다. 대신 단위 벡터 개수만큼의 배치를 한 번에 계산한다.
 
 ![jacrev와 jacfwd의 계산 방향](/assets/img/posts/pytorch-torch-func-vmap/jacrev-vs-jacfwd.webp)
 _그림 2. jacrev는 vjp로 Jacobian의 행을, jacfwd는 jvp로 열을 구한다. 각각 출력 크기 M, 입력 크기 N만큼의 단위 벡터를 vmap으로 한 번에 넣는다. (출처: 직접 작성)_
@@ -263,13 +263,13 @@ _그림 2. jacrev는 vjp로 Jacobian의 행을, jacfwd는 jvp로 열을 구한�
 
 M=16, N=4096에서는 `jacrev`가 3.3배 빠르고, M=4096, N=16에서는 `jacfwd`가 3.0배 빠르다. 단위 벡터 개수(배치 크기)가 각각 16개와 4096개로 뒤바뀌기 때문이다. 정사각에서는 `jacrev`가 조금 빨랐다. 이 순위는 연산 구성과 GPU에 따라 달라질 수 있으므로 정사각에 가까우면 둘 다 재 보는 것이 안전하다.
 
-`hessian(f)`는 소스에서 한 줄이다: `return jacfwd(jacrev(func, argnums), argnums)`. 기울기(출력 $$N$$개)는 역방향으로 한 번에 구하고, 그 기울기의 Jacobian($$N \times N$$, 정사각)은 순방향으로 구하는 forward-over-reverse 조합이다. docstring은 forward-mode 공식이 없는 연산을 만나면 `jacrev(jacrev(func))`를 쓰라고 안내한다.
+`hessian(f)`는 소스에서 `return jacfwd(jacrev(func, argnums), argnums)` 한 줄이다. 기울기(출력 $$N$$개)는 역방향으로 한 번에 구하고, 그 기울기의 Jacobian($$N \times N$$, 정사각)은 순방향으로 구한다. forward-over-reverse 조합이다. docstring은 forward-mode 공식이 없는 연산을 만나면 `jacrev(jacrev(func))`를 쓰라고 안내한다.
 
 ## 5. per-sample gradient 구현과 검증
 
 per-sample gradient는 세 단계로 만든다.
 
-1. 샘플 하나에 대한 손실을 파라미터의 함수로 쓴다. 모델은 배치 차원을 기대하므로 `unsqueeze(0)`으로 크기 1짜리 배치를 만든다.
+1. 샘플 하나의 손실을 파라미터의 함수로 쓴다. 모델은 배치 차원을 기대하므로 `unsqueeze(0)`으로 크기 1짜리 배치를 만든다.
 2. `grad`로 파라미터에 대한 기울기 함수를 만든다. `grad`는 기본으로 첫 인자(`argnums=0`)에 대해 미분하고, 인자가 딕셔너리면 같은 키의 딕셔너리를 돌려준다.
 3. `vmap`으로 샘플 축을 붙인다. 파라미터·버퍼는 공유(`None`), 데이터·레이블은 0번 축이 배치이다.
 
@@ -288,7 +288,7 @@ ps_grad_fn = vmap(grad(compute_loss), in_dims=(None, None, 0, 0))
 vmap_grads = ps_grad_fn(params, buffers, data, target)
 ```
 
-`params`는 `detach()`한다. `grad`가 자기 레벨에서 미분 추적을 새로 켜므로 바깥 autograd 그래프와 연결할 필요가 없다. 루프 결과와 비교했다. 차이는 원소별 최대 절댓값과 상대 오차 $$\lVert a-b \rVert / \lVert b \rVert$$로 본다.
+`params`는 `detach()`한다. `grad`가 자기 레벨에서 미분 추적을 새로 켜므로 바깥 autograd 그래프와 연결할 필요가 없다. vmap으로 구한 값을 루프 결과와 비교했다. 차이는 원소별 최대 절댓값과 상대 오차 $$\lVert a-b \rVert / \lVert b \rVert$$로 본다.
 
 ```python
 def compare(a, b):
@@ -330,7 +330,7 @@ fc2.weight   shape=(32, 10, 128)        max|diff|=2.16e-07  rel=4.42e-07
 fc2.bias     shape=(32, 10)             max|diff|=5.96e-08  rel=4.59e-08
 ```
 
-출력 모양은 모두 `[32, *param.shape]`이다. 처음 비교에서는 conv 층의 상대 오차가 2% 가까이 나왔다. 원인은 vmap이 아니라 TF32였다. PyTorch는 cuDNN convolution에 TF32를 기본으로 허용한다(`torch.backends.cudnn.allow_tf32 = True`). Ampere GPU의 TF32는 곱셈 입력의 가수를 10비트로 줄인다. 루프는 배치 1짜리 conv를, vmap은 배치 32짜리 conv를 부르므로 cuDNN이 고르는 알고리즘과 누적 순서가 다르고, 반올림 오차가 다르게 쌓인다. TF32를 끄면 두 결과의 상대 오차가 $$10^{-7}$$ 수준, 즉 FP32 반올림 수준으로 내려간다. fc 층의 행렬곱은 PyTorch 기본값에서 TF32를 쓰지 않으므로(`torch.backends.cuda.matmul.allow_tf32 = False`) 처음부터 오차가 작았다. 이 결과는 두 구현이 같은 값을 계산한다는 것을 보여 준다. 다만 GPU에서 비교 테스트를 짤 때는 TF32 설정을 먼저 확인해야 한다.
+출력 모양은 모두 `[32, *param.shape]`이다. 처음 비교에서는 conv 층의 상대 오차가 2% 가까이 나왔다. 원인은 vmap이 아니라 TF32였다. PyTorch는 cuDNN convolution에 TF32를 기본으로 허용한다(`torch.backends.cudnn.allow_tf32 = True`). Ampere GPU의 TF32는 곱셈 입력의 가수를 10비트로 줄인다. 루프는 배치 1짜리 conv를, vmap은 배치 32짜리 conv를 부르므로 cuDNN이 고르는 알고리즘과 누적 순서가 다르고 반올림 오차도 다르게 쌓인다. TF32를 끄면 두 결과의 상대 오차가 $$10^{-7}$$ 수준, 즉 FP32 반올림 수준으로 내려간다. fc 층의 행렬곱은 PyTorch 기본값에서 TF32를 쓰지 않으므로(`torch.backends.cuda.matmul.allow_tf32 = False`) 처음부터 오차가 작았다. 이 결과로 두 구현이 같은 값을 계산한다는 것을 확인했다. 다만 GPU에서 비교 테스트를 짤 때는 TF32 설정을 먼저 확인해야 한다.
 
 per-sample gradient의 평균은 배치 평균 손실의 기울기와 같아야 한다.
 
@@ -355,7 +355,7 @@ mean(per-sample) vs batch grad [fc2.bias]: 7.45e-09
 - `vmap`: `vmap(grad(compute_loss), in_dims=(None, None, 0, 0))`
 - `vmap_chunk32`: 같은 함수에 `chunk_size=32`. 배치를 32개씩 나눠 vmap을 여러 번 실행한다.
 
-시간은 워밍업 2회 후 7회(loop는 5회) 반복의 중앙값이다. 각 반복 앞뒤에 `torch.cuda.synchronize()`를 넣었다(이유는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 메모리는 `reset_peak_memory_stats()` 후 한 번 실행했을 때 `max_memory_allocated()`가 실행 전 할당량보다 늘어난 양이다. 파라미터는 이미 GPU에 있으므로 빠진다. FP32이고 cuDNN TF32는 기본값(켜짐)이다. GPU 실행 잠금을 잡고 다른 세션의 GPU 작업이 없는 상태로 쟀다.
+시간은 워밍업 2회 후 7회(loop는 5회) 반복의 중앙값이다. 각 반복 앞뒤에 `torch.cuda.synchronize()`를 넣었다(이유는 [CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 메모리는 `reset_peak_memory_stats()` 후 한 번 실행했을 때 `max_memory_allocated()`가 실행 전 할당량보다 늘어난 양이다. 파라미터는 이미 GPU에 있으므로 빠진다. FP32이고 cuDNN TF32는 기본값(켜짐)이다. 다른 GPU 작업이 없는 상태에서 쟀다.
 
 | B | loop (ms) | vmap (ms) | vmap chunk32 (ms) | 속도비 loop/vmap | loop peak (MiB) | vmap peak (MiB) | chunk32 peak (MiB) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -370,9 +370,9 @@ _그림 3. 배치 크기별 per-sample gradient 계산 시간(왼쪽, 로그 축
 
 루프 시간은 배치에 거의 정비례한다(B=8에서 256까지 32배일 때 21.5배). 샘플당 약 1.8 ms이고 대부분 작은 커널 실행과 파이썬 오버헤드이다. vmap은 같은 구간에서 6.9배만 늘었다. B=8에서는 커널이 GPU를 채우지 못해 시간이 고정비에 가깝고, B=256에 와서야 배치에 비례하는 구간에 들어선다. 그 결과 속도비가 4.7배에서 14.7배로 커진다.
 
-메모리는 결과 텐서가 지배한다. per-sample gradient 하나가 파라미터 수만큼인 4.6 MiB이므로 B=256의 결과는 $$256 \times 4.6 \approx 1172$$ MiB이다. vmap의 peak 1335 MiB는 결과에 중간값 약 160 MiB를 더한 값이다. 루프는 결과의 약 2배(2344.6 MiB)를 썼다. 샘플별 `p.grad.clone()` 리스트를 마지막에 `torch.stack`으로 새 텐서에 복사하는 순간 두 벌이 동시에 살아 있기 때문이다. `chunk_size=32`도 같은 이유로 2배에 가깝다. `_chunked_vmap`은 청크별 결과를 모은 뒤 `_concat_chunked_outputs`로 이어 붙인다(`torch/_functorch/vmap.py`). 이 모델처럼 결과가 중간값보다 큰 경우 `chunk_size`는 메모리를 줄이지 못하고 시간만 늘린다.
+메모리는 대부분 결과 텐서가 차지한다. per-sample gradient 하나가 파라미터 수만큼인 4.6 MiB이므로 B=256의 결과는 $$256 \times 4.6 \approx 1172$$ MiB이다. vmap의 peak 1335 MiB는 결과에 중간값 약 160 MiB를 더한 값이다. 루프는 결과의 약 2배(2344.6 MiB)를 썼다. 샘플별 `p.grad.clone()` 리스트를 마지막에 `torch.stack`으로 새 텐서에 복사하는 순간 두 벌이 동시에 살아 있기 때문이다. `chunk_size=32`도 같은 이유로 2배에 가깝다. `_chunked_vmap`은 청크별 결과를 모은 뒤 `_concat_chunked_outputs`로 이어 붙인다(`torch/_functorch/vmap.py`). 이 모델처럼 결과가 중간값보다 큰 경우 `chunk_size`는 메모리를 줄이지 못하고 시간만 늘린다.
 
-`chunk_size`가 효과를 보는 경우는 반대이다. 중간값이 크고 결과가 작을 때이다. vmap 안에서 기울기를 바로 노름으로 줄여 샘플당 스칼라 하나만 돌려주도록 바꿨다(`03c_chunk.py`, B=512).
+`chunk_size`는 반대로 중간값이 크고 결과가 작을 때 효과를 본다. vmap 안에서 기울기를 바로 노름으로 줄여 샘플당 스칼라 하나만 돌려주도록 바꿨다(`03c_chunk.py`, B=512).
 
 ```python
 def grad_norm(params, sample, label):
@@ -393,7 +393,7 @@ chunk_size=32       95.21 ms  peak +   290.5 MiB  결과 차이 9.5e-07
 chunk_size=8       220.51 ms  peak +    72.7 MiB  결과 차이 1.9e-06
 ```
 
-측정 방법은 앞 표와 같다(워밍업 2회, 5회 중앙값). 출력은 512개 스칼라뿐이지만 vmap 안에서는 샘플 512개의 기울기가 한꺼번에 만들어진다. 그래서 `chunk_size=None`의 peak가 4647.5 MiB이다. 기울기 한 벌($$512 \times 4.6 \approx 2343$$ MiB)과 제곱 같은 중간값이 같이 살아 있는 크기이다. 청크 크기를 줄이면 peak가 청크 크기에 비례해 줄어든다. `chunk_size=32`는 메모리를 16분의 1로 줄이면서 시간은 14% 늘었다. `chunk_size=8`은 청크 64개를 차례로 돌리므로 GPU를 채우지 못해 시간이 2.6배가 됐다. 결과 차이는 청크마다 배치 크기가 달라 생긴 FP32 반올림 수준이다. 메모리 문제가 있으면 `chunk_size`를 쓰라는 docstring의 안내는 이렇게 중간값이 결과보다 큰 경우에 맞는다.
+측정 방법은 앞 표와 같다(워밍업 2회, 5회 중앙값). 출력은 512개 스칼라뿐이지만 vmap 안에서는 샘플 512개의 기울기가 한꺼번에 만들어진다. 그래서 `chunk_size=None`의 peak가 4647.5 MiB이다. 기울기 한 벌($$512 \times 4.6 \approx 2343$$ MiB)과 제곱 같은 중간값이 같이 살아 있는 크기이다. 청크 크기를 줄이면 peak가 청크 크기에 비례해 줄어든다. `chunk_size=32`에서는 메모리가 16분의 1로 줄고 시간은 14% 늘었다. `chunk_size=8`은 청크 64개를 차례로 돌리므로 GPU를 채우지 못해 시간이 2.6배가 됐다. 결과 차이는 청크마다 배치 크기가 달라 생긴 FP32 반올림 수준이다. 메모리 문제가 있으면 `chunk_size`를 쓰라는 docstring의 안내는 이렇게 중간값이 결과보다 큰 경우에 맞는다.
 
 ## 7. 제약: vmap이 거부하는 코드
 
@@ -443,7 +443,7 @@ def branch_where(x):
   where 결과 = 루프 결과: True
 ```
 
-`.item()`은 샘플 4개의 값 가운데 하나를 파이썬 숫자로 고를 수 없다. `if x.sum() > 0`도 같은 이유로 실패한다. 파이썬 `if`는 `bool(tensor)`를 부르고, 샘플마다 참·거짓이 다를 수 있다. 함수는 한 번만 실행되므로 두 갈래를 동시에 탈 수 없다. 두 갈래를 모두 계산하고 `torch.where`로 고르면 연산이 되므로 배치 처리가 가능하다. 결과도 루프와 같다. `.item()`이 GPU 동기화를 일으키는 문제는 [파이썬 코드 프로파일링]({% post_url 2025-03-27-python-profiling-tools %})에서 다뤘다. vmap 안에서는 그 이전에 오류가 난다. 모양에만 기대는 분기(`if x.dim() == 2`)는 샘플마다 같으므로 문제가 없다.
+`.item()`은 샘플 4개의 값 가운데 하나를 파이썬 숫자로 고를 수 없다. `if x.sum() > 0`도 같은 이유로 실패한다. 파이썬 `if`는 `bool(tensor)`를 부르는데, 샘플마다 참·거짓이 다를 수 있다. 함수는 한 번만 실행되므로 두 갈래를 동시에 탈 수 없다. 두 갈래를 모두 계산하고 `torch.where`로 고르면 연산이 되므로 배치 처리가 가능하다. 결과도 루프와 같다. `.item()`이 GPU 동기화를 일으키는 문제는 [파이썬 코드 프로파일링]({% post_url 2025-03-27-python-profiling-tools %})에서 다뤘다. vmap 안에서는 그 이전에 오류가 난다. 모양에만 기대는 분기(`if x.dim() == 2`)는 샘플마다 같으므로 문제가 없다.
 
 ### BatchNorm
 
@@ -463,9 +463,9 @@ def loss_fn(params, buffers, x, t):
 [replace_all_batch_norm_modules_ 후 train 모드] ValueError: Expected more than 1 value per channel when training, got input size torch.Size([1, 8])
 ```
 
-이것은 vmap의 한계가 아니라 정의의 문제이다. 학습 모드 BatchNorm의 출력은 배치 안 다른 샘플에 의존하므로 "샘플 하나의 손실"이 정의되지 않는다. eval 모드(running 통계 사용)로 계산하거나, 샘플끼리 섞지 않는 GroupNorm·LayerNorm으로 바꾼다. Opacus 같은 DP 라이브러리도 BatchNorm을 GroupNorm으로 바꾸도록 요구한다.
+vmap의 한계가 아니라 정의의 문제이다. 학습 모드 BatchNorm의 출력은 배치 안 다른 샘플에 의존하므로 "샘플 하나의 손실"이 정의되지 않는다. eval 모드(running 통계 사용)로 계산하거나, 샘플끼리 섞지 않는 GroupNorm·LayerNorm으로 바꾼다. Opacus 같은 DP 라이브러리도 BatchNorm을 GroupNorm으로 바꾸도록 요구한다.
 
-둘째, 샘플이 아닌 단위로 vmap을 걸 때이다. 미니배치 여러 개나 앙상블 모델 여러 개를 한 번에 돌리면 BatchNorm은 배치된 입력으로 `running_mean`을 in-place 갱신하려 한다. `running_mean`은 배치 축이 없는 버퍼이므로 앞의 in-place 문제와 같다(`04b_batchnorm.py`, 16샘플 미니배치 5개).
+둘째, 샘플이 아닌 단위로 vmap을 걸 때도 막힌다. 미니배치 여러 개나 앙상블 모델 여러 개를 한 번에 돌리면 BatchNorm은 배치된 입력으로 `running_mean`을 in-place 갱신하려 한다. `running_mean`은 배치 축이 없는 버퍼이므로 앞의 in-place 문제와 같다(`04b_batchnorm.py`, 16샘플 미니배치 5개).
 
 ```python
 chunks = torch.randn(5, 16, 3)
@@ -532,7 +532,7 @@ $$
 \tilde g = \frac{1}{B}\left(\sum_{i=1}^{B} g_i \cdot \min\left(1, \frac{C}{\lVert g_i \rVert_2}\right) + \mathcal{N}(0, \sigma^2 C^2 I)\right)
 $$
 
-$$\lVert g_i \rVert_2$$는 모든 파라미터를 이어 붙인 벡터의 노름이다. per-sample gradient가 있으면 그대로 옮겨 쓸 수 있다(`05_dpsgd_ensemble.py`).
+$$\lVert g_i \rVert_2$$는 모든 파라미터를 이어 붙인 벡터의 노름이다. per-sample gradient가 있으면 이 식을 그대로 코드로 옮길 수 있다(`05_dpsgd_ensemble.py`).
 
 ```python
 def loss_one(params, model, x, y):
@@ -567,7 +567,7 @@ sigma=8.0 와 sigma=0 최종 파라미터 최대 차이: 8.594e-01
 [보통 SGD] 200 step 후 train acc = 0.994
 ```
 
-첫 step의 샘플별 기울기 노름은 중앙값 2.644, 최대 5.973이라 $$C=1$$에서 모든 샘플이 잘렸다(clip 비율 1.00). clipping만 한 $$\sigma=0$$은 정확도 0.982로 보통 SGD(0.994)보다 조금 낮다. $$\sigma=1$$도 정확도가 0.982로 같았지만, 최종 파라미터는 $$\sigma=0$$과 최대 0.12 차이가 났다. 잡음은 실제로 더해졌고, 이 쉬운 문제에서는 정확도를 바꾸지 않았다. 잡음 표준편차를 8배로 키우면 정확도가 0.953으로 떨어진다. 잡음의 표준편차는 $$\sigma C / B$$로 배치 크기에 반비례하므로, DP-SGD는 큰 배치를 선호한다. 6장의 측정처럼 큰 배치에서 vmap이 루프보다 크게 유리하다.
+첫 step의 샘플별 기울기 노름은 중앙값 2.644, 최대 5.973이라 $$C=1$$에서 모든 샘플이 잘렸다(clip 비율 1.00). clipping만 한 $$\sigma=0$$은 정확도 0.982로 보통 SGD(0.994)보다 조금 낮다. $$\sigma=1$$도 정확도가 0.982로 같았지만 최종 파라미터는 $$\sigma=0$$과 최대 0.12 차이가 났다. 잡음은 실제로 더해졌지만 이 쉬운 문제에서는 정확도를 바꾸지 않았다. 잡음 표준편차를 8배로 키우면 정확도가 0.953으로 떨어진다. 잡음의 표준편차는 $$\sigma C / B$$로 배치 크기에 반비례하므로 DP-SGD는 큰 배치를 선호한다. 6장의 측정처럼 큰 배치에서 vmap이 루프보다 크게 유리하다.
 
 이 구현은 원리 확인용이다. 실제 DP 학습에는 프라이버시 예산 $$(\varepsilon, \delta)$$ 계산(accountant)과 Poisson 샘플링이 필요하다. Opacus는 이 부분을 라이브러리로 제공한다.
 
@@ -596,7 +596,7 @@ stacked '0.weight' shape: (16, 256, 20)
 앙상블 16개 forward(입력 512x20): 루프 6.236 ms / vmap 0.590 ms
 ```
 
-이번에는 `in_dims=(0, 0, None)`으로 파라미터가 배치이고 입력이 공유이다. 구조만 빌려 쓰는 `base`는 `meta` 장치로 옮겨 실제 메모리를 쓰지 않게 한다. 공식 앙상블 튜토리얼도 같은 방법을 쓴다. forward 50회 중앙값으로 루프 6.236 ms, vmap 0.590 ms였다(워밍업 5회, `torch.no_grad()`). 같은 스크립트를 먼저 한 번 돌렸을 때는 루프 1.999 ms, vmap 0.413 ms였다. 두 번 모두 GPU 잠금을 잡고 쟀지만 ms 이하 측정은 실행마다 흔들렸다. 두 실행 모두 vmap이 4.8~10.6배 빨랐다. 작은 모델 16개의 커널 수십 개가 batched matmul 몇 개로 합쳐진 결과이다. docstring에 따르면 `stack_module_state`가 돌려주는 파라미터는 원래 파라미터와 autograd 기록이 이어지지 않는 새 leaf 텐서이다. 이 텐서를 optimizer에 넘겨 학습해도 원래 `models`의 파라미터는 바뀌지 않는다. 앙상블에 BatchNorm이 있으면 7장의 두 번째 경우에 해당한다.
+이번에는 `in_dims=(0, 0, None)`으로 파라미터에 배치 축을 두고 입력은 공유한다. 구조만 빌려 쓰는 `base`는 `meta` 장치로 옮겨 실제 메모리를 쓰지 않게 한다. 공식 앙상블 튜토리얼도 같은 방법을 쓴다. forward 50회 중앙값으로 루프 6.236 ms, vmap 0.590 ms였다(워밍업 5회, `torch.no_grad()`). 같은 스크립트를 먼저 한 번 돌렸을 때는 루프 1.999 ms, vmap 0.413 ms였다. 두 번 모두 다른 GPU 작업 없이 쟀지만 ms 이하 측정은 실행마다 흔들렸다. 두 실행 모두 vmap이 4.8~10.6배 빨랐다. 작은 모델 16개의 커널 수십 개가 batched matmul 몇 개로 합쳐진 결과이다. docstring에 따르면 `stack_module_state`가 돌려주는 파라미터는 원래 파라미터와 autograd 기록이 이어지지 않는 새 leaf 텐서이다. 이 텐서를 optimizer에 넘겨 학습해도 원래 `models`의 파라미터는 바뀌지 않는다. 앙상블에 BatchNorm이 있으면 7장의 두 번째 경우에 해당한다.
 
 ## 9. 함정과 체크리스트
 
@@ -607,7 +607,7 @@ stacked '0.weight' shape: (16, 256, 20)
 - 함수 안에서 배치 축 없는 텐서를 in-place로 바꾸지 않는다. `.item()`·`if tensor:` 대신 텐서 연산과 `torch.where`를 쓴다.
 - 학습 모드 BatchNorm은 per-sample gradient와 함께 쓸 수 없다. eval 모드나 GroupNorm으로 바꾼다. 미니배치·앙상블 단위 vmap이면 `replace_all_batch_norm_modules_`를 쓴다.
 - dropout 같은 난수 연산이 있으면 `randomness="different"`를 명시한다.
-- per-sample gradient 메모리는 결과 텐서가 지배한다: $$B \times$$ 파라미터 수 $$\times$$ 4바이트. 기울기를 그 자리에서 노름·내적으로 줄일 수 있으면 vmap 안에서 줄이고, 그때 `chunk_size`로 중간값 메모리를 조절한다.
+- per-sample gradient 메모리는 대부분 결과 텐서($$B \times$$ 파라미터 수 $$\times$$ 4바이트)가 차지한다. 기울기를 그 자리에서 노름·내적으로 줄일 수 있으면 vmap 안에서 줄이고, 그때 `chunk_size`로 중간값 메모리를 조절한다.
 - GPU에서 루프 결과와 비교할 때는 TF32 설정(`torch.backends.cudnn.allow_tf32`)을 확인한다. 켜져 있으면 conv 기울기의 상대 오차가 $$10^{-2}$$까지 벌어진다.
 
 ## 10. 정리
