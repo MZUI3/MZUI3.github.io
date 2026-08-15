@@ -357,7 +357,7 @@ def online_softmax_kernel(out_ptr, in_ptr, in_row_stride, out_row_stride, n_cols
         tl.store(out_row + col, tl.exp(x - m_row) / d_row, mask=col < n_cols)
 ```
 
-이 커널은 원소 하나씩이 아니라 타일의 각 칸마다 $$m$$, $$d$$를 따로 들고 있다가 마지막에 칸끼리 합친다. 칸마다 독립적으로 갱신하면 루프 안에 리덕션이 없어 빠르다. 5·6장 측정에서 online은 N=2048 이상에서 행 길이와 관계없이 약 215GB/s를 유지했고, N=131072에서 1블록 커널(65.5)과 `torch.softmax`(163.1)를 앞섰다. 읽기가 3분의 2 늘었으므로 2MN 기준 유효 대역폭의 상한은 이론적으로 $$320 \times 2/3 \approx 213$$GB/s이고, 측정값은 그 근처이다.
+이 커널은 원소 하나씩이 아니라 타일의 각 칸마다 $$m$$, $$d$$를 따로 들고 있다가 마지막에 칸끼리 합친다. 칸마다 독립적으로 갱신하면 루프 안에 리덕션이 없어 빠르다. 5·6장 측정에서 online은 N=2048 이상에서 행이 길어질수록 대체로 약 215GB/s로 모였고, N=131072에서 1블록 커널(65.5)과 `torch.softmax`(163.1)를 앞섰다. 읽기가 한 번 늘었으므로 2MN 기준 유효 대역폭의 상한은 이론적으로 $$320 \times 2/3 \approx 213$$GB/s이고, 측정값은 그 근처이다.
 
 ### 6.1 -inf 초기화가 만든 nan
 
@@ -471,7 +471,7 @@ Inductor가 persistent와 loop 리덕션을 고르는 기준은 `torch/_inductor
 
 - naive softmax는 연산 다섯 개가 각자 DRAM을 왕복해 $$8MN$$ 원소를 옮긴다. fused 커널은 $$2MN$$을 옮긴다. RTX 3060에서 측정한 속도 차이는 4.0배로 이동량 비율과 같다.
 - Triton에서는 행 하나를 프로그램 하나에 주고, `tl.arange` + mask로 블록을 만들고, `tl.max`·`tl.sum`으로 블록 리덕션을 쓴다. 커널 본문은 열 줄 남짓이다.
-- 이 커널은 N=2048~16384에서 315~320GB/s, 이론 대역폭 360GB/s의 89%를 냈다. `torch.compile`도 같은 값에 닿았다.
+- 이 커널은 N=2048~16384에서 315~320GB/s, 이론 대역폭 360GB/s의 89%까지 냈다. `torch.compile`도 같은 값에 닿았다.
 - 행이 레지스터에 들어가지 않을 만큼 길면(N=131072) 1블록 방식은 65.5GB/s로 떨어진다. online softmax는 최댓값과 합을 한 패스에서 구해 3MN 이동으로 버틴다. 같은 아이디어가 FlashAttention의 바탕이다.
 - Inductor는 같은 softmax라도 짧은 행에는 persistent reduction, 긴 행에는 online 2패스 루프를 만든다. 막힌 칸을 `tl.where`로 처리하고, L2 eviction 힌트로 두 번째 읽기를 캐시에서 받는다.
 

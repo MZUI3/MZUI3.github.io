@@ -445,7 +445,7 @@ at::Tensor fused_bias_gelu_forward_cuda(const at::Tensor& x_in, const at::Tensor
 
 GPU 쪽에서 새로 생기는 요소는 네 가지이다.
 
-1. **그리드와 블록**: 스레드 256개짜리 블록을 원소 수만큼 띄운다. 블록 수에 상한을 두고 커널 안에서 grid-stride loop로 남은 원소를 돈다. 이렇게 하면 원소 수가 그리드 한계를 넘어도 같은 커널로 처리된다.
+1. **그리드와 블록**: 스레드 256개짜리 블록을 원소를 모두 덮을 만큼 띄운다. 블록 수에 상한을 두고 커널 안에서 grid-stride loop로 남은 원소를 돈다. 이렇게 하면 원소 수가 그리드 한계를 넘어도 같은 커널로 처리된다.
 2. **AT_DISPATCH와 템플릿 커널**: CPU 때와 같은 매크로가 `scalar_t`를 정하고, `fused_bias_gelu_fwd_kernel<scalar_t>`가 dtype별로 인스턴스화된다.
 3. **스트림**: `at::cuda::getCurrentCUDAStream()`이 돌려주는 스트림에 커널을 올린다. 기본 스트림(`0`)에 올리면 사용자가 `with torch.cuda.stream(s):` 안에서 부를 때 앞선 연산과 순서가 어긋난다. 스트림 의미론은 [CUDA 스트림과 이벤트]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서 다룬다.
 4. **장치 가드와 오류 검사**: `CUDAGuard`는 범위 안에서 현재 장치를 입력의 장치로 바꾼다. GPU가 여러 개일 때 `cuda:1` 텐서를 `cuda:0`에서 처리하는 실수를 막는다. `C10_CUDA_KERNEL_LAUNCH_CHECK()`는 `cudaGetLastError()`로 launch 설정 오류를 바로 잡는다. 커널 실행 중 오류는 비동기로 나중에 드러난다.
@@ -610,7 +610,7 @@ ext = load(name="nvrtc_gelu", sources=[os.path.join(HERE, "csrc", "nvrtc_gelu.cp
 print(ext.init(NVRTC_DLL))
 ```
 
-이 구성이 빌드되기까지 오류 세 개를 거쳤다. 모두 Windows에서 C++ 확장을 쓸 때 다시 만날 수 있는 오류라 6장 체크리스트에 옮겼다.
+이 구성이 빌드되기까지 오류 세 개를 거쳤다. 모두 Windows에서 C++ 확장을 쓸 때 다시 만날 수 있는 오류이다. 두 번째 오류는 6장 체크리스트에도 옮겼다.
 
 1. `cuda_runtime.h(82): fatal error C1083: 'crt/host_config.h'`: `cuda_runtime.h`가 nvcc 휠의 `include/crt`를 찾는다. include 경로에 `cuda_nvcc/include`를 더해 해결했다.
 2. `error C2065`(`stream`이 선언되지 않았다는 오류)와 `fatal error C1075`(`{`의 짝이 없다는 오류): 코드에는 문제가 없었다. MSVC는 BOM 없는 소스를 시스템 코드 페이지(cp949)로 읽는다. 그러면 한글로 끝나는 `//` 주석의 마지막 바이트가 줄바꿈과 엮여 다음 줄까지 주석이 된다. `cpp_extension`이 기본으로 넣는 `/wd4819`가 그 경고(C4819)를 숨긴다. `/utf-8`을 주어 해결했다.
