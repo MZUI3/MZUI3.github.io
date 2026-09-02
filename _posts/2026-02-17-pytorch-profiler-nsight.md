@@ -11,21 +11,21 @@ description: "torch.profiler의 schedule·key_averages·chrome trace로 GPU가 �
 > - **다루는 API**: `torch.profiler.profile`, `torch.profiler.schedule`, `record_function`, `key_averages`, `export_chrome_trace`, `torch.cuda.nvtx`, `torch.cuda.memory._record_memory_history`
 {: .prompt-tip }
 
-> `nvidia-smi`를 보면 GPU 사용률이 30~40%에서 오르내린다. 배치를 키워도, 모델을 바꿔도 비슷하다. GPU가 무언가를 기다리고 있다는 것은 알겠는데, 그 무언가가 DataLoader인지, 로그를 찍는 `.item()`인지, 수백 개의 작은 커널을 띄우는 CPU인지는 `nvidia-smi`로 구분할 수 없다. 이 글은 이 질문을 프로파일러 출력으로 답하는 과정을 다룬다.
+> `nvidia-smi`를 보면 GPU 사용률이 30~40%에서 오르내린다. 배치를 키워도, 모델을 바꿔도 비슷하다. GPU가 무언가를 기다리고 있다는 것은 알겠는데, 그 무언가가 DataLoader인지, 로그를 찍는 `.item()`인지, 수백 개의 작은 커널을 띄우는 CPU인지는 `nvidia-smi`로 구분할 수 없다. 이 글은 이 질문에 프로파일러 출력으로 답하는 과정을 다룬다.
 
 ## 1. GPU가 기다리는 이유: 병목 6가지
 
-PyTorch 학습 step은 CPU와 GPU가 나눠서 실행한다. CPU의 파이썬 코드가 연산자를 호출하면 dispatcher를 거쳐 CUDA 커널이 GPU 큐(stream)에 들어가고, CPU는 커널이 끝나기를 기다리지 않고 다음 줄로 넘어간다. 이 비동기 구조는 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})에서 다뤘다. GPU가 쉬는 시간은 결국 "큐가 비어 있는 시간"이고, 큐가 비는 원인은 아래 6가지로 나눌 수 있다.
+PyTorch 학습 step은 CPU와 GPU가 나눠서 실행한다. CPU의 파이썬 코드가 연산자를 호출하면 dispatcher를 거쳐 CUDA 커널이 GPU 큐(stream)에 들어가고, CPU는 커널이 끝나기를 기다리지 않고 다음 줄로 넘어간다. 이 비동기 구조는 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})에서 다뤘다. GPU가 쉬는 시간은 "큐가 비어 있는 시간"이고 큐가 비는 원인은 아래 6가지로 나눌 수 있다.
 
 ![병목 유형 6가지](/assets/img/posts/pytorch-profiler-nsight/bottleneck-types.webp)
 _그림 1. GPU 학습에서 자주 만나는 병목 유형과 trace에서 보이는 모습, 주로 쓰는 처방이다. (출처: 직접 작성)_
 
 - **데이터 로딩**: CPU가 다음 배치를 만드는 동안 큐에 넣을 일이 없다. trace에서 CPU 쪽 `enumerate(DataLoader)#...` 구간이 길고 그 아래 GPU 줄이 비어 있다.
 - **CPU launch bound**: 커널 하나하나는 짧은데 CPU가 커널을 띄우는 속도가 GPU의 실행 속도보다 느리다. GPU 줄에 촘촘한 틈이 생긴다.
-- **동기화**: `.item()`, `print(tensor)`, `tensor.cpu()`, 불리언 마스크 인덱싱이 CPU를 GPU가 끝날 때까지 세운다. CPU가 서 있는 동안 다음 step의 커널이 큐에 쌓이지 않는다.
+- **동기화**: `.item()`, `print(tensor)`, `tensor.cpu()`, 불리언 마스크 인덱싱은 GPU가 끝날 때까지 CPU를 세운다. CPU가 서 있는 동안 다음 step의 커널이 큐에 쌓이지 않는다.
 - **작은 커널 다수**: 원소별(elementwise) 연산을 따로따로 실행하면 커널 수가 많아지고, 같은 텐서를 메모리에서 여러 번 읽고 쓴다. launch bound와 대역폭 병목을 같이 만든다.
 - **메모리 대역폭**: GPU는 바쁘지만 시간 대부분이 행렬곱이 아닌 원소별 커널에 쓰인다.
-- **통신**: 분산 학습에서 all-reduce가 계산과 겹치지 않고 따로 시간을 쓴다. 이 글의 환경(GPU 1장)에서는 재현하지 않는다. [DDP 내부 글]({% post_url 2025-05-26-pytorch-ddp-internals %})이 다룬다.
+- **통신**: 분산 학습에서 all-reduce가 계산과 겹치지 않고 따로 시간을 쓴다. 이 글의 환경(GPU 1장)에서는 재현하지 않는다. [DDP 내부 글]({% post_url 2025-05-26-pytorch-ddp-internals %})에서 다룬다.
 
 앞의 세 가지는 GPU 줄에 빈 곳이 생기는 병목이고, 뒤의 세 가지는 GPU가 바쁜데 일을 비효율적으로 하는 병목이다. 프로파일러는 둘을 구분하는 도구이다. 먼저 GPU 줄에 빈 곳이 있는지 보고, 있으면 그 시간에 CPU가 무엇을 하고 있었는지 본다.
 
@@ -33,7 +33,7 @@ _그림 1. GPU 학습에서 자주 만나는 병목 유형과 trace에서 보이
 
 `torch.profiler`는 Kineto 라이브러리 위에서 CPU 연산자 호출과 CUPTI가 수집한 CUDA 커널·메모리 복사를 한 타임라인에 모은다. 구현은 `torch/profiler/profiler.py`의 `_KinetoProfile`과 `profile` 클래스이고, 실제 수집은 `torch.autograd.profiler.profile(use_kineto=True)`를 감싸서 한다(`_KinetoProfile.prepare_trace`).
 
-학습 루프 전체를 기록하면 trace가 수백 MB로 커지고, 첫 몇 step은 cuBLAS 초기화·캐싱 할당기 워밍업 같은 일회성 비용이 섞인다. 그래서 `schedule`로 기록할 step을 고른다. 아래는 MLP 하나를 10 step 돌리면서 프로파일러를 켠 최소 예이다.
+학습 루프 전체를 기록하면 trace가 수백 MB로 커지고, 첫 몇 step에는 cuBLAS 초기화·캐싱 할당기 워밍업 같은 일회성 비용이 섞인다. 그래서 `schedule`로 기록할 step을 고른다. 아래는 MLP 하나를 10 step 돌리면서 프로파일러를 켠 최소 예이다.
 
 ```python
 import torch, torch.nn as nn
@@ -73,7 +73,7 @@ print(prof.key_averages().table(sort_by="cuda_time_total", row_limit=8, max_name
 ['NONE', 'NONE', 'NONE', 'WARMUP', 'WARMUP', 'RECORD', 'RECORD', 'RECORD_AND_SAVE', 'NONE', 'NONE']
 ```
 
-`schedule`이 돌려주는 함수는 step 번호를 받아 `ProfilerAction`을 돌려준다. `torch/profiler/profiler.py`의 `schedule_fn`을 보면 동작이 그대로 드러난다. 처음 `skip_first` step은 `NONE`이고, 이후 `wait + warmup + active` 길이의 주기 안에서 `wait` 구간은 `NONE`, `warmup` 구간은 `WARMUP`, 나머지는 `RECORD`이며 주기의 마지막 step만 `RECORD_AND_SAVE`이다. `RECORD_AND_SAVE`가 끝날 때 `on_trace_ready` 콜백이 불린다. `repeat=1`이면 주기를 한 번만 돌고 그 뒤는 다시 `NONE`이다. warmup 구간은 수집을 켜 두되 결과를 버리는 구간으로, 프로파일러 자체의 시작 비용이 기록에 섞이지 않게 한다. `warmup=0`이면 "Profiler won't be using warmup, this can skew profiler results" 경고가 뜬다.
+`schedule`이 돌려주는 함수는 step 번호를 받아 `ProfilerAction`을 돌려준다. `torch/profiler/profiler.py`의 `schedule_fn`을 보면 동작이 그대로 드러난다. 처음 `skip_first` step은 `NONE`이다. 이후 `wait + warmup + active` 길이의 주기 안에서 `wait` 구간은 `NONE`, `warmup` 구간은 `WARMUP`, 나머지는 `RECORD`이며 주기의 마지막 step만 `RECORD_AND_SAVE`이다. `RECORD_AND_SAVE`가 끝날 때 `on_trace_ready` 콜백이 불린다. `repeat=1`이면 주기를 한 번만 돌고 그 뒤는 다시 `NONE`이다. warmup 구간은 수집을 켜 두되 결과를 버리는 구간으로, 프로파일러 자체의 시작 비용이 기록에 섞이지 않게 한다. `warmup=0`이면 "Profiler won't be using warmup, this can skew profiler results" 경고가 뜬다.
 
 `prof.step()`을 빼먹으면 schedule이 step 0에 머물러 아무것도 기록하지 않는다. 기록된 각 step은 `ProfilerStep#N`이라는 구간으로 trace에 남는다.
 
@@ -188,7 +188,7 @@ print("launch->start delay us:", round(k["ts"] - r["ts"], 1))
 launch->start delay us: 5460.8
 ```
 
-`ts`와 `dur`의 단위는 마이크로초이다. `cudaLaunchKernel`은 CPU에서 13.9us 걸렸고, 커널은 그보다 5.5ms 뒤에 GPU에서 시작해 0.3ms 실행됐다. launch와 실행 사이의 5.5ms는 그 앞에 큐에 쌓인 커널이 GPU에서 처리되는 시간이다. CPU가 GPU보다 앞서 달리고 있다는 뜻이고, 이 상태가 GPU가 쉬지 않는 정상 상태이다. 반대로 launch 직후 커널이 바로 시작하고 커널 사이에 틈이 있으면 GPU가 CPU를 기다리는 상태이다. 커널 이벤트의 `args`에는 grid·block 크기, 스레드당 레지스터, 추정 occupancy도 들어 있다.
+`ts`와 `dur`의 단위는 마이크로초이다. `cudaLaunchKernel`은 CPU에서 13.9us 걸렸고, 커널은 그보다 5.5ms 뒤에 GPU에서 시작해 0.3ms 실행됐다. launch와 실행 사이의 5.5ms는 그 앞에 큐에 쌓인 커널이 GPU에서 처리되는 시간이다. CPU가 GPU보다 앞서 달리고 있다는 뜻이고, GPU가 쉬지 않는 이 상태가 정상이다. 반대로 launch 직후 커널이 바로 시작하고 커널 사이에 틈이 있으면 GPU가 CPU를 기다리는 상태이다. 커널 이벤트의 `args`에는 grid·block 크기, 스레드당 레지스터, 추정 occupancy도 들어 있다.
 
 Perfetto 화면을 그대로 캡처하는 대신, 이 글은 trace JSON을 직접 읽어 필요한 줄만 다시 그린다. 구간 이벤트에서 `record_function` 구간(CPU 줄)과 `kernel`·`gpu_memcpy`·`gpu_memset`(GPU 줄)만 골라 `broken_barh`로 그린 것이 4절의 그림 2이다. GPU 바쁜 시간 비율은 기록한 step 범위 안의 GPU 작업 구간을 합집합으로 합친 길이를 step 범위 길이로 나눠 계산했다(`analyze.py`의 `union_len`).
 
@@ -286,7 +286,7 @@ def train_steps(it, fwd, opt, per_step_item, n_steps, prof=None, log_every=20):
     return seen
 ```
 
-측정 조건은 다음과 같다. Windows 11, PyTorch 2.11.0(CUDA 12.8), RTX 3060 12GB에서 배치 512, FP32, AdamW(기본값인 foreach 구현). 변형마다 워밍업 15 step(compile 포함) 뒤 60 step의 벽시계 시간을 `torch.cuda.synchronize()`로 감싸 재고, 이것을 3번 반복해 중앙값을 쓴다. 이 측정 동안 프로파일러는 끈다. 그 다음 `schedule(wait=1, warmup=3, active=5)`로 5 step을 따로 기록해 trace를 남긴다. 실행 스크립트는 `run_case.py`이고, A·B와 C·D를 GPU 잠금을 잡은 프로세스 두 개로 나눠 돌렸다.
+측정 조건은 다음과 같다. Windows 11, PyTorch 2.11.0(CUDA 12.8), RTX 3060 12GB에서 배치 512, FP32, AdamW(기본값인 foreach 구현)로 학습했다. 변형마다 워밍업 15 step(compile 포함) 뒤 60 step의 벽시계 시간을 `torch.cuda.synchronize()`로 감싸 재고 3번 반복해 중앙값을 쓴다. 이 측정 동안 프로파일러는 끈다. 그다음 `schedule(wait=1, warmup=3, active=5)`로 5 step을 따로 기록해 trace를 남긴다. 실행 스크립트는 `run_case.py`이고, A·B와 C·D를 프로세스 두 개로 나누고, GPU를 쓰는 다른 실험과 겹치지 않게 돌렸다.
 
 ```text
 A_baseline   warmup    1.9s  step  135.20 ms  ['119.05', '135.20', '150.22']
@@ -295,7 +295,7 @@ C_noitem     warmup    1.8s  step   45.22 ms  ['45.60', '45.17', '45.22']
 D_compile    warmup    3.1s  step   34.53 ms  ['34.53', '34.63', '33.94']
 ```
 
-A의 세 반복이 119~150ms로 흩어진 것은 CPU에서 하는 데이터 전처리가 다른 프로세스의 CPU 사용에 영향을 받기 때문으로 보인다. GPU 잠금은 GPU만 독점하고 CPU 16스레드는 다른 작업과 나눠 쓴다. D의 워밍업 3.1s는 Inductor 캐시가 이미 있는 상태의 값이다(이 실험 전에 같은 모델을 여러 번 컴파일했다).
+A의 세 반복이 119~150ms로 흩어진 것은 CPU에서 하는 데이터 전처리가 다른 프로세스의 CPU 사용에 영향을 받기 때문으로 보인다. GPU는 다른 실험과 겹치지 않게 했지만 CPU 16스레드는 다른 작업과 나눠 썼다. D의 워밍업 3.1s는 Inductor 캐시가 이미 있는 상태의 값이다(이 실험 전에 같은 모델을 여러 번 컴파일했다).
 
 ![변형 A~D의 trace 타임라인](/assets/img/posts/pytorch-profiler-nsight/timeline.webp)
 _그림 2. 변형 A~D의 trace를 다시 그린 타임라인이다. 위 줄은 CPU의 record_function 구간, 아래 줄은 GPU 커널·복사이다. 빗금은 cudaStreamSynchronize이다. 네 그림의 가로축 축척이 같다. (출처: 직접 작성)_
@@ -358,7 +358,7 @@ Synchronized DataLoader Pattern: 1 events matched.
 
 ### B: num_workers=6, GPU 81%
 
-`num_workers=6`, `pin_memory=True`, `persistent_workers=True`, `prefetch_factor=4`로 바꾸면 `data` 구간이 step당 0.54ms로 줄고 step 시간이 135.2ms에서 48.1ms로 줄었다. 워커 프로세스가 미리 만들어 둔 배치를 메인 프로세스는 큐에서 꺼내기만 한다. Windows는 `spawn` 시작 방식만 쓰므로 `Dataset` 객체가 워커마다 pickle로 전달되고, 학습 스크립트에 `if __name__ == "__main__":` 보호가 있어야 한다([멀티프로세싱 시작 방식 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})).
+`num_workers=6`, `pin_memory=True`, `persistent_workers=True`, `prefetch_factor=4`로 바꾸자 `data` 구간이 step당 0.54ms로, step 시간이 135.2ms에서 48.1ms로 줄었다. 워커 프로세스가 미리 만들어 둔 배치를 메인 프로세스는 큐에서 꺼내기만 한다. Windows는 `spawn` 시작 방식만 쓰므로 `Dataset` 객체가 워커마다 pickle로 전달되고, 학습 스크립트에 `if __name__ == "__main__":` 보호가 있어야 한다([멀티프로세싱 시작 방식 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})).
 
 그림 2의 B 줄에서 GPU 줄은 거의 차 있지만 빗금 구간이 남아 있다. `cudaStreamSynchronize`는 여전히 step당 1번, 평균 8.0ms이다. 동기화가 일어나는 순간 GPU 큐에는 그 step의 커널만 남아 있고, 동기화가 풀린 뒤 CPU가 다음 step의 첫 커널을 띄울 때까지 GPU는 빈다. 그림의 GPU 줄에서 빗금이 끝나는 지점마다 보이는 좁은 틈이 그것이다.
 
@@ -366,7 +366,7 @@ Synchronized DataLoader Pattern: 1 events matched.
 
 손실을 GPU 텐서에 더해 두고 20 step마다 한 번만 `.item()`을 부르면 `cudaStreamSynchronize`가 trace에서 사라진다. 벽시계 기준 step 시간은 48.1ms에서 45.2ms로 줄었다. 줄어든 폭(2.9ms)이 작은 이유는 B에서 이미 GPU가 81% 바빴기 때문이다.
 
-그림 2의 C 줄은 다른 문제를 보여 준다. 동기화가 없어졌는데도 GPU 줄 중간에 큰 틈이 생겼고, CPU 줄의 `fwd_bwd` 구간이 B보다 길어졌다(step당 34.7ms → 53.1ms). 프로파일러가 켜진 상태에서는 연산자 호출마다 기록 비용이 붙어 CPU 쪽이 느려진다. step당 커널 525개를 띄우는 CPU 시간이 GPU의 실행 시간(step당 약 36ms)을 넘어서면 큐가 비고, GPU가 CPU를 기다린다. 이것이 CPU launch bound 상태이다. 프로파일러를 끈 벽시계 측정에서는 C가 B보다 빨랐으니, 이 틈은 프로파일러가 부풀린 부분이 섞여 있다. 그래도 "CPU 쪽 launch 시간이 GPU 시간과 비슷하다"는 신호로는 유효하다. 프로파일러 trace는 병목의 위치를 알려 주고, 개선 폭은 프로파일러를 끈 측정으로 확인해야 한다.
+그림 2의 C 줄은 다른 문제를 보여 준다. 동기화가 없어졌는데도 GPU 줄 중간에 큰 틈이 생겼고, CPU 줄의 `fwd_bwd` 구간이 B보다 길어졌다(step당 34.7ms → 53.1ms). 프로파일러가 켜진 상태에서는 연산자 호출마다 기록 비용이 붙어 CPU 쪽이 느려진다. step당 커널 525개를 띄우는 CPU 시간이 GPU의 실행 시간(step당 약 36ms)을 넘어서면 큐가 비고, GPU가 CPU를 기다린다. 이것이 CPU launch bound 상태이다. 프로파일러를 끈 벽시계 측정에서는 C가 B보다 빨랐으니 이 틈에는 프로파일러가 부풀린 부분이 섞여 있다. 그래도 "CPU 쪽 launch 시간이 GPU 시간과 비슷하다"는 신호로는 유효하다. 프로파일러 trace는 병목의 위치를 알려 주고, 개선 폭은 프로파일러를 끈 측정으로 확인해야 한다.
 
 커널 크기를 보면 이유가 드러난다. 기록한 step 안에서 CPU가 launch한 커널을 `correlation`으로 짝지어 모으고, 행렬곱(이름에 `gemm`이 들어간 것)과 나머지로 나누면 다음과 같다(`kern_break.py`, step당 값).
 
@@ -377,11 +377,11 @@ C_noitem    launches/step   526  kernel  41.21 ms/step  gemm  18.04  other  23.1
 D_compile   launches/step   161  kernel  31.69 ms/step  gemm  19.23  other  12.46  <10us   48  median  34.0us
 ```
 
-A~C에서 step당 커널 525개 중 행렬곱이 아닌 커널이 GPU 시간의 56%(A 기준 19.6ms)를 쓴다. 커널 실행 시간의 중앙값은 약 21us이고, 10us보다 짧은 커널이 91개이다. 같은 코드인 A·B·C의 커널 시간이 34.8~41.2ms로 흔들린다. 이 GPU는 화면 출력도 맡고 있고, 측정 잠금 밖에서 GPU를 쓰는 작업이 있었을 수 있어 커널 시간 비교는 10~20% 오차를 안고 본다. 커널 수를 셀 때 GPU 쪽 `kernel` 이벤트를 시간 범위로 자르면 안 된다. 동기화가 없는 C·D에서는 CPU가 앞서 달려서, CPU 쪽 `ProfilerStep` 범위 안에 앞 step의 커널이 섞이고 뒤 step의 커널이 빠진다.
+A~C에서 step당 커널 525개 중 행렬곱이 아닌 커널이 GPU 시간의 56%(A 기준 19.6ms)를 쓴다. 커널 실행 시간의 중앙값은 약 21us이고, 10us보다 짧은 커널이 91개이다. 같은 코드인 A·B·C의 커널 시간이 34.8~41.2ms로 흔들린다. 이 GPU는 화면 출력도 맡고 있고 실험 말고도 GPU를 쓴 작업이 있었을 수도 있어, 커널 시간 비교는 10~20% 오차를 감안하고 본다. 커널 수를 셀 때 GPU 쪽 `kernel` 이벤트를 시간 범위로 자르면 안 된다. 동기화가 없는 C·D에서는 CPU가 앞서 달려서, CPU 쪽 `ProfilerStep` 범위 안에 앞 step의 커널이 섞이고 뒤 step의 커널이 빠진다.
 
 ### D: torch.compile, launch 525번 → 161번
 
-`torch.compile(model)`로 감싸면 Inductor가 LayerNorm·GELU를 이루는 원소별 연산을 Triton 커널 몇 개로 합친다(fusion). 컴파일 과정은 [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})이 다룬다.
+`torch.compile(model)`로 감싸면 Inductor가 LayerNorm·GELU를 이루는 원소별 연산을 Triton 커널 몇 개로 합친다(fusion). 컴파일 과정은 [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 다룬다.
 
 ```text
 -------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
@@ -407,7 +407,7 @@ Self CUDA time total: 237.425ms
 - `cudaDeviceSynchronize` 1번(111.6ms)은 `ProfilerStep` 바깥, 기록을 끝낼 때 불렸다. 동기화가 없는 D에서는 CPU가 GPU보다 몇 step 앞서 있어서, 기록을 마칠 때 큐에 남은 GPU 작업을 기다린 시간으로 보인다. 그래서 D의 `ProfilerStep` 평균(26.2ms)은 실제 step 시간보다 짧게 나온다.
 - 표 위쪽은 `Torch-Compiled Region`, `CompiledFunction`, `## Call CompiledFxGraph ...` 같은 컴파일된 그래프 단위 행이 차지한다. 개별 aten 연산자 대신 그래프 하나가 한 행으로 잡힌다. 그래프 안의 커널을 보려면 trace를 연다.
 - step당 launch 수가 525번에서 161번으로 줄었다. trace에서 `cudaLaunchKernel`은 step당 81번, `cuLaunchKernel`은 step당 80번이다. Inductor가 만든 Triton 커널은 런타임 API가 아니라 드라이버 API(`cuLaunchKernel`)로 띄워지므로 두 이름을 같이 세야 한다.
-- 행렬곱이 아닌 커널 시간이 step당 19.6ms(A)에서 12.5ms로 줄었다. 원소별 연산을 합치면 중간 텐서를 메모리에 썼다가 다시 읽는 일이 줄어든다. 이 모델의 행렬곱은 FP32 `ampere_sgemm`이라 compile로는 빨라지지 않는다. D의 행렬곱 시간 19.2ms는 A·B의 15~16ms보다 크게 나왔는데, compile 뒤 일부 행렬곱이 다른 커널(`ampere_sgemm_64x64_nt`)로 바뀐 영향과 측정 사이의 흔들림이 섞여 있어 이 실험만으로는 가르지 못했다.
+- 행렬곱이 아닌 커널 시간이 step당 19.6ms(A)에서 12.5ms로 줄었다. 원소별 연산을 합치면 중간 텐서를 메모리에 썼다가 다시 읽는 일이 줄어든다. 이 모델의 행렬곱은 FP32 `ampere_sgemm`이라 compile로는 빨라지지 않는다. D의 행렬곱 시간 19.2ms는 A·B의 15~16ms보다 크게 나왔다. compile 뒤 일부 행렬곱이 다른 커널(`ampere_sgemm_64x64_nt`)로 바뀐 영향과 측정 사이의 흔들림이 섞여 있어 이 실험만으로는 둘을 가르지 못했다.
 - `fwd_bwd` 구간의 CPU 시간이 step당 19.4ms로 줄었고, GPU 바쁜 비율이 98%가 됐다. 벽시계 step 시간은 45.2ms에서 34.5ms로 줄었다.
 
 ![step 시간과 GPU 바쁜 비율](/assets/img/posts/pytorch-profiler-nsight/step-time.webp)
@@ -424,7 +424,7 @@ _그림 3. 변형별 step 시간 중앙값(막대, 프로파일러 끔)과 trace
 
 step 시간은 프로파일러를 끈 60 step × 3회의 중앙값, 나머지 열은 프로파일러를 켠 5 step의 trace에서 계산했다. 커널 수는 CPU 쪽 launch 호출(`cudaLaunchKernel`+`cuLaunchKernel`) 수이다. C가 1번 많은 것은 `running += loss.detach()`의 덧셈 커널이다. A·B의 `loss.item()`은 커널이 아니라 장치→호스트 복사(`cudaMemcpyAsync`)를 쓴다.
 
-D에서 GPU가 98% 바쁘다면 남은 병목은 GPU 계산 자체이다. 그런데 D의 커널 시간 합은 step당 31.7ms이고 벽시계 step 시간은 34.5ms이다. 남은 3ms가 어디서 오는지 가르려고 DataLoader만 돌린 처리량과, GPU에 올려 둔 고정 배치로 학습만 돌린 속도를 따로 쟀다(`diag.py`, 60 step × 3회 중앙값).
+D에서 GPU가 98% 바쁘다면 남은 병목은 GPU 계산 자체이다. 그런데 D의 커널 시간 합은 step당 31.7ms이고 벽시계 step 시간은 34.5ms이다. 남은 3ms가 어디서 오는지 알아보려고 DataLoader만 돌린 처리량과, GPU에 올려 둔 고정 배치로 학습만 돌린 속도를 따로 쟀다(`diag.py`, 60 step × 3회 중앙값).
 
 ```python
 def static_batch(use_compile, n=60, reps=3):
@@ -449,12 +449,12 @@ static batch compile=True : wall  31.38 ms/step  CPU issue  28.88  GPU(event)  3
 
 `CPU issue`는 60 step을 큐에 다 넣고 `synchronize` 전까지 걸린 CPU 시간이고, `GPU(event)`는 첫 step 앞과 마지막 step 뒤에 기록한 CUDA event 사이의 GPU 시간이다. 읽으면 다음과 같다.
 
-- 고정 배치로 compile한 학습은 step당 31.4ms이고, D trace의 커널 시간 합(31.7ms)과 거의 같다. GPU 계산이 바닥이다.
-- 같은 학습에서 CPU가 큐를 채우는 시간이 28.9ms로 GPU 시간의 92%이다. CPU가 조금만 느려져도 다시 launch bound가 된다. compile 전(42.6ms 대 43.6ms)은 이 비율이 98%였다. C 단계가 프로파일러를 켜자 곧바로 launch bound로 보인 이유이다.
+- 고정 배치로 compile한 학습은 step당 31.4ms이고, D trace의 커널 시간 합(31.7ms)과 거의 같다. GPU 계산 시간이 하한이다.
+- 같은 학습에서 CPU가 큐를 채우는 시간이 28.9ms로 GPU 시간의 92%이다. CPU가 조금만 느려져도 다시 launch bound가 된다. compile 전(42.6ms 대 43.6ms)은 이 비율이 98%였다. C 단계에서 프로파일러를 켜자 곧바로 launch bound로 보인 이유가 이것이다.
 - DataLoader만 돌리면 배치 하나에 25.7ms가 걸린다. 학습 step(31.4ms)보다 빠르지만 여유가 18%뿐이다. 워커를 12개로 늘려도 27.1ms로 빨라지지 않았다. 워커 수가 아니라 메인 프로세스 쪽(배치 25MB를 공유 메모리로 받아 pinned 메모리로 옮기는 일)이나 다른 작업과 나눠 쓰는 CPU가 한계인 것으로 보인다. 이 부분은 이 실험으로 확인하지 못했다.
 - D의 벽시계 34.5ms와 고정 배치 31.4ms의 차이 3.1ms가 실제 데이터 로딩이 남긴 몫이다.
 
-다음 단계는 병목별로 다르다. GPU 계산은 AMP·TF32로 행렬곱을 줄이고([AMP 글]({% post_url 2026-01-13-pytorch-amp-gradscaler %})), CPU launch는 CUDA Graphs(`torch.compile(mode="reduce-overhead")`)나 `AdamW(fused=True)`로 줄이며([CUDA Graphs 글]({% post_url 2026-02-04-pytorch-cuda-graphs %})), 데이터는 uint8 그대로 GPU에 보낸 뒤 GPU에서 정규화해 전송량을 4분의 1로 줄인다([DataLoader 글]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %})). 이 글에서는 이 세 가지를 측정하지 않았다.
+다음 단계는 병목별로 다르다. GPU 계산은 AMP·TF32로 행렬곱을 줄인다([AMP 글]({% post_url 2026-01-13-pytorch-amp-gradscaler %})). CPU launch는 CUDA Graphs(`torch.compile(mode="reduce-overhead")`)나 `AdamW(fused=True)`로 줄인다([CUDA Graphs 글]({% post_url 2026-02-04-pytorch-cuda-graphs %})). 데이터는 uint8 그대로 GPU에 보낸 뒤 GPU에서 정규화해 전송량을 4분의 1로 줄인다([DataLoader 글]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %})). 이 글에서는 이 세 가지를 측정하지 않았다.
 
 ## 6. 메모리 보기: profile_memory와 _record_memory_history
 
@@ -471,13 +471,13 @@ static batch compile=True : wall  31.38 ms/step  CPU issue  28.88  GPU(event)  3
 
 `aten::mul` 416번이 2 step 동안 1.22GB를 할당했다. 이 값은 할당량의 누적이지 동시에 잡은 양이 아니다. 같은 실행의 최대 할당량은 744.0MB였다(`torch.cuda.max_memory_allocated`). 원소별 연산마다 새 출력 텐서를 만들고, 그중 일부는 backward를 위해 저장된다. 4절 D에서 fusion이 이 중간 텐서를 줄였다.
 
-시간 축에서 메모리를 보려면 `prof.export_memory_timeline`이 있지만, PyTorch 2.11에서는 다음 경고가 뜬다.
+시간에 따른 메모리 변화는 `prof.export_memory_timeline`으로 볼 수 있지만, PyTorch 2.11에서는 다음 경고가 뜬다.
 
 ```text
 FutureWarning: `export_memory_timeline` is deprecated and will be removed in a future version. Please use `torch.cuda.memory._record_memory_history` and `torch.cuda.memory._export_memory_snapshot` instead.
 ```
 
-권장 경로인 메모리 스냅샷은 캐싱 할당기가 할당·해제 이벤트를 직접 기록한다. 프로파일러와 같이 켤 수 있다.
+권장 경로인 메모리 스냅샷에는 캐싱 할당기가 할당·해제 이벤트를 직접 기록한다. 프로파일러와 같이 켤 수 있다.
 
 ```python
 torch.cuda.memory._record_memory_history(max_entries=100000)
@@ -496,17 +496,17 @@ trace events: 2976 actions: ['alloc', 'free_completed', 'free_requested']
 peak allocated (MB): 744.0
 ```
 
-스냅샷 파일은 [pytorch.org/memory_viz](https://pytorch.org/memory_viz)에 끌어다 놓으면 시간에 따른 할당 그래프와 각 블록을 만든 호출 스택이 나온다. `segments`와 `device_traces`의 의미, 예약 메모리와 할당 메모리의 차이는 [CUDA 캐싱 할당기 글]({% post_url 2025-04-04-pytorch-cuda-caching-allocator %})에서 다뤘다. Windows에서는 실행 시작 때 `record_context_cpp is not support on non-linux non-x86_64 platforms` 경고가 떠서, 스냅샷의 스택에는 파이썬 프레임만 남고 C++ 프레임은 빠진다.
+스냅샷 파일을 [pytorch.org/memory_viz](https://pytorch.org/memory_viz)에 끌어다 놓으면 시간에 따른 할당 그래프와 각 블록을 만든 호출 스택이 나온다. `segments`와 `device_traces`의 의미, 예약 메모리와 할당 메모리의 차이는 [CUDA 캐싱 할당기 글]({% post_url 2025-04-04-pytorch-cuda-caching-allocator %})에서 다뤘다. Windows에서는 실행을 시작할 때 `record_context_cpp is not support on non-linux non-x86_64 platforms` 경고가 떠서, 스냅샷의 스택에는 파이썬 프레임만 남고 C++ 프레임은 빠진다.
 
 ## 7. Nsight Systems: NVTX 범위와 nsys 명령
 
 NVIDIA Nsight Systems(`nsys`)는 프로세스 전체를 시스템 수준에서 기록한다. CUDA API·커널뿐 아니라 OS 런타임 호출(`osrt`), cuDNN·cuBLAS 호출, CPU 스레드 상태, 여러 프로세스를 한 타임라인에 놓는다. torch.profiler가 PyTorch 연산자 이름을 아는 대신 PyTorch 프로세스 안만 본다면, Nsight Systems는 PyTorch를 모르는 대신 프로세스 밖까지 본다. DataLoader 워커 프로세스, NCCL 통신, 다른 프로세스와의 GPU 경쟁을 보려면 Nsight Systems가 필요하다.
 
-이 환경에는 Nsight Systems가 설치되어 있지 않다. 설치는 NVIDIA 공식 다운로드에서 사용자가 해야 하는 일이므로, 이 절의 명령과 옵션은 [Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)(2026.6 판)를 기준으로 정리했고 직접 실행하지 않았다.
+이 환경에는 Nsight Systems가 설치되어 있지 않다. NVIDIA 공식 다운로드에서 따로 설치해야 하므로, 이 절의 명령과 옵션은 [Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)(2026.6 판)를 기준으로 정리했고 직접 실행하지 않았다.
 
 ### NVTX로 구간 이름 붙이기
 
-Nsight Systems는 `record_function` 이름을 모른다. 같은 구실을 하는 것이 NVTX(NVIDIA Tools Extension) 범위이다. PyTorch는 `torch.cuda.nvtx`로 감싸 둔다(`torch/cuda/nvtx.py`).
+Nsight Systems는 `record_function` 이름을 모른다. 같은 구실을 하는 것이 NVTX(NVIDIA Tools Extension) 범위이다. PyTorch에서는 `torch.cuda.nvtx`가 이를 감싸고 있다(`torch/cuda/nvtx.py`).
 
 ```python
 import torch.cuda.nvtx as nvtx
@@ -543,17 +543,17 @@ nsys profile -t cuda,nvtx,osrt --capture-range=cudaProfilerApi --capture-range-e
 nsys stats --report cuda_gpu_kern_sum --report nvtx_sum --report cuda_api_sum report1.nsys-rep
 ```
 
-User Guide 기준으로 정리하면 다음과 같다.
+명령 옵션을 User Guide 기준으로 정리했다.
 
 - `-t`/`--trace`로 기록할 API를 고르고, `-o`로 이름을 준 `.nsys-rep` 파일이 생긴다.
 - `--capture-range`는 `none`(기본), `cudaProfilerApi`, `hotkey`, `nvtx` 중 하나이다.
 - `--capture-range-end`는 `stop`, `stop-shutdown`(기본), `repeat[:N]` 등을 받는다. `stop`은 첫 기록 구간이 끝나면 수집을 멈추고 앱은 계속 실행한다.
-- `--cuda-memory-usage=true`를 주면 커널의 GPU 메모리 사용량도 추적한다. 문서는 이 옵션의 실행 시간 오버헤드가 클 수 있다고 적는다.
+- `--cuda-memory-usage=true`를 주면 커널의 GPU 메모리 사용량도 추적한다. 문서에는 이 옵션의 실행 시간 오버헤드가 클 수 있다고 적혀 있다.
 - Windows 대상도 지원하지만 CLI를 관리자 권한으로 실행해야 한다. `-t`에 넣을 수 있는 값은 대상 OS마다 다르므로 Windows에서는 `nsys profile --help`로 확인한다.
 
 `.nsys-rep`를 Nsight Systems GUI로 열면 4절 그림 2와 같은 모양의 타임라인이 나온다. 줄마다 CPU 스레드, CUDA API, GPU stream, NVTX 범위가 놓인다. 판단 방법은 torch.profiler와 같다. GPU 줄의 빈 곳을 먼저 찾고, 그 시각의 CPU 스레드와 NVTX 범위를 본다. `nsys stats`의 `cuda_gpu_kern_sum`은 2절 `key_averages`의 커널 행에, `nvtx_sum`은 `record_function` 행에 해당한다.
 
-두 도구의 역할은 다음과 같이 나눌 수 있다. 이 표는 글쓴이의 정리이다.
+두 도구의 역할을 나름대로 정리하면 다음 표와 같다.
 
 | 질문 | torch.profiler | Nsight Systems |
 |---|---|---|
@@ -567,14 +567,14 @@ User Guide 기준으로 정리하면 다음과 같다.
 
 - **프로파일러를 켠 시간으로 개선 폭을 재지 않는다**: 이 실험에서 C의 `fwd_bwd` CPU 시간은 프로파일러를 켜자 B보다 길게 나왔고, 벽시계 측정에서는 C가 B보다 빨랐다. trace로 병목 위치를 찾고, 개선 폭은 프로파일러를 끈 상태에서 `torch.cuda.synchronize()`나 `torch.cuda.Event`로 잰다.
 - **`ProfilerStep` 범위는 CPU 기준이다**: 동기화가 없으면 CPU가 GPU보다 몇 step 앞서 가므로, 기록 범위 안에 앞 step의 커널이 섞인다. 짧은 active 구간의 GPU 비율·커널 수는 근사치로 본다.
-- **warmup을 둔다**: `schedule`의 `warmup`을 0으로 두면 프로파일러 시작 비용이 기록에 섞인다. 첫 step은 cuBLAS 핸들 생성, 캐싱 할당기 첫 할당, compile이 들어가므로 `skip_first`나 `wait`로 건너뛴다.
+- **warmup을 둔다**: `schedule`의 `warmup`을 0으로 두면 프로파일러 시작 비용이 기록에 섞인다. 첫 step에는 cuBLAS 핸들 생성, 캐싱 할당기 첫 할당, compile이 들어가므로 `skip_first`나 `wait`로 건너뛴다.
 - **`prof.step()`을 루프 안에서 부른다**: 빠뜨리면 schedule이 진행하지 않는다.
 - **동기화는 `cudaStreamSynchronize` 횟수로 센다**: `aten::item` 호출 수에는 CPU 텐서의 `.item()`(AdamW step 카운터 등)이 섞인다. [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})의 `torch.cuda.set_sync_debug_mode("warn")`도 동기화 줄을 찾는 데 쓸 수 있다.
 - **고치고 나면 다시 잰다**: B에서 데이터 병목을 없애자 동기화가, C에서 동기화를 없애자 CPU launch가 드러났다. 병목 하나를 고치면 다음 병목이 보인다.
 - **CPU 줄이 길다고 병목은 아니다**: GPU 큐가 차 있으면 CPU가 데이터를 기다리는 시간은 GPU 실행과 겹친다. 항상 GPU 줄의 빈 곳에서 출발한다.
 - **커널 이름은 맹글링되어 있다**: `_ZN2at6native29vectorized_elementwise_kernel...` 같은 이름은 C++ 템플릿 이름이다. 행렬곱은 `gemm`, Triton 커널은 `triton_` 접두어로 구분하면 충분하다.
 - **trace 파일 크기**: `with_stack`, `record_shapes`, `profile_memory`를 모두 켜면 trace가 커진다. active step을 3~5개로 짧게 잡는다. 이 실험의 5 step trace(옵션 없이 CPU·CUDA만)는 2.4~6.6MB였다.
-- **epoch 경계를 기록 범위에서 피한다**: 처음 실험은 데이터셋이 배치 8개 분량이라 측정 중에 `iter(dl)`을 여러 번 새로 만들었다. 새 iterator는 워커의 prefetch를 처음부터 다시 채우므로, `num_workers=6`인데도 그 step에서 100ms가 넘는 `data` 대기가 trace에 찍혔다. epoch를 길게 잡고 iterator를 하나만 쓰도록 고친 결과가 이 글의 수치이다. 실제 학습에서도 epoch 첫 step은 따로 본다.
+- **epoch 경계를 기록 범위에서 피한다**: 처음 실험에서는 데이터셋이 배치 8개 분량이라 측정 중에 `iter(dl)`을 여러 번 새로 만들었다. 새 iterator는 워커의 prefetch를 처음부터 다시 채우므로, `num_workers=6`인데도 그 step에서 100ms가 넘는 `data` 대기가 trace에 찍혔다. epoch를 길게 잡고 iterator를 하나만 쓰도록 고친 결과가 이 글의 수치이다. 실제 학습에서도 epoch 첫 step은 따로 본다.
 
 ## 9. 정리
 
@@ -582,7 +582,7 @@ User Guide 기준으로 정리하면 다음과 같다.
 - 병목 3개를 넣은 학습 루프에서 DataLoader 워커(135.2 → 48.1ms), `.item()` 정리(→ 45.2ms), `torch.compile`(→ 34.5ms) 순으로 고쳐 step 시간을 3.9배 줄였다. GPU 바쁜 비율은 34%에서 98%가 됐다.
 - Nsight Systems는 이 환경에서 측정하지 못했다. NVTX 범위와 `cudaProfilerApi` 캡처를 코드에 넣어 두면, 설치된 환경에서 `nsys profile` 한 줄로 같은 분석을 프로세스 전체 범위로 넓힐 수 있다.
 
-다음 글 [DataLoader 병목 해결]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %})은 이 글 B 단계의 `num_workers`, `pin_memory`, `prefetch_factor`, 전처리 위치를 자세히 다룬다.
+다음 글 [DataLoader 병목 해결]({% post_url 2026-02-23-pytorch-dataloader-bottleneck %})에서는 이 글 B 단계의 `num_workers`, `pin_memory`, `prefetch_factor`, 전처리 위치를 자세히 다룬다.
 
 ## 참고 자료
 

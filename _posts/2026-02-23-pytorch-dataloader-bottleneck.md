@@ -13,7 +13,7 @@ description: "GPU가 데이터를 기다리는지 처리량 분리 측정과 프
 
 > GPU 사용률이 30%에서 오르지 않는다. `num_workers`를 4에서 8로 올렸더니 오히려 epoch이 느려졌다. 검증 루프는 매번 시작할 때 10초씩 멈춘다. 무엇이 GPU를 기다리게 하는지 모르는 상태에서 인자를 바꾸면 이런 결과가 나온다. 먼저 병목이 데이터인지 판단하고, 그다음 비용이 큰 순서로 고친다.
 
-이 글의 실험은 `D:/pytorch-blog-lab/42-pytorch-dataloader-bottleneck/`에서 돌렸다. 데이터는 직접 합성한 JPEG 3000장이다. 장당 500×375, 품질 90, 평균 85.0 KB, 합계 248.9 MB이다. 증강은 `RandomResizedCrop(224)`와 좌우 뒤집기이고, 모델은 torchvision ResNet-18(10클래스, AMP FP16, 배치 64)이다. 측정 기계는 Windows 11, RTX 3060 12GB, CPU 16스레드이며 multiprocessing 시작 방식은 `spawn`만 쓸 수 있다. 측정 당시 같은 기계에서 다른 실험과 게임 클라이언트가 CPU와 GPU를 같이 썼다. 그래서 절대값보다 같은 스크립트 안의 상대 비교로 읽어야 한다.
+이 글의 실험은 `D:/pytorch-blog-lab/42-pytorch-dataloader-bottleneck/`에서 돌렸다. 데이터는 직접 합성한 JPEG 3000장이다. 크기 500×375, 품질 90, 용량은 장당 평균 85.0 KB로 합계 248.9 MB이다. 증강은 `RandomResizedCrop(224)`와 좌우 뒤집기이고, 모델은 torchvision ResNet-18(10클래스, AMP FP16, 배치 64)이다. 측정 기계는 Windows 11, RTX 3060 12GB, CPU 16스레드이며 multiprocessing 시작 방식은 `spawn`만 쓸 수 있다. 측정 당시 같은 기계에서 다른 실험과 게임 클라이언트가 CPU와 GPU를 같이 썼다. 그래서 수치는 절대값보다 같은 스크립트 안의 상대 비교로 읽어야 한다.
 
 ## 1. 판단법: 병목이 데이터인가
 
@@ -27,7 +27,7 @@ description: "GPU가 데이터를 기다리는지 처리량 분리 측정과 프
 
 학습 처리량은 두 상한 중 작은 쪽을 넘지 못한다. 학습 처리량이 데이터만 처리량에 붙어 있으면 데이터가 병목이고, 모델만 처리량에 붙어 있으면 GPU가 병목이다.
 
-측정하는 동안 사용자 PC에서 게임 클라이언트가 GPU를 같이 쓰고 있었다(`nvidia-smi pmon`에서 SM 약 40%). 부하가 수시로 바뀌므로 설정 8개를 한 epoch씩 번갈아 3바퀴 돌리고, 바퀴마다 같은 조건에서 비교했다.
+측정하는 동안 같은 PC에서 게임 클라이언트가 GPU를 같이 쓰고 있었다(`nvidia-smi pmon`에서 SM 약 40%). 부하가 수시로 바뀌므로 설정 8개를 한 epoch씩 번갈아 3바퀴 돌리고, 바퀴마다 같은 조건에서 비교했다.
 
 ```python
 # exp8_interleave.py (발췌): 설정들을 한 epoch(1536장)씩 번갈아 3바퀴
@@ -77,9 +77,9 @@ def step(x, y):   # CPU 배치를 GPU로 보낸 뒤 1 step
 학습 ⑥ 텐서 캐시 nw=4 + pin + prefetcher     중앙값    691 img/s  (3회: 299, 691, 704)
 ```
 
-바퀴마다 GPU 부하가 달라 중앙값은 조건이 섞인 값이다. 그래서 바퀴별로 읽는다. 부하가 가장 낮았던 3바퀴에서 모델만 상한은 722 img/s, 데이터만(`num_workers=0`) 상한은 334 img/s이다. 학습 ①은 283 img/s로 작은 쪽인 데이터 상한에 붙어 있다. 2바퀴에서도 학습 ① 162 img/s는 데이터만 212 img/s 아래에 있다. 이 설정에서 GPU는 데이터를 기다린다. `num_workers=8`과 `persistent_workers=True`로 데이터 상한을 1486 img/s로 올리면 학습 ③은 602 img/s가 되고, 이제 모델 쪽 상한에 가까워진다.
+바퀴마다 GPU 부하가 달라 중앙값에는 여러 조건이 섞여 있다. 그래서 바퀴별로 읽는다. 부하가 가장 낮았던 3바퀴에서 모델만 상한은 722 img/s, 데이터만(`num_workers=0`) 상한은 334 img/s이다. 학습 ①은 283 img/s로 작은 쪽인 데이터 상한에 붙어 있다. 2바퀴에서도 학습 ① 162 img/s는 데이터만 212 img/s 아래에 있다. 이 설정에서 GPU는 데이터를 기다린다. `num_workers=8`과 `persistent_workers=True`로 데이터 상한을 1486 img/s로 올리면 학습 ③은 602 img/s가 되어 모델 쪽 상한에 가까워진다.
 
-2바퀴의 모델만 351 img/s는 학습 ③보다 낮다. 24 step(약 4 s)짜리 짧은 측정이 게임 부하가 높은 순간에 걸린 것으로 보인다. 같은 기계의 부하 없는 측정은 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에 있다. 그 글에서 같은 ResNet-18의 배치 64 step은 66.81 ms(약 960 img/s)였다.
+2바퀴의 모델만 351 img/s는 학습 ③보다 낮다. 24 step(약 4 s)짜리 짧은 측정이 게임 부하가 높은 순간에 걸린 것으로 보인다. 같은 기계에서 부하 없이 잰 값은 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에 있다. 그 글에서 같은 ResNet-18의 배치 64 step은 66.81 ms(약 960 img/s)였다.
 
 판단 기준은 비율이다. 학습 처리량이 데이터만 처리량에 붙어 있고 모델만 처리량보다 한참 낮으면 데이터를 고친다. 반대로 학습 처리량이 모델만 처리량에 붙어 있으면 이 글의 처방은 효과가 없다. 그때는 AMP, `torch.compile`, 배치 크기 쪽을 본다.
 
@@ -121,7 +121,7 @@ enumerate(DataLoader)#_MultiProcessingDataLoaderIter.__next__                1.7
 ![DataLoader multiprocessing 구조](/assets/img/posts/pytorch-dataloader-bottleneck/dataloader-workers.webp)
 _그림 1. 메인 프로세스가 인덱스를 worker별 index_queue에 넣고, worker는 샘플을 읽어 collate한 배치를 결과 큐로 돌려준다. pin_memory=True이면 메인 프로세스의 스레드 하나가 배치를 pinned 메모리로 옮긴다. (출처: PyTorch 소스 torch/utils/data/dataloader.py를 바탕으로 직접 작성)_
 
-인자별 동작을 PyTorch 2.11 소스에서 확인하면 다음과 같다.
+PyTorch 2.11 소스에서 확인한 인자별 동작은 다음과 같다.
 
 - **`num_workers`**: worker 프로세스 수이다. `__init__`에서 worker마다 `multiprocessing_context.Queue()`와 `Process(target=_utils.worker._worker_loop, ...)`를 만들고 `start()`한다. worker 안에서는 `_worker_loop`가 `torch.set_num_threads(1)`을 부른다(`_utils/worker.py`). worker 하나가 intra-op 스레드를 여러 개 쓰지 않게 하려는 것이다.
 - **`prefetch_factor`**: worker 하나가 미리 받아 두는 배치 수이다. 기본값은 `num_workers > 0`일 때 2이다. `_try_put_index()`는 미처리 작업이 `prefetch_factor * num_workers`에 이르면 더 넣지 않는다. epoch 시작 때(`_reset`)도 같은 수만큼 인덱스를 미리 넣는다.
@@ -130,7 +130,7 @@ _그림 1. 메인 프로세스가 인덱스를 worker별 index_queue에 넣고, 
 - **`batch_size`와 `collate_fn`**: worker는 인덱스 묶음 하나를 받아 `dataset[i]`를 배치 크기만큼 부르고 `collate_fn`으로 합친다. 기본 `default_collate`는 텐서를 `torch.stack`한다. 배치가 클수록 큐로 오가는 메시지 수는 줄지만, 첫 배치까지 걸리는 시간은 길어진다.
 - **`in_order`**: 기본 `True`이다. `data_queue`에서 꺼낸 결과를 인덱스 순서대로 돌려주므로, 느린 샘플 하나가 있으면 뒤 배치가 다 준비돼도 기다린다. `False`이면 먼저 끝난 배치를 돌려주지만 재현성이 깨질 수 있다고 docstring이 경고한다.
 
-이 구조에서 두 가지를 읽을 수 있다. 첫째, prefetch는 worker가 만드는 속도의 상한을 올리지 않는다. 디코딩이 느리면 큐가 비고, `prefetch_factor`를 키워도 큐가 비는 시점만 늦어진다. 둘째, worker 프로세스를 띄우는 비용은 `persistent_workers=False`일 때 epoch마다 반복된다.
+이 구조에서 두 가지를 읽을 수 있다. 첫째, prefetch는 worker가 배치를 만드는 속도의 상한을 올리지 않는다. 디코딩이 느리면 큐가 비고, `prefetch_factor`를 키워도 큐가 비는 시점만 늦어진다. 둘째, worker 프로세스를 띄우는 비용은 `persistent_workers=False`일 때 epoch마다 반복된다.
 
 ## 3. 실험: 인자별 처리량
 
@@ -202,7 +202,7 @@ iter() → 첫 배치, num_workers=8 :  9.72 s (3회 중앙값)
 iter() → 첫 배치, num_workers=12: 14.51 s (3회 중앙값)
 ```
 
-빈 인터프리터는 0.08 s에 뜨지만 `import torch`가 5.96 s, torchvision까지 넣으면 12.31 s이다. 이 측정은 다른 실험이 CPU를 쓰는 동안 잰 값이라 한가한 기계보다 크다. [multiprocessing 시작 방식 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})은 같은 기계에서 첫 배치 약 5 s를 쟀다. 그래도 순서는 같다. worker 시작 비용은 프로세스 생성이 아니라 import가 대부분이고, worker를 늘리면 여러 프로세스가 동시에 import하느라 서로 느려진다(12개에서 14.5 s).
+빈 인터프리터는 0.08 s에 뜨지만 `import torch`에는 5.96 s, torchvision까지 넣으면 12.31 s가 걸린다. 다른 실험이 CPU를 쓰는 동안 잰 값이라 한가한 기계에서보다 크다. [multiprocessing 시작 방식 글]({% post_url 2025-03-06-python-multiprocessing-start-methods %})에서는 같은 기계에서 첫 배치까지 약 5 s가 걸렸다. 그래도 순서는 같다. worker 시작 비용은 대부분 프로세스 생성이 아니라 import에서 나오고, worker를 늘리면 여러 프로세스가 동시에 import하느라 서로 느려진다(12개에서 14.5 s).
 
 여기서 나오는 처방은 세 가지이다.
 
@@ -227,11 +227,11 @@ nw=8 persistent prefetch=8         | 1에폭 14.36 s | 2~3에폭 평균  0.81 s 
 nw=8 persistent pin_memory         | 1에폭 14.61 s | 2~3에폭 평균  0.76 s | 첫 배치 14.21 /  0.24 s |   2014 img/s
 ```
 
-`prefetch_factor` 1~8의 처리량은 1858~2189 img/s 사이에서 순서 없이 흔들린다. 데이터만 순회하면 소비자가 기다리지 않으므로 큐 깊이가 처리량에 영향을 주지 않는다. 2장의 소스에서 본 대로 prefetch는 worker의 생산 속도를 올리지 않는다. `prefetch_factor`가 도움이 되는 경우는 샘플마다 디코딩 시간 편차가 커서 큐가 가끔 비는 때이다. 메모리는 `prefetch_factor * num_workers`개 배치만큼 더 쓴다. `pin_memory=True`도 데이터만 순회할 때는 차이가 없었다. pinned 메모리의 효과는 GPU 복사와 겹칠 때 나타난다(6장).
+`prefetch_factor` 1~8의 처리량은 1858~2189 img/s 사이에서 순서 없이 흔들린다. 데이터만 순회하면 소비자가 기다리지 않으므로 큐 깊이가 처리량에 영향을 주지 않는다. 2장의 소스에서 본 대로 prefetch는 worker의 생산 속도를 올리지 않는다. `prefetch_factor`는 샘플마다 디코딩 시간 편차가 커서 큐가 가끔 빌 때 도움이 된다. 메모리는 `prefetch_factor * num_workers`개 배치만큼 더 쓴다. `pin_memory=True`도 데이터만 순회할 때는 차이가 없었다. pinned 메모리의 효과는 GPU 복사와 겹칠 때 나타난다(6장).
 
 ## 4. 디코딩 비용 줄이기
 
-worker를 늘려도 CPU 코어 수가 상한이다. 그다음은 샘플 하나의 비용을 줄여야 한다. 샘플 하나의 비용을 단일 프로세스에서 쟀다(200장 × 5회, 중앙값).
+worker를 늘려도 CPU 코어 수가 상한이다. 그다음에는 샘플 하나의 비용을 줄여야 한다. 이 비용을 단일 프로세스에서 쟀다(200장 × 5회, 중앙값).
 
 ```python
 # exp3_decode.py (발췌)
@@ -285,12 +285,12 @@ per_sample("uint8 텐서 캐시 + crop", TensorCache(n=N))
 | uint8 텐서 캐시(memmap) + crop | **0.12** | **20270** (nw=8) | 디스크 563 MB(JPEG 256 저장본의 약 10배) |
 | nvJPEG(GPU) 디코딩 + GPU RRC | 1.26 | 640 (nw=4) | GPU 시간을 쓴다 |
 
-각 방법을 정리하면 다음과 같다.
+각 방법의 원리와 주의점은 다음과 같다.
 
-- **`Image.draft`**: JPEG는 8×8 DCT 블록 단위로 저장된다. libjpeg는 IDCT 단계에서 1/2·1/4·1/8 배율로 바로 줄여 디코딩할 수 있고, PIL은 `draft(mode, size)`로 이 기능을 연다. 요청한 `size` 이상을 유지하는 가장 작은 배율을 고르므로 크기를 잘못 넘기면 축소가 일어나지 않는다. 처음에 `(250, 188)`을 넘겼더니 1/2 배율에서 세로가 187.5로 188보다 작아져 원본 크기로 디코딩했다. `(200, 150)`으로 고친 뒤 `img.size`가 `(250, 188)`이 됐다. 원본이 학습 해상도보다 훨씬 큰 데이터셋(4K 사진 등)에서 효과가 크다.
+- **`Image.draft`**: JPEG는 8×8 DCT 블록 단위로 저장된다. libjpeg는 IDCT 단계에서 1/2·1/4·1/8 배율로 바로 줄여 디코딩할 수 있고, PIL에서는 `draft(mode, size)`로 이 기능을 쓴다. 요청한 `size` 이상을 유지하는 가장 작은 배율을 고르므로 크기를 잘못 넘기면 축소가 일어나지 않는다. 처음에 `(250, 188)`을 넘겼더니 1/2 배율에서 세로가 187.5로 188보다 작아져 원본 크기로 디코딩했다. `(200, 150)`으로 고친 뒤 `img.size`가 `(250, 188)`이 됐다. 원본이 학습 해상도보다 훨씬 큰 데이터셋(4K 사진 등)에서 효과가 크다.
 - **작은 해상도로 미리 저장**: 학습에 224 crop만 쓴다면 원본을 매번 디코딩할 이유가 없다. 짧은 변 256으로 한 번 줄여 저장하면 파일이 85.0 KB에서 19.4 KB로 준다. 샘플당 비용은 2.13 ms에서 0.80 ms로 2.7배 줄고, loader 처리량은 2270 img/s에서 5130 img/s로 2.3배 늘었다. `RandomResizedCrop`의 scale 하한이 사실상 올라가므로 증강 분포는 달라진다.
 - **텐서 캐시**: 디코딩을 아예 없앤다. 3000 × 3 × 256 × 256 uint8은 563 MB이다. `np.load(mmap_mode="r")`로 열면 OS 페이지 캐시가 공유되므로 worker 수만큼 메모리를 복사하지 않는다. memmap은 worker 안에서 처음 쓸 때 연다. spawn은 `Dataset`을 pickle해서 보내므로 `__init__`에서 연 배열은 통째로 복사돼 넘어간다. ImageNet 크기(128만 장)에서는 같은 형식이 약 250 GB라 디스크와 페이지 캐시 크기를 따져야 한다.
-- **GPU 디코딩**: torchvision 0.26의 `decode_jpeg(device="cuda")`는 nvJPEG를 쓴다. docstring은 리스트를 한 번에 넘기는 편이 개별 호출보다 효율적이라고 적는다. 이 측정에서는 64장 디코딩만 0.97 ms/장으로 CPU `decode_jpeg`(0.99 ms/장)와 비슷했다. loader 처리량이 640 img/s로 낮은 것은 디코딩과 `RandomResizedCrop`을 메인 프로세스에서 이미지마다 따로 돌렸기 때문이다. 64장마다 작은 커널 수백 개를 띄우고, 이 시간이 GPU 학습 시간과 경쟁한다. GPU 디코딩은 CPU 코어가 부족하고 GPU가 남을 때 쓸 방법이다. 증강도 배치 단위 GPU 연산으로 바꿔야 이득이 난다(NVIDIA DALI가 이 방향이다).
+- **GPU 디코딩**: torchvision 0.26의 `decode_jpeg(device="cuda")`는 nvJPEG를 쓴다. docstring에는 리스트를 한 번에 넘기는 편이 개별 호출보다 효율적이라고 적혀 있다. 이 측정에서는 64장을 디코딩만 했을 때 0.97 ms/장으로 CPU `decode_jpeg`(0.99 ms/장)와 비슷했다. loader 처리량이 640 img/s로 낮은 것은 디코딩과 `RandomResizedCrop`을 메인 프로세스에서 이미지마다 따로 돌렸기 때문이다. 64장마다 작은 커널 수백 개를 띄우고, 이 커널이 GPU 시간을 두고 학습과 경쟁한다. GPU 디코딩은 CPU 코어가 부족하고 GPU가 남을 때 쓸 방법이다. 증강도 배치 단위 GPU 연산으로 바꿔야 이득이 난다(NVIDIA DALI가 이 방향이다).
 
 ## 5. 작은 파일이 많은 문제: WebDataset과 FFCV
 
@@ -360,7 +360,7 @@ tar 6개 순차 read         3000장 249 MB, 중앙값    508 ms (  5907 장/s)
 WebDataset tar  nw=6:   1495 img/s (2688장/에폭)
 ```
 
-이 기계에서는 WebDataset이 이득이 없었다. 파일은 로컬 SSD에 있고, 5회 반복하는 동안 249 MB가 모두 OS 페이지 캐시에 올라가 있었다. 그래서 open 비용이 작고, 파이썬 `tarfile`의 헤더 파싱 비용이 더 컸다. loader 처리량도 디코딩이 병목이라 비슷하다. WebDataset은 epoch마다 샤드 끝의 64장 미만 조각을 worker마다 버려(`partial=False`) 2688장만 나왔다. 이 실험은 작은 파일 문제를 재현하지 못했다. 네트워크 저장소·HDD·페이지 캐시보다 큰 데이터셋의 수치는 이 환경에서 측정하지 못했다.
+이 기계에서는 WebDataset의 이득이 없었다. 파일은 로컬 SSD에 있고, 5회 반복하는 동안 249 MB가 모두 OS 페이지 캐시에 올라가 있었다. 그래서 open 비용이 작고, 파이썬 `tarfile`의 헤더 파싱 비용이 더 컸다. loader 처리량도 디코딩이 병목이라 비슷하다. WebDataset에서는 worker마다 샤드 끝의 64장 미만 조각을 버려(`partial=False`) epoch당 2688장만 나왔다. 이 실험은 작은 파일 문제를 재현하지 못했다. 네트워크 저장소, HDD, 페이지 캐시보다 큰 데이터셋의 수치는 이 환경에서 측정하지 못했다.
 
 WebDataset을 쓸 때 정할 것은 다음과 같다.
 
@@ -379,7 +379,7 @@ FFCV(Leclerc 외, CVPR 2023)는 데이터셋을 `.beton` 파일 하나로 변환
 | ResNet-18 | A100 × 1 | 16 | 0.669 | 35.0 |
 | ResNet-18 | A100 × 1 | 88 | 0.724 | 187.3 |
 
-논문 초록은 ImageNet ResNet-50을 한 대의 기계에서 20분 만에 75%까지 학습한다고 적는다. 이 시리즈의 실험 환경에는 FFCV를 설치하지 않았다. README에 Windows 수동 설치 절차(opencv, libjpeg-turbo, pthread, cupy)가 있지만 공용 환경에서 빌드 의존성을 맞추지 않았다. 위 수치는 README를 인용한 것이고 직접 재지 않았다. 4장과 5장의 실험이 보여 준 원리(디코딩 비용 줄이기, 순차 읽기, worker 시작 비용 없애기)를 한 라이브러리에 묶은 것으로 이해하면 된다.
+논문 초록에는 ImageNet ResNet-50을 기계 한 대에서 20분 만에 75%까지 학습한다고 적혀 있다. 이 시리즈의 실험 환경에는 FFCV를 설치하지 않았다. README에 Windows 수동 설치 절차(opencv, libjpeg-turbo, pthread, cupy)가 있지만 공용 환경에서 빌드 의존성을 맞추지 않았다. 위 수치는 README에서 인용한 것이고 직접 재지 않았다. FFCV는 4장과 5장의 실험이 보여 준 원리(디코딩 비용 줄이기, 순차 읽기, worker 시작 비용 없애기)를 한 라이브러리에 묶은 것으로 이해하면 된다.
 
 ## 6. 학습 루프에 결합: GPU prefetcher까지
 
@@ -411,7 +411,7 @@ class CudaPrefetcher:
             return x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
 ```
 
-측정은 1.1절의 번갈아 측정(exp8_interleave.py)에 들어 있다. 같은 출력을 표로 다시 정리하면 다음과 같다.
+이 측정은 1.1절에서 설정을 번갈아 잰 실험(exp8_interleave.py)에 들어 있다. 같은 출력을 표로 옮겼다.
 
 | 설정 | 1바퀴 | 2바퀴 | 3바퀴 | 3바퀴 기준 ①과의 비 |
 |---|---:|---:|---:|---:|
@@ -422,11 +422,11 @@ class CudaPrefetcher:
 | ⑤ ④ + CUDA prefetcher | 253 | 642 | 634 | 2.24 |
 | ⑥ 텐서 캐시 `num_workers=4` + pin + prefetcher | **299** | **691** | **704** | **2.49** |
 
-(단위 img/s. ResNet-18, 배치 64, AMP FP16, 1536장 epoch이다. 1바퀴는 모든 설정이 낮아 GPU 부하가 높았던 구간으로 보인다.)
+(단위 img/s. ResNet-18, 배치 64, AMP FP16, 1536장 epoch이다. 1바퀴는 모든 설정의 처리량이 낮아 GPU 부하가 높았던 구간으로 보인다.)
 
 가장 큰 차이는 ①→③이다. worker를 쓰고 살려 두기만 해도 2.1배가 됐다. 반대 경우도 따로 쟀다. 같은 `num_workers=8`에서 `persistent_workers=False`로 두면 epoch마다 worker를 새로 띄운다. 별도 실행(exp5_train.py, 측정 전 GPU 사용률 70%)에서 epoch 시간이 36.04 s로, 같은 실행의 persistent 6.17 s보다 5.8배 길었다. 3장에서 본 시작 비용이 학습 루프에서도 그대로 나타난다.
 
-④ `pin_memory`와 ⑤ CUDA prefetcher는 바퀴마다 ③과 ±7% 안에서 움직여 효과를 잡음과 가르기 어렵다. 배치 하나는 64 × 3 × 224 × 224 uint8로 9.6 MB이고, 복사는 몇 ms 걸린다. [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서 같은 ResNet-18 prefetcher가 step당 2.4~2.5 ms(3.6%)를 줄였다. 이 측정의 잡음보다 작은 크기이다. 복사의 비중은 계산이 짧은 모델이나 FP32 입력처럼 배치가 클 때 커진다. ⑥ 텐서 캐시는 worker 4개로도 모든 바퀴에서 ③~⑤보다 높았다. 디코딩이 없어 worker가 CPU를 덜 쓰고, 그만큼 메인 프로세스의 커널 발행이 덜 밀리는 것으로 보인다.
+④ `pin_memory`와 ⑤ CUDA prefetcher는 바퀴마다 ③과 ±7% 안에서 움직여 효과를 잡음과 가르기 어렵다. 배치 하나는 64 × 3 × 224 × 224 uint8로 9.6 MB이고, 복사는 몇 ms 걸린다. [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})에서 같은 ResNet-18 prefetcher가 step당 2.4~2.5 ms(3.6%)를 줄였다. 이 측정의 잡음보다 작은 크기이다. 복사의 비중은 모델의 계산이 짧거나 FP32 입력처럼 배치가 클 때 커진다. ⑥ 텐서 캐시는 worker 4개로도 모든 바퀴에서 ③~⑤보다 높았다. 디코딩이 없어 worker가 CPU를 덜 쓰고, 그만큼 메인 프로세스의 커널 발행이 덜 밀리는 것으로 보인다.
 
 ## 7. 함정과 체크리스트
 
@@ -441,13 +441,13 @@ class CudaPrefetcher:
 | `Image.draft`가 빨라지지 않음 | 요청 크기가 배율 조건을 못 맞춤 | `img.size`로 실제 디코딩 크기 확인 |
 | 배치마다 GPU 사용률이 톱니 모양 | H2D 복사가 계산과 같은 stream에 줄 섬 | `pin_memory=True` + CUDA prefetcher |
 
-고치는 순서는 비용이 큰 것부터이다.
+비용이 큰 것부터 고친다.
 
 1. 처리량 셋(모델만·데이터만·학습)을 재서 병목이 데이터인지 확인한다. 데이터가 아니면 이 글의 처방은 효과가 없다.
 2. `num_workers > 0`이면 `persistent_workers=True`를 기본으로 둔다. Windows·macOS(spawn)에서는 필수에 가깝다.
 3. `num_workers`는 CPU 코어 수 안에서 처리량이 멈출 때까지 늘린다. 이 기계(16스레드)에서는 8→12에서 1899 → 2153 img/s로 이미 증가 폭이 줄었다.
 4. 샘플 하나의 비용을 줄인다. 미리 줄여 저장, `draft`, 텐서 캐시 순으로 효과가 크고 대가도 크다.
-5. 파일 시스템이 느리면 WebDataset 같은 샤드 형식을 쓴다. 로컬 SSD에 데이터가 페이지 캐시에 들어가면 이득이 없을 수 있다.
+5. 파일 시스템이 느리면 WebDataset 같은 샤드 형식을 쓴다. 데이터가 로컬 SSD에 있고 페이지 캐시에 들어가면 이득이 없을 수 있다.
 6. 마지막으로 `pin_memory=True`와 CUDA prefetcher로 복사를 계산 뒤에 숨긴다.
 
 ## 8. 정리
@@ -455,7 +455,7 @@ class CudaPrefetcher:
 - GPU가 데이터를 기다리는지는 모델만·데이터만·학습 처리량을 따로 재면 판단할 수 있다. 프로파일러에서는 `enumerate(DataLoader)#...__next__`의 CPU 시간이 대기 시간이다.
 - `prefetch_factor`는 worker당 미리 받아 두는 배치 수(기본 2)이고, 생산 속도의 상한을 올리지 않는다. `prefetch_factor` 1~8에서 처리량 차이는 잡음 수준이었다.
 - Windows spawn에서는 worker 시작이 import 때문에 수 초~십수 초 걸린다. `persistent_workers=False`이면 epoch마다 이 비용을 내서 `num_workers=8`이 `num_workers=0`보다 4배 느렸다(13.73 s 대 3.45 s). `True`로 바꾸면 0.81 s이다.
-- 디코딩 비용은 미리 줄여 저장(5130 img/s), 텐서 캐시(20270 img/s)로 줄였다. GPU 디코딩은 이미지별 증강을 메인 프로세스에서 돌리면 오히려 느렸다.
+- 디코딩 비용은 이미지를 미리 줄여 저장하거나(5130 img/s) 텐서로 캐시해(20270 img/s) 줄였다. GPU 디코딩은 이미지별 증강을 메인 프로세스에서 돌리면 오히려 느렸다.
 - WebDataset은 로컬 SSD·페이지 캐시 조건에서는 이득이 없었다. FFCV는 README의 ImageNet 수치를 인용했다.
 
 [CUDA Stream과 Event]({% post_url 2025-04-14-pytorch-cuda-streams-events %})는 prefetcher 안의 stream 동기화를, [PyTorch Profiler·Nsight Systems로 GPU 병목 찾기]({% post_url 2026-02-17-pytorch-profiler-nsight %})는 타임라인으로 데이터 대기 구간을 찾는 법을 다룬다.

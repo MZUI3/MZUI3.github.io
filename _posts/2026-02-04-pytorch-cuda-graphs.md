@@ -11,7 +11,7 @@ description: "작은 커널이 많아 GPU가 CPU의 launch를 기다리는 상�
 > - **다루는 API**: `torch.cuda.CUDAGraph`, `torch.cuda.graph`, `torch.cuda.make_graphed_callables`, `torch.compile(mode="reduce-overhead")`, `torch.compiler.cudagraph_mark_step_begin`
 {: .prompt-tip }
 
-> 작은 MLP를 배치 32로 학습하는데 step 하나가 6 ms 넘게 걸린다. 배치를 64배로 키워도 step 시간은 거의 그대로이다. `nvidia-smi`의 GPU 사용률도 낮다. GPU가 계산하는 시간보다 CPU가 커널을 하나씩 큐에 넣는 시간이 더 길기 때문이다. 이 글은 그 launch 비용을 재고, CUDA Graph로 커널 수백 개를 launch 한 번에 넣어 step 시간을 0.58 ms로 줄이는 과정을 정리한다.
+> 작은 MLP를 배치 32로 학습하는데 step 하나가 6 ms 넘게 걸린다. 배치를 64배로 키워도 step 시간은 거의 그대로이다. `nvidia-smi`의 GPU 사용률도 낮다. GPU가 계산하는 시간보다 CPU가 커널을 하나씩 큐에 넣는 시간이 더 길기 때문이다. 이 글에서는 그 launch 비용을 재고, CUDA Graph로 커널 수백 개를 launch 한 번에 넣어 step 시간을 0.58 ms로 줄이는 과정을 정리한다.
 
 ## 1. launch overhead 재현
 
@@ -52,11 +52,11 @@ numel=1,048,576 eager   6.334 ms (CPU  5.376) | graph   5.734 ms (CPU  0.141) | 
 numel=4,194,304 eager  22.812 ms (CPU  4.715) | graph  22.584 ms (CPU  0.162) | x  1.0 | us/kernel eager 114.06 graph 112.92 | same=True
 ```
 
-출력은 세 가지를 보여 준다.
+출력에서 확인한 것은 세 가지이다.
 
-- eager에서 CPU가 커널 200개를 넣는 데 4.5~5.4 ms가 걸렸다. 커널 하나에 약 23~27 µs이다. 이 시간에는 Python 인터프리터, dispatcher, 출력 텐서 할당, CUDA driver의 launch 호출이 모두 들어 있다. 원소 수와 거의 관계가 없다.
+- eager에서 CPU가 커널 200개를 넣는 데 4.5~5.4 ms가 걸렸다. 커널 하나에 약 23~27 µs 꼴이다. 이 시간에는 Python 인터프리터, dispatcher, 출력 텐서 할당, CUDA driver의 launch 호출이 모두 들어 있다. 원소 수와는 거의 관계가 없다.
 - 원소 256개와 65,536개에서는 전체 시간이 CPU 시간과 같다. GPU 계산은 커널당 1.5~1.7 µs이므로, 전체 시간의 90% 넘게 GPU는 다음 커널을 기다렸다. CUDA Graph는 같은 일을 0.31~0.34 ms에 끝내 13~16배 빨랐다.
-- 원소가 100만 개를 넘으면 커널 하나의 GPU 시간(28.7 µs, 113 µs)이 CPU launch 시간보다 길어진다. 이때는 launch가 GPU 실행 뒤에 숨으므로 CUDA Graph의 이득이 1.0~1.1배로 사라진다.
+- 원소가 100만 개를 넘으면 커널 하나의 GPU 시간(28.7 µs, 113 µs)이 CPU launch 시간보다 길어진다. 이때는 launch가 GPU 실행 뒤에 숨으므로 CUDA Graph의 이득이 사라진다(1.0~1.1배).
 
 replay의 CPU 시간은 원소 수와 관계없이 0.12~0.16 ms였다. 커널 200개를 넣는 데 CPU가 쓰는 시간이 약 35분의 1로 줄었다.
 
@@ -65,7 +65,7 @@ _그림 1. 커널이 작으면 eager 시간은 CPU의 launch 시간(점선)에 �
 
 ## 2. CUDA Graph의 구조
 
-CUDA Graph는 CUDA 10에서 들어온 기능이다. 커널 launch, 메모리 복사, 스트림 사이 의존성을 그래프 하나로 기록해 두고, 그래프 전체를 launch 한 번으로 실행한다. NVIDIA는 이 기능을 짧은 커널이 많은 작업에서 CPU launch 비용과 커널 사이 빈틈을 줄이는 방법으로 소개한다(CUDA Programming Guide, CUDA Graphs 절).
+CUDA Graph는 CUDA 10에서 들어온 기능이다. 커널 launch, 메모리 복사, 스트림 사이 의존성을 그래프 하나로 기록해 두고 그래프 전체를 launch 한 번으로 실행한다. NVIDIA는 이 기능을 짧은 커널이 많은 작업에서 CPU launch 비용과 커널 사이 빈틈을 줄이는 방법으로 소개한다(CUDA Programming Guide, CUDA Graphs 절).
 
 PyTorch는 stream capture 방식을 쓴다. CUDA Graph를 만드는 과정은 다음과 같다.
 
@@ -84,7 +84,7 @@ capture는 커널을 실행하지 않고 포인터 값을 기록하므로, repla
 - 출력도 캡처 때 할당된 주소에 쓰인다. replay할 때마다 같은 메모리를 덮어쓴다(정적 출력, static output).
 - 캡처 중에 할당된 텐서의 주소는 replay 내내 유효해야 한다. PyTorch는 캡처 중 할당을 그래프 전용 메모리 풀(private memory pool)에서 받고, 그래프가 살아 있는 동안 이 풀을 다른 할당에 내주지 않는다.
 
-`torch.cuda.graph`의 `__enter__`를 보면 캡처 전에 하는 일이 드러난다. `torch.cuda.synchronize()`로 앞선 작업을 끝내고, `torch.cuda.empty_cache()`로 캐시를 비운 뒤, 사이드 스트림으로 바꿔 `capture_begin(pool=..., capture_error_mode=...)`을 부른다. 기본 스트림(legacy default stream)은 캡처할 수 없으므로 `graph`는 내부 사이드 스트림을 만들어 쓴다. 캐싱 할당기가 블록을 어떻게 나눠 주는지는 [CUDA 캐싱 할당기 글]({% post_url 2025-04-04-pytorch-cuda-caching-allocator %})에서 다뤘다.
+`torch.cuda.graph`의 `__enter__`를 보면 캡처 전에 하는 일을 알 수 있다. `torch.cuda.synchronize()`로 앞선 작업을 끝내고, `torch.cuda.empty_cache()`로 캐시를 비운 뒤, 사이드 스트림으로 바꿔 `capture_begin(pool=..., capture_error_mode=...)`을 부른다. 기본 스트림(legacy default stream)은 캡처할 수 없으므로 `graph`는 내부 사이드 스트림을 만들어 쓴다. 캐싱 할당기가 블록을 어떻게 나눠 주는지는 [CUDA 캐싱 할당기 글]({% post_url 2025-04-04-pytorch-cuda-caching-allocator %})에서 다뤘다.
 
 ![CUDA Graph 수명 주기](/assets/img/posts/pytorch-cuda-graphs/lifecycle.webp)
 _그림 3. 워밍업 → capture → instantiate → replay. 캡처 중 할당은 그래프 전용 풀에서 받아 주소가 고정된다. (출처: PyTorch CUDA semantics 문서를 바탕으로 다시 그림)_
@@ -109,11 +109,11 @@ with torch.cuda.graph(g):
 g.replay()                           # static_y에 결과가 쓰인다
 ```
 
-워밍업을 캡처 전에 사이드 스트림에서 몇 번 돌리는 이유는 처음 한 번만 일어나는 일을 캡처 밖으로 빼기 위해서이다. cuBLAS 핸들 생성, cuDNN benchmark, 옵티마이저 상태의 lazy 생성, 캐싱 할당기의 첫 `cudaMalloc`이 여기에 해당한다. `make_graphed_callables` 소스의 주석도 워밍업 목적을 "cudnn benchmarking and other lazy-initialization cuda work"를 캡처에서 빼는 것이라고 적는다.
+캡처 전에 사이드 스트림에서 워밍업을 몇 번 돌리는 것은 처음 한 번만 일어나는 일을 캡처 밖으로 빼기 위해서이다. cuBLAS 핸들 생성, cuDNN benchmark, 옵티마이저 상태의 lazy 생성, 캐싱 할당기의 첫 `cudaMalloc`이 여기에 해당한다. `make_graphed_callables` 소스의 주석도 워밍업 목적을 "cudnn benchmarking and other lazy-initialization cuda work"를 캡처에서 빼는 것이라고 적는다.
 
 ### 정적 입력과 정적 출력
 
-정적 입력을 잘못 다루는 실수와 정적 출력이 덮어써지는 모습을 확인했다(`e2_semantics.py`).
+정적 입력을 잘못 다루면 어떻게 되는지, 정적 출력이 어떻게 덮어써지는지 확인했다(`e2_semantics.py`).
 
 ```python
 def capture(fn, *static_inputs):
@@ -200,9 +200,9 @@ try:
 
 첫째, 트레이스백 맨 아래에 찍히는 오류는 원인이 아니다. 동기화 호출이 `operation not permitted when stream is capturing`을 내면 `with` 블록을 빠져나가며 `capture_end`가 다시 예외를 낸다. Python은 뒤의 예외를 보여 주고 앞의 예외를 `__context__`에 둔다. 사용자 눈에 먼저 들어오는 메시지는 `operation failed due to a previous error during capture`이므로, 트레이스백 위쪽의 "During handling of the above exception" 앞부분을 읽어야 원인이 보인다.
 
-둘째, 캡처가 깨지면 이후의 CUDA 호출도 같은 오류로 실패했다. 노트북에서 캡처를 시험하다 실패하면 커널을 다시 시작해야 한다. `x.cpu()`만 PyTorch가 복사 전에 먼저 검사해서 RuntimeError를 냈고, CUDA 상태도 멀쩡했다. 메시지대로 pinned 메모리의 CPU 텐서로는 복사할 수 있다.
+둘째, 캡처가 깨지면 이후의 CUDA 호출도 같은 오류로 실패했다. 노트북에서 캡처를 시험하다 실패하면 커널을 다시 시작해야 한다. `x.cpu()`만 PyTorch가 복사 전에 먼저 검사해서 RuntimeError를 냈고, CUDA 상태도 멀쩡했다. 메시지대로 CPU 텐서가 pinned 메모리에 있으면 복사할 수 있다.
 
-`.item()`이 흔히 숨어 있는 곳은 로그 출력(`loss.item()`), gradient clipping의 norm 검사, 조기 종료 조건이다. 동기화 지점을 찾는 방법은 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})과 [프로파일링 도구 글]({% post_url 2025-03-27-python-profiling-tools %})에 정리했다.
+`.item()`은 로그 출력(`loss.item()`), gradient clipping의 norm 검사, 조기 종료 조건에 흔히 숨어 있다. 동기화 지점을 찾는 방법은 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})과 [프로파일링 도구 글]({% post_url 2025-03-27-python-profiling-tools %})에 정리했다.
 
 ### 데이터 의존 분기와 동적 shape
 
@@ -247,11 +247,11 @@ shape별 그래프: {4: (4,), 8: (8,), 16: (16,)}
 
 캡처는 Python 코드가 아니라 그 코드가 낸 커널 목록을 기록한다. 캡처 때 `if`가 고른 경로의 커널만 그래프에 들어가므로, 조건이 바뀌어도 replay는 같은 경로를 실행했다. 분기를 GPU 연산(`torch.where`, 마스크 곱)으로 바꾸면 두 경로를 모두 계산하고 결과를 고르므로 그래프 안에서 동작한다.
 
-shape도 캡처 때 값으로 굳는다. 커널의 grid 크기와 포인터가 모두 고정되기 때문이다. 길이가 다른 입력은 정적 입력에 `copy_`할 수조차 없었다. 길이가 몇 가지로 정해져 있다면 shape마다 그래프를 하나씩 캡처하고 입력 길이에 맞는 그래프를 고른다. 가변 길이 입력은 가장 가까운 큰 버킷 크기로 padding해서 넣는다. LLM 추론 서버(vLLM 등)가 배치 크기 몇 개에 대해 그래프를 미리 캡처해 두는 것도 같은 방식이다. 그래프마다 전용 풀을 잡으므로 버킷 수만큼 메모리가 늘어난다. 여러 그래프가 `pool=`로 풀을 공유하면 이 비용을 줄일 수 있지만, 공유한 그래프들을 캡처한 순서대로 replay해야 안전하다(문서의 "Graph memory management" 절).
+shape도 캡처 때 값으로 굳는다. 커널의 grid 크기와 포인터가 모두 고정되기 때문이다. 길이가 다른 입력은 정적 입력에 `copy_`할 수조차 없었다. 길이가 몇 가지로 정해져 있다면 shape마다 그래프를 하나씩 캡처하고 입력 길이에 맞는 그래프를 고른다. 가변 길이 입력은 가장 가까운 큰 버킷 크기로 padding해서 넣는다. LLM 추론 서버(vLLM 등)가 배치 크기 몇 가지로 그래프를 미리 캡처해 두는 것도 같은 방식이다. 그래프마다 전용 풀을 잡으므로 버킷 수만큼 메모리가 늘어난다. 여러 그래프가 `pool=`로 풀을 공유하면 이 비용을 줄일 수 있지만, 공유한 그래프들을 캡처한 순서대로 replay해야 안전하다(문서의 "Graph memory management" 절).
 
 ### 난수: Philox offset
 
-dropout처럼 난수를 쓰는 커널을 캡처하면 replay마다 같은 마스크가 나올지 확인했다.
+dropout처럼 난수를 쓰는 커널을 캡처하면 replay마다 같은 마스크가 나오는지 확인했다.
 
 ```python
 torch.manual_seed(0)
@@ -277,19 +277,19 @@ seed: 0 | offset(캡처·replay 후): 24
 manual_seed(0) 후 replay 두 번 결과 같음: True
 ```
 
-replay마다 마스크가 달랐다. PyTorch의 CUDA 난수 생성기는 Philox 알고리즘을 쓰고, (seed, offset) 쌍으로 난수열의 위치를 정한다. 캡처된 커널이 offset을 상수로 굳혀 가졌다면 마스크가 매번 같았을 것이다. 출력에서 replay 뒤 offset이 24로 늘어 있으므로, replay할 때 PyTorch가 생성기의 offset을 진행시키고 그래프 안의 커널이 그 값을 읽는 것으로 해석할 수 있다. 문서는 캡처 안의 난수 연산을 지원 대상으로 적는다. `manual_seed(0)`로 생성기를 되돌리면 replay 결과도 재현되었다. 기본 생성기가 아닌 `torch.Generator`를 그래프 안에서 쓰려면 `CUDAGraph.register_generator_state(gen)`으로 등록해야 한다(`torch/_C/__init__.pyi`에 선언). 구현은 `aten/src/ATen/cuda/CUDAGeneratorImpl.cpp`와 `CUDAGraph.cpp`에 있다.
+replay마다 마스크가 달랐다. PyTorch의 CUDA 난수 생성기는 Philox 알고리즘을 쓰고, (seed, offset) 쌍으로 난수열의 위치를 정한다. 캡처된 커널에 offset이 상수로 굳어 있었다면 마스크가 매번 같았을 것이다. 출력에서 replay 뒤 offset이 24로 늘어 있으므로, replay할 때 PyTorch가 생성기의 offset을 진행시키고 그래프 안의 커널이 그 값을 읽는 것으로 해석할 수 있다. 문서에는 캡처 안의 난수 연산이 지원 대상으로 적혀 있다. `manual_seed(0)`로 생성기를 되돌리면 replay 결과도 재현되었다. 기본 생성기가 아닌 `torch.Generator`를 그래프 안에서 쓰려면 `CUDAGraph.register_generator_state(gen)`으로 등록해야 한다(`torch/_C/__init__.pyi`에 선언). 구현은 `aten/src/ATen/cuda/CUDAGeneratorImpl.cpp`와 `CUDAGraph.cpp`에 있다.
 
 ### 그 밖의 제약
 
 문서에 적혀 있지만 이 글에서 따로 재현하지 않은 제약은 다음과 같다.
 
-- 캡처 중 다른 스레드의 CUDA 작업: 기본 `capture_error_mode="global"`은 캡처 도중 다른 스레드가 `cudaMalloc` 같은 안전하지 않은 호출을 하면 오류로 만든다. `"thread_local"`, `"relaxed"`로 완화할 수 있지만 독스트링은 cudaStreamCaptureMode를 이해하지 못했다면 바꾸지 말라고 적는다.
+- 캡처 중 다른 스레드의 CUDA 작업: 기본 `capture_error_mode="global"`은 캡처 도중 다른 스레드가 `cudaMalloc` 같은 안전하지 않은 호출을 하면 오류를 낸다. `"thread_local"`, `"relaxed"`로 완화할 수 있지만 독스트링은 cudaStreamCaptureMode를 이해하지 못했다면 바꾸지 말라고 적는다.
 - 그래프 밖에서 바꾼 CPU 쪽 상태(학습률 Python 변수, 스케줄러가 바꾼 float 값)는 replay에 반영되지 않는다. 바꿔야 하는 값은 GPU 텐서로 두고 그 값을 `copy_`나 `fill_`로 바꾼다. 옵티마이저의 `capturable=True`가 이 문제를 다룬다(5장).
 - 그래프가 쓰는 텐서(파라미터 포함)를 교체하면 안 된다. `model.load_state_dict`는 제자리 복사이므로 괜찮지만, 파라미터 객체를 새로 만들면 그래프는 옛 메모리를 계속 쓴다.
 
 ## 5. 학습 스텝 전체 캡처
 
-forward만이 아니라 backward와 `optimizer.step()`까지 한 그래프에 넣을 수 있다. PyTorch 문서의 "Whole-network capture" 예제를 따라 8층 MLP(Linear-LayerNorm-GELU 반복, 폭 256)를 Adam으로 학습했다. 같은 초기값의 eager 모델과 20스텝 loss를 비교했다(`e3_train_capture.py`).
+forward뿐 아니라 backward와 `optimizer.step()`까지 한 그래프에 넣을 수 있다. PyTorch 문서의 "Whole-network capture" 예제를 따라 8층 MLP(Linear-LayerNorm-GELU 반복, 폭 256)를 Adam으로 학습했다. 같은 초기값의 eager 모델과 20스텝 loss를 비교했다(`e3_train_capture.py`).
 
 ```python
 model = make_mlp(W)
@@ -334,7 +334,7 @@ eager loss[-1] : 2.30003 | graph loss[-1]: 2.30003 | 20스텝 최대 차이: 0.0
 
 - `capturable=True`: 기본 Adam은 step 카운터를 CPU 텐서로 두고 bias correction을 CPU에서 계산한다. 이 값은 캡처 때 상수로 굳으므로 replay마다 step이 늘지 않는다. `capturable=True`는 step 카운터를 GPU 텐서로 두고 bias correction을 GPU에서 계산한다(`torch/optim/adam.py`의 "special device hosting for step" 주석: capturable과 fused가 둘 다 꺼져 있으면 step을 일부러 CPU에 둔다).
 - `zero_grad(set_to_none=True)`를 캡처 직전에 부른다. 그러면 backward가 캡처 안에서 `.grad`를 새로 할당하고, 그 텐서는 그래프 전용 풀에 놓인다. replay마다 같은 `.grad` 메모리에 새 gradient가 덮어써지므로 그래프 안에서 `zero_grad`를 다시 부를 필요가 없다.
-- loss를 로그로 남길 때만 `static_loss.item()`으로 동기화한다. 이 예제는 비교를 위해 매 스텝 `.item()`을 불렀지만, 실제 학습에서는 몇 스텝마다 한 번 읽는다.
+- loss를 로그로 남길 때만 `static_loss.item()`으로 동기화한다. 이 예제는 비교하려고 매 스텝 `.item()`을 불렀지만, 실제 학습에서는 몇 스텝마다 한 번 읽는다.
 
 AMP의 `GradScaler`는 inf 검사 결과에 따라 step을 건너뛰는 CPU 쪽 분기가 있어 그대로는 전체 캡처가 어렵다. 이 내용은 [AMP 글]({% post_url 2026-01-13-pytorch-amp-gradscaler %})에서 다룬다.
 
@@ -388,7 +388,7 @@ eval 모드에서는 원래 forward 사용: (3, 256)
 
 ## 6. torch.compile의 reduce-overhead와 cudagraph trees
 
-`torch.compile(mode="reduce-overhead")`는 Inductor가 만든 코드를 CUDA Graph로 감싼다. `torch/_inductor/__init__.py`의 `mode_options`에서 `"reduce-overhead"`는 `"triton.cudagraphs": True` 한 줄이다. `"max-autotune"`도 같은 옵션을 켠다. [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 본 Dynamo → AOTAutograd → Inductor 파이프라인 끝에 CUDA Graph 단계가 붙는 셈이다.
+`torch.compile(mode="reduce-overhead")`는 Inductor가 만든 코드를 CUDA Graph로 감싼다. `torch/_inductor/__init__.py`의 `mode_options`에서 `"reduce-overhead"`는 `"triton.cudagraphs": True` 한 줄이다. `"max-autotune"`도 같은 옵션을 켠다. [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 본 Dynamo → AOTAutograd → Inductor 파이프라인 끝에 CUDA Graph 단계가 붙는다.
 
 이때 쓰는 구현이 **cudagraph trees**(`torch/_inductor/cudagraph_trees.py`)이다. 모듈 독스트링은 이 구조를 `make_graphed_callables`와 비슷한 안전장치로 소개한다. 여러 그래프가 메모리 풀 하나를 공유하고, graph break로 그래프가 여러 개로 나뉘어도 A → B, A → B'처럼 갈라지는 실행 경로를 트리로 관리한다. 함수 하나는 세 단계를 거친다(`ExecutionState`의 `WARMUP`, `RECORDING`, `EXECUTION`).
 
@@ -398,7 +398,7 @@ eval 모드에서는 원래 forward 사용: (3, 256)
 
 ### 측정: mode별 추론 시간
 
-1장·5장과 같은 MLP의 추론(`torch.no_grad()`)을 eager, 수동 CUDA Graph, `compile` 기본 mode, `reduce-overhead`로 비교했다(`e5_compile_modes.py`). 각각 10회 워밍업 뒤 CUDA Event로 100번 잰 중앙값이고, TF32 행렬곱을 켰다(`torch.set_float32_matmul_precision("high")`).
+1장·5장과 같은 MLP의 추론(`torch.no_grad()`)을 eager, 수동 CUDA Graph, `compile` 기본 mode, `reduce-overhead`로 비교했다(`e5_compile_modes.py`). 각각 10회 워밍업한 뒤 CUDA Event로 100번 재서 중앙값을 적었고, TF32 행렬곱을 켰다(`torch.set_float32_matmul_precision("high")`).
 
 ```text
 B=   64 | eager 1.527 ms | manual graph 0.150 ms | compile default 1.225 ms | compile reduce-overhead 0.270 ms | 첫 3회 호출(컴파일 포함): {'default': '3.7s', 'reduce-overhead': '1.2s'}
@@ -412,7 +412,7 @@ B= 4096 | eager 1.640 ms | manual graph 1.315 ms | compile default 1.917 ms | co
 | compile default | 1.225 | 1.917 |
 | compile reduce-overhead | 0.270 | **1.200** |
 
-배치 64에서 compile 기본 mode는 eager보다 20% 빨랐을 뿐이다. Inductor가 LayerNorm·GELU를 fusion해서 커널 수를 줄였지만, 남은 커널의 launch 비용과 Python 쪽 guard 검사가 여전히 시간 대부분을 차지한다. `reduce-overhead`는 0.270 ms로 eager의 5.7배 속도였다. 수동 그래프(0.150 ms)보다 느린 것은 호출마다 cudagraph trees가 입력 주소 검사, 정적 입력 복사, 출력 관리 같은 CPU 쪽 일을 하기 때문으로 보인다. 배치 4096에서는 GPU 계산이 커져 네 방식의 차이가 1.2~1.9 ms 범위로 좁혀졌다. 이 크기에서 compile 기본 mode가 eager보다 느렸던 원인은 따로 분석하지 않았다. "첫 3회 호출" 시간은 컴파일이 포함된 값이다. `reduce-overhead`는 같은 모델을 두 번째로 컴파일한 것이라 Inductor 캐시의 덕을 봤을 수 있으므로 두 mode의 컴파일 시간 비교로 읽지 않는다.
+배치 64에서 compile 기본 mode는 eager보다 20% 빨랐을 뿐이다. Inductor가 LayerNorm·GELU를 fusion해서 커널 수를 줄였지만, 남은 커널의 launch 비용과 Python 쪽 guard 검사가 여전히 시간 대부분을 차지한다. `reduce-overhead`는 0.270 ms로 eager의 5.7배 속도였다. 수동 그래프(0.150 ms)보다 느린 것은 호출마다 cudagraph trees가 입력 주소 검사, 정적 입력 복사, 출력 관리 같은 CPU 쪽 일을 하기 때문으로 보인다. 배치 4096에서는 GPU 계산이 커져 네 방식의 차이가 1.2~1.9 ms 범위로 좁혀졌다. 이 크기에서 compile 기본 mode가 eager보다 느렸던 원인은 따로 분석하지 않았다. "첫 3회 호출" 시간은 컴파일이 포함된 값이다. `reduce-overhead`는 같은 모델을 두 번째로 컴파일한 것이라 Inductor 캐시의 덕을 봤을 수 있으므로 두 mode의 컴파일 시간 비교로 읽으면 안 된다.
 
 ### 출력이 덮어써지는 문제
 
@@ -457,9 +457,9 @@ eager 기준 a=984.5658, b=1180.2607
 clone한 a.sum()=984.5658 | b.sum()=1180.2607
 ```
 
-(1)에서는 warmup 출력을 들고 다음 호출을 하자 명시적인 RuntimeError가 났다. (2)의 replay 단계에서는 오류 없이 `a`가 `b`의 값(1180.2607)으로 바뀌었다. `a`와 `b`가 같은 주소였다.
+(1)에서는 warmup 출력을 들고 다음 호출을 하자 명시적인 RuntimeError가 났다. (2)의 replay 단계에서는 오류 없이 `a`가 `b`의 값(1180.2607)으로 바뀌었다. `a`와 `b`의 주소가 같았다.
 
-소스를 보면 두 경우가 갈리는 이유가 나온다. `CUDAGraphTreeManager._run`은 recording이나 warmup 상태에서 새 호출이 오면 `try_end_curr_recording`·`try_end_curr_warmup`을 부르고, 이 함수들이 `dealloc_current_path_weakrefs`로 이전 출력 텐서의 storage에 접근 오류 메시지를 심는다(`torch._C._set_storage_access_error_msg`). execution 상태에서 부르는 `try_end_curr_execution`은 경로 상태만 비우고 이 작업을 하지 않는다. 그래서 PyTorch 2.11에서는 replay 단계의 덮어쓰기가 오류 없이 지나간다. 이전 호출의 출력을 계속 쓸 거라면 (3)처럼 `clone()`한다. 한 iteration 안에서 같은 함수를 여러 번 부르면 `torch.compiler.cudagraph_mark_step_begin()`으로 iteration 경계를 직접 알린다.
+소스를 보면 두 경우가 갈리는 이유가 나온다. `CUDAGraphTreeManager._run`은 recording이나 warmup 상태에서 새 호출이 오면 `try_end_curr_recording`·`try_end_curr_warmup`을 부른다. 이 함수들은 `dealloc_current_path_weakrefs`로 이전 출력 텐서의 storage에 접근 오류 메시지를 심는다(`torch._C._set_storage_access_error_msg`). execution 상태에서 부르는 `try_end_curr_execution`은 경로 상태만 비우고 이 작업을 하지 않는다. 그래서 PyTorch 2.11에서는 replay 단계의 덮어쓰기가 오류 없이 지나간다. 이전 호출의 출력을 계속 쓸 거라면 (3)처럼 `clone()`한다. 한 iteration 안에서 같은 함수를 여러 번 부르면 `torch.compiler.cudagraph_mark_step_begin()`으로 iteration 경계를 직접 알린다.
 
 ### cudagraph를 건너뛰는 경우
 
@@ -482,7 +482,7 @@ try_case("CPU 연산 포함", lambda x, y: (x * 2, y * 2), torch.randn(8, device
 
 ## 7. 측정: 배치 크기별 효과
 
-마지막으로 CUDA Graph의 효과가 언제 사라지는지 배치 크기를 바꿔 쟀다. 5장의 학습 스텝(MLP 8층 폭 256, Adam `capturable=True`, TF32)을 배치 1부터 32768까지 eager와 전체 캡처 그래프로 비교했다. 5회 워밍업 뒤, CUDA Event로 30번 잰 중앙값을 eager·graph 번갈아 3라운드 구하고 그 중앙값을 적었다(`e6_batch_sweep.py`).
+마지막으로 CUDA Graph의 효과가 언제 사라지는지 배치 크기를 바꿔 쟀다. 5장의 학습 스텝(MLP 8층 폭 256, Adam `capturable=True`, TF32)을 배치 1부터 32768까지 eager와 전체 캡처 그래프로 비교했다. 5회 워밍업한 뒤 eager와 graph를 번갈아 3라운드 쟀다. 라운드마다 CUDA Event로 30번 잰 중앙값을 구하고, 다시 그 중앙값을 적었다(`e6_batch_sweep.py`).
 
 ```text
 B=     1 eager    5.534 ms | graph    0.474 ms | x11.67
@@ -508,9 +508,9 @@ B= 32768 eager   26.919 ms | graph   25.647 ms | x 1.05
 ![배치 크기별 학습 1스텝 시간](/assets/img/posts/pytorch-cuda-graphs/batch-sweep.webp)
 _그림 4. eager 시간은 배치 2048까지 5.5~6.8 ms로 평평하다. CPU launch가 병목이기 때문이다. CUDA Graph 시간은 배치에 따라 GPU 계산만큼 늘고, 배치 8192부터 두 선이 만난다. (출처: 직접 작성)_
 
-eager 시간은 배치 1부터 2048까지 5.5~6.8 ms로 거의 평평했다. 이 구간의 step 시간은 GPU 계산량이 아니라 커널 수가 정한다. CUDA Graph 시간은 배치 1에서 0.474 ms로 시작해 배치에 따라 늘었다. 이 값이 이 모델의 실제 GPU 계산 시간에 가깝다. 배치 512까지는 GPU 계산이 1 ms 아래라 10배 안팎의 이득이 났다. 배치 2048에서는 GPU 계산(2.5 ms)이 CPU launch 시간(약 6 ms)의 40% 수준이 되어 이득이 2.55배로 줄었다. 배치 8192부터는 GPU 계산이 CPU launch보다 길어져 launch가 GPU 실행 뒤에 숨고, 이득이 1.05~1.13배로 사라졌다.
+eager 시간은 배치 1부터 2048까지 5.5~6.8 ms로 거의 평평했다. 이 구간의 step 시간은 GPU 계산량이 아니라 커널 수가 정한다. CUDA Graph 시간은 배치 1에서 0.474 ms로 시작해 배치에 따라 늘었다. 이 값이 이 모델의 실제 GPU 계산 시간에 가깝다. 배치 512까지는 GPU 계산이 1 ms 아래라 10배 안팎의 이득이 났다. 배치 2048에서는 GPU 계산(2.5 ms)이 CPU launch 시간(약 6 ms)의 40% 수준이 되어 이득이 2.55배로 줄었다. 배치 8192부터는 GPU 계산이 CPU launch보다 길어져 launch가 GPU 실행 뒤에 숨고, 이득이 사라졌다(1.05~1.13배).
 
-eager 시간은 실행마다 흔들렸다. 같은 배치 64 학습 스텝이 5장에서는 4.394 ms였는데, 이 실험의 배치 32·128은 6.6~6.8 ms였다. CPU launch bound 구간의 eager 시간은 CPU 부하에 민감하다. 이 환경은 다른 프로세스가 CPU를 같이 쓰고 있었다. graph 시간은 실행 사이에 거의 차이가 없었다. 이 측정은 MLP 하나에 대한 것이고, 그래프 이득이 사라지는 배치 크기는 모델의 커널 수와 커널 크기에 따라 달라진다.
+eager 시간은 실행마다 흔들렸다. 같은 배치 64 학습 스텝이 5장에서는 4.394 ms였는데, 이 실험의 배치 32·128은 6.6~6.8 ms였다. CPU launch bound 구간의 eager 시간은 CPU 부하에 민감하다. 이 환경에서는 다른 프로세스가 CPU를 같이 쓰고 있었다. graph 시간은 실행 사이에 거의 차이가 없었다. 이 측정은 MLP 하나로 한 것이고, 그래프 이득이 사라지는 배치 크기는 모델의 커널 수와 커널 크기에 따라 달라진다.
 
 ## 8. 함정과 체크리스트
 

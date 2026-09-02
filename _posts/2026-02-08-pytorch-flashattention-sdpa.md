@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `F.scaled_dot_product_attention`, `torch.nn.attention.sdpa_kernel`, `SDPBackend`, `torch.backends.cuda.can_use_*`, `flex_attention`
 {: .prompt-tip }
 
-> 시퀀스 길이를 4096에서 8192로 늘렸더니 직접 짠 attention 한 층이 forward만으로 4 GB를 넘게 썼고, 학습 단계에서는 OOM이 났다. 같은 텐서를 `F.scaled_dot_product_attention`에 넣으면 16 MB로 끝난다. 계산 결과는 같은데 메모리가 수백 배 차이 나는 이유는 무엇이고, PyTorch는 그 안에서 어떤 커널을 골랐는가.
+> 시퀀스 길이를 4096에서 8192로 늘렸더니 직접 짠 attention 한 층이 forward만으로 4 GB를 넘게 썼고 학습 단계에서는 OOM이 났다. 같은 텐서를 `F.scaled_dot_product_attention`에 넣으면 16 MB로 끝난다. 계산 결과는 같은데 메모리가 수백 배 차이 나는 이유는 무엇이고, PyTorch는 그 안에서 어떤 커널을 골랐는가.
 
 ## 1. 문제 재현: N×N 행렬 하나가 메모리를 다 쓴다
 
@@ -49,13 +49,13 @@ naive: 4120 MB
 SDPA : 16 MB
 ```
 
-입력 q·k·v는 각각 16 MB인데, 그 사이에 만드는 점수 행렬 하나가 2 GB이다. 점수 행렬과 softmax 결과가 동시에 살아 있어 forward만으로 4120 MB를 썼다. 같은 계산을 하는 MATH 백엔드는 autograd가 확률 행렬을 저장하므로, 5장의 측정에서 N=8192의 forward+backward가 7.2GB 상한을 넘었다. SDPA는 출력 텐서 크기인 16 MB만 더 썼다. 점수 행렬을 메모리에 한 번도 만들지 않았다는 뜻이다. 이 글은 그 방법(FlashAttention 계열의 online softmax와 타일링)을 수식과 직접 구현으로 확인하고, PyTorch가 같은 함수 호출 뒤에서 어떤 커널을 고르는지 본다.
+입력 q·k·v는 각각 16 MB인데, 그 사이에 만드는 점수 행렬 하나가 2 GB이다. 점수 행렬과 softmax 결과가 동시에 살아 있어 forward만으로 4120 MB를 썼다. 같은 계산을 하는 MATH 백엔드는 autograd가 확률 행렬을 저장하므로, 5장의 측정에서 N=8192의 forward+backward가 7.2GB 상한을 넘었다. SDPA는 출력 텐서 크기인 16 MB만 더 썼다. 점수 행렬을 메모리에 한 번도 만들지 않았다는 뜻이다. 이 글에서는 그 방법인 FlashAttention 계열의 online softmax와 타일링을 수식과 직접 구현으로 확인하고, PyTorch가 같은 함수 호출 뒤에서 어떤 커널을 고르는지 본다.
 
 ## 2. 원리: 느린 것은 연산이 아니라 메모리 왕복이다
 
 ### 2.1 표준 attention의 HBM 읽기·쓰기
 
-GPU 메모리는 두 층으로 나뉜다. 용량이 큰 HBM(RTX 3060은 GDDR6 12GB, 이 글에서는 편의상 HBM으로 부른다)과, SM마다 붙은 작은 SRAM(shared memory·레지스터)이다. 행렬곱 커널은 타일을 SRAM에 올려 계산하지만, 커널과 커널 사이에서 넘기는 중간 결과는 HBM에 써야 한다.
+GPU 메모리는 두 층으로 나뉜다. 용량이 큰 HBM(RTX 3060은 GDDR6 12GB, 이 글에서는 편의상 HBM으로 부른다)과, SM마다 붙은 작은 SRAM(shared memory·레지스터)이다. 행렬곱 커널은 타일을 SRAM에 올려 계산하지만 커널과 커널 사이에서 넘기는 중간 결과는 HBM에 써야 한다.
 
 표준 attention은 커널 세 개로 나뉜다. ① $$S = QK^\top / \sqrt{d}$$를 계산해 HBM에 쓴다. ② $$S$$를 읽어 softmax한 $$P$$를 HBM에 쓴다. ③ $$P$$를 읽어 $$O = PV$$를 쓴다. FlashAttention 논문(Dao et al., 2022)은 이 과정의 HBM 접근량을 다음처럼 정리한다.
 
@@ -63,7 +63,7 @@ $$
 \text{표준 attention: } \Theta(Nd + N^2) \qquad \text{FlashAttention: } \Theta\!\left(\frac{N^2 d^2}{M}\right)
 $$
 
-여기서 $$M$$은 SRAM 크기이다. $$d$$가 64~128이고 $$M$$이 수십~수백 KB이면 $$d^2/M$$은 1보다 훨씬 작다. 논문은 A100에서 GPT-2 medium의 attention(N=1024, d=64)을 예로 든다. HBM 읽기·쓰기는 40.3 GB에서 4.4 GB로 줄고 실행 시간은 41.7 ms에서 7.3 ms로 줄었다. 같은 표에서 연산량은 66.6 GFLOP에서 75.2 GFLOP으로 오히려 늘었다. backward 재계산 때문이다. attention은 연산량보다 메모리 대역폭에 묶인(memory-bound) 연산이라는 것이 논문의 출발점이다.
+여기서 $$M$$은 SRAM 크기이다. $$d$$가 64~128이고 $$M$$이 수십~수백 KB이면 $$d^2/M$$은 1보다 훨씬 작다. 논문은 A100에서 GPT-2 medium의 attention(N=1024, d=64)을 예로 든다. HBM 읽기·쓰기는 40.3 GB에서 4.4 GB로 줄고 실행 시간은 41.7 ms에서 7.3 ms로 줄었다. 같은 표에서 연산량은 66.6 GFLOP에서 75.2 GFLOP으로 오히려 늘었다. backward 재계산 때문이다. 논문은 attention이 연산량보다 메모리 대역폭에 묶인(memory-bound) 연산이라는 데서 출발한다.
 
 ![표준 attention과 FlashAttention의 HBM 왕복 비교](/assets/img/posts/pytorch-flashattention-sdpa/hbm-io.webp)
 _그림 1. 표준 attention은 N×N 행렬 S와 P를 HBM에 쓰고 다시 읽는다. FlashAttention은 Q·K·V 타일을 SRAM에 올려 커널 하나 안에서 끝내고 O와 logsumexp만 HBM에 쓴다. (출처: Dao et al. 2022의 그림을 바탕으로 다시 그림)_
@@ -76,7 +76,7 @@ $$
 \mathrm{softmax}(s)_j = \frac{e^{s_j - m}}{\sum_k e^{s_k - m}}, \qquad m = \max_k s_k
 $$
 
-$$m$$을 빼는 것은 fp16·fp32에서 $$e^{s}$$가 넘치지 않게 하는 안정화이다. 키를 블록 단위로 나눠 보면 앞 블록을 처리할 때는 뒤 블록의 최댓값을 모른다. online softmax(Milakov & Gimelshein, 2018)는 지금까지 본 값의 최댓값 $$m$$과 합 $$\ell$$만 들고 다니고, 새 블록에서 최댓값이 바뀌면 이전 누적값을 보정한다. 쿼리 블록 $$Q_i$$와 키·값 블록 $$K_j, V_j$$에 대해 FlashAttention-2(Dao, 2023)의 forward 갱신식은 다음과 같다.
+$$m$$을 빼는 것은 fp16·fp32에서 $$e^{s}$$가 넘치지 않게 하는 안정화이다. 키를 블록 단위로 나눠 보면 앞 블록을 처리할 때는 뒤 블록의 최댓값을 모른다. online softmax(Milakov & Gimelshein, 2018)는 지금까지 본 값의 최댓값 $$m$$과 합 $$\ell$$만 들고 다니다가 새 블록에서 최댓값이 바뀌면 이전 누적값을 보정한다. 쿼리 블록 $$Q_i$$와 키·값 블록 $$K_j, V_j$$를 처리하는 FlashAttention-2(Dao, 2023)의 forward 갱신식은 다음과 같다.
 
 $$
 S_{ij} = \frac{Q_i K_j^\top}{\sqrt{d}}, \qquad m^{(j)} = \max\!\left(m^{(j-1)}, \mathrm{rowmax}(S_{ij})\right), \qquad \tilde P_{ij} = e^{S_{ij} - m^{(j)}}
@@ -86,20 +86,20 @@ $$
 \alpha = e^{m^{(j-1)} - m^{(j)}}, \qquad \ell^{(j)} = \alpha\, \ell^{(j-1)} + \mathrm{rowsum}(\tilde P_{ij}), \qquad A^{(j)} = \alpha\, A^{(j-1)} + \tilde P_{ij} V_j
 $$
 
-마지막 블록까지 돈 뒤 $$O_i = A / \ell$$로 한 번만 나눈다. 보정 계수 $$\alpha$$는 최댓값이 그대로이면 1이고, 커지면 1보다 작아져 이전 항의 크기를 새 기준에 맞춘다. FlashAttention-1은 블록마다 출력을 정규화해 다시 썼고, FlashAttention-2는 위처럼 정규화를 마지막으로 미뤄 matmul이 아닌 연산(나눗셈·지수)을 줄였다.
+마지막 블록까지 돈 뒤 $$O_i = A / \ell$$로 한 번만 나눈다. 보정 계수 $$\alpha$$는 최댓값이 그대로이면 1이고, 커지면 1보다 작아져 이전 항의 크기를 새 기준에 맞춘다. FlashAttention-1은 블록마다 출력을 정규화해 다시 썼고 FlashAttention-2는 위처럼 정규화를 마지막으로 미뤄 matmul이 아닌 연산(나눗셈·지수)을 줄였다.
 
 ![online softmax 갱신 예](/assets/img/posts/pytorch-flashattention-sdpa/online-softmax.webp)
 _그림 2. 한 행의 점수 16개를 블록 4개로 나눠 처리하는 예이다. 세 번째 블록에서 최댓값이 4.08에서 6.65로 바뀌므로 그때까지의 합과 출력에 α = 0.077을 곱한다. (출처: 직접 작성)_
 
 ### 2.3 backward: 행렬을 저장하지 않고 다시 계산한다
 
-표준 attention의 autograd는 backward를 위해 $$P$$($$N \times N$$)를 저장한다. FlashAttention은 행마다 스칼라 하나인 logsumexp $$L_i = m_i + \log \ell_i$$만 저장한다. backward에서는 $$Q, K$$ 타일로 $$S_{ij}$$를 다시 계산하고 $$P_{ij} = e^{S_{ij} - L_i}$$로 확률을 복원한다. 저장량은 $$O(N^2)$$에서 $$O(N)$$으로 줄고, 그 대가로 $$QK^\top$$ 계산을 한 번 더 한다. 메모리 대역폭이 병목인 연산이라 이 재계산은 시간을 거의 늘리지 않는다는 것이 논문의 주장이다. [gradient checkpointing]({% post_url 2025-05-01-pytorch-gradient-checkpointing %})을 커널 안에서 타일 단위로 하는 것과 같은 발상이다.
+표준 attention의 autograd는 backward에 쓰려고 $$P$$($$N \times N$$)를 저장한다. FlashAttention은 행마다 스칼라 하나인 logsumexp $$L_i = m_i + \log \ell_i$$만 저장한다. backward에서는 $$Q, K$$ 타일로 $$S_{ij}$$를 다시 계산하고 $$P_{ij} = e^{S_{ij} - L_i}$$로 확률을 복원한다. 저장량은 $$O(N^2)$$에서 $$O(N)$$으로 줄고 그 대가로 $$QK^\top$$ 계산을 한 번 더 한다. 메모리 대역폭이 병목인 연산이라 이 재계산은 시간을 거의 늘리지 않는다는 것이 논문의 주장이다. [gradient checkpointing]({% post_url 2025-05-01-pytorch-gradient-checkpointing %})을 커널 안에서 타일 단위로 하는 것과 같은 발상이다.
 
-FlashAttention보다 조금 앞서 Rabe & Staats(2021)가 청크 단위 계산으로 attention 메모리를 $$O(\sqrt{N})$$으로 줄이는 방법을 냈다. xFormers의 memory-efficient attention 커널은 이 계열을 CUTLASS로 구현한 것이고, PyTorch의 `EFFICIENT_ATTENTION` 백엔드가 이 커널을 가져왔다.
+FlashAttention보다 조금 앞서 Rabe & Staats(2021)가 청크 단위 계산으로 attention 메모리를 $$O(\sqrt{N})$$으로 줄이는 방법을 냈다. xFormers의 memory-efficient attention 커널은 이 계열을 CUTLASS로 구현한 것이고, PyTorch는 이 커널을 `EFFICIENT_ATTENTION` 백엔드로 가져왔다.
 
 ## 3. 직접 구현: 타일 online softmax attention
 
-2.2절의 갱신식을 PyTorch로 그대로 옮긴다. 쿼리 블록 64행, 키 블록 64열 단위로 돈다. GPU 커널처럼 빠르지는 않지만, 어느 순간에도 $$B_r \times B_c$$ 크기의 점수 타일만 존재한다.
+2.2절의 갱신식을 PyTorch로 그대로 옮긴다. 쿼리 블록 64행, 키 블록 64열 단위로 돈다. GPU 커널처럼 빠르지는 않지만 어느 순간에도 $$B_r \times B_c$$ 크기의 점수 타일만 존재한다.
 
 ```python
 # online_softmax.py
@@ -134,7 +134,7 @@ def tiled_attention(q, k, v, Br=64, Bc=64):
     return out, lse
 ```
 
-float64로 계산한 표준 attention을 기준값으로 두고, fp32·fp16 입력에서 두 구현의 최대 절대 오차를 잰다. N은 1000으로 블록 크기 64의 배수가 아니게 했다. 마지막 블록은 슬라이싱으로 짧아진다.
+float64로 계산한 표준 attention을 기준값으로 두고 fp32·fp16 입력에서 두 구현의 최대 절대 오차를 잰다. N은 블록 크기 64의 배수가 아닌 1000으로 잡았다. 마지막 블록은 슬라이싱으로 짧아진다.
 
 ```python
 # online_softmax.py (계속)
@@ -168,7 +168,7 @@ P 행 합 범위: 0.999999 ~ 1.000001
 
 ### 4.1 네 가지 백엔드
 
-`F.scaled_dot_product_attention`은 하나의 Python 함수이지만 CUDA 텐서에서는 다음 커널 가운데 하나로 디스패치된다. 열거형은 `torch.nn.attention.SDPBackend`이다.
+`F.scaled_dot_product_attention`은 Python 함수 하나이지만 CUDA 텐서에서는 다음 커널 가운데 하나로 디스패치된다. 열거형은 `torch.nn.attention.SDPBackend`이다.
 
 | 백엔드 | 구현 | 저장하는 것 | 주요 조건(PyTorch 2.11, CUDA) |
 |---|---|---|---|
@@ -177,7 +177,7 @@ P 행 합 범위: 0.999999 ~ 1.000001
 | `CUDNN_ATTENTION` | cuDNN 9 fused attention | O, logsumexp | fp16·bf16, head dim은 8의 배수이고 128 이하 |
 | `MATH` | ATen 연산 조합(matmul·softmax·matmul) | N×N 확률 행렬 | 제약 없음(최후의 대안) |
 
-조건 열은 아래 실험 출력과 `aten/src/ATen/native/transformers/cuda/sdp_utils.cpp`의 검사 함수 이름(`check_head_dim_size_mem_efficient`, `check_cudnn_tensor_shapes` 등)에서 확인한 것이다. FLASH 행은 이 환경에 커널이 없어 문서와 소스 기준으로 적었다. 세부 조건은 버전마다 바뀌므로 표는 2.11 기준으로만 읽는다.
+조건 열은 아래 실험 출력과 `aten/src/ATen/native/transformers/cuda/sdp_utils.cpp`의 검사 함수 이름(`check_head_dim_size_mem_efficient`, `check_cudnn_tensor_shapes` 등)에서 확인한 것이다. FLASH 행은 이 환경에 커널이 없어 문서와 소스 기준으로 적었다. 세부 조건은 버전마다 바뀌므로 이 표는 2.11 기준으로만 읽어야 한다.
 
 ### 4.2 이 컴퓨터에서 쓸 수 있는 백엔드
 
@@ -207,7 +207,7 @@ CUDNN_ATTENTION OK
 MATH OK
 ```
 
-`FLASH_ATTENTION`만 실패한다. 실행 중 경고는 `Torch was not compiled with flash attention.`(`sdp_utils.cpp:797`)였다. RTX 3060은 sm86이라 아키텍처 조건은 맞는다. 이 Windows용 휠이 FlashAttention 커널 없이 빌드된 것이다. `torch.backends.cuda.flash_sdp_enabled()`는 `True`를 돌려주므로 속지 않아야 한다. 이 함수는 "허용 플래그"를 읽을 뿐이고, 커널이 바이너리에 들어 있는지는 `is_flash_attention_available()`이 알려 준다. 그래서 이 글의 측정에서 FlashAttention-2 커널은 빠지고, 같은 원리의 `EFFICIENT_ATTENTION`과 `CUDNN_ATTENTION`이 그 자리를 대신한다. Linux용 공식 휠이나 A100·H100 같은 환경의 FLASH 백엔드 수치는 이 환경에서 측정하지 못했다.
+`FLASH_ATTENTION`만 실패한다. 실행 중 경고는 `Torch was not compiled with flash attention.`(`sdp_utils.cpp:797`)였다. RTX 3060은 sm86이라 아키텍처 조건은 맞는다. 이 Windows용 휠이 FlashAttention 커널 없이 빌드된 것이다. `torch.backends.cuda.flash_sdp_enabled()`는 `True`를 돌려주지만 여기에 속으면 안 된다. 이 함수는 "허용 플래그"를 읽을 뿐이고, 커널이 바이너리에 들어 있는지는 `is_flash_attention_available()`이 알려 준다. 그래서 이 글의 측정에서 FlashAttention-2 커널은 빠지고, 같은 원리의 `EFFICIENT_ATTENTION`과 `CUDNN_ATTENTION`이 그 자리를 대신한다. Linux용 공식 휠이나 A100·H100 같은 환경에서 FLASH 백엔드가 내는 수치는 측정하지 못했다.
 
 ### 4.3 기본 우선순위와 조건별 선택
 
@@ -253,7 +253,7 @@ fp16, float mask         -> EFFICIENT_ATTENTION
 fp16, dropout=0.1        -> EFFICIENT_ATTENTION
 ```
 
-이 결과에서 읽을 것은 세 가지이다.
+이 결과에서 알 수 있는 것은 세 가지이다.
 
 - 기본 우선순위에서 `CUDNN_ATTENTION`은 `MATH`보다 뒤에 있다. `MATH`는 항상 통과하므로 기본 설정에서는 cuDNN 백엔드가 자동으로 선택되는 일이 없다. cuDNN 커널을 쓰려면 4.4절처럼 직접 지정해야 한다.
 - head dim이 8의 배수가 아니면(D=60) 융합 커널을 하나도 못 쓰고 `MATH`로 떨어진다. 이때 메모리는 다시 $$O(N^2)$$이 된다. 모델을 설계할 때 head dim을 64·128처럼 8의 배수로 두는 이유이다.
@@ -309,11 +309,11 @@ Python `warnings`로 잡으려 했지만 목록은 비어 있었다. C++ 쪽 `TO
   can_use_cudnn_attention      False  []
 ```
 
-경고는 순서대로 FLASH 미빌드, fp32 입력의 cuDNN, D=60의 EFFICIENT·cuDNN, D=256의 cuDNN을 거부한 이유이다.
+앞의 경고는 순서대로 FLASH 커널이 빌드되지 않았다는 사실, cuDNN이 fp32 입력을 거부한 이유, EFFICIENT와 cuDNN이 D=60을 거부한 이유, cuDNN이 D=256을 거부한 이유를 알려 준다.
 
 ### 4.4 `sdpa_kernel`로 백엔드 고르기
 
-`torch.nn.attention.sdpa_kernel`은 컨텍스트 매니저이다. 소스(`torch/nn/attention/__init__.py`)를 보면 블록에 들어갈 때 현재 허용 플래그를 저장하고, 넘겨받은 백엔드만 켠 뒤, 나올 때 원래 플래그를 되돌린다. `set_priority=True`이면 우선순위 순서도 같은 방식으로 바꿨다가 되돌린다.
+`torch.nn.attention.sdpa_kernel`은 컨텍스트 매니저이다. 소스(`torch/nn/attention/__init__.py`)를 보면 블록에 들어갈 때 현재 허용 플래그를 저장하고 넘겨받은 백엔드만 켠다. 나올 때는 원래 플래그로 되돌린다. `set_priority=True`이면 우선순위 순서도 같은 방식으로 바꿨다가 되돌린다.
 
 ```python
 # priority.py
@@ -337,7 +337,7 @@ set_priority=True          : CUDNN_ATTENTION ['CUDNN_ATTENTION', 'EFFICIENT_ATTE
 flash 빌드 포함 여부       : False
 ```
 
-두 번째 줄이 함정이다. 리스트의 순서는 우선순위가 아니다. `[CUDNN, MATH]`를 넘기면 두 백엔드가 "허용"될 뿐이고, 기본 우선순위에서 `MATH`가 cuDNN보다 앞이므로 `MATH`가 선택된다. cuDNN을 먼저 쓰려면 `set_priority=True`를 함께 준다. 또 하나의 차이는 실패 방식이다. 백엔드를 하나만 허용했는데 조건이 맞지 않으면 4.2절처럼 `No available kernel` 오류가 난다. `MATH`를 같이 허용해 두면 조건이 어긋났을 때 조용히 느린 경로로 떨어진다. 성능을 확인하는 코드에서는 하나만 허용해 오류로 드러나게 하는 편이 안전하다.
+두 번째 줄이 함정이다. 리스트의 순서는 우선순위가 아니다. `[CUDNN, MATH]`를 넘기면 두 백엔드가 "허용"될 뿐이고, 기본 우선순위에서 `MATH`가 cuDNN보다 앞이므로 `MATH`가 선택된다. cuDNN을 먼저 쓰려면 `set_priority=True`를 함께 준다. 실패하는 방식도 다르다. 백엔드를 하나만 허용했는데 조건이 맞지 않으면 4.2절처럼 `No available kernel` 오류가 난다. `MATH`를 같이 허용해 두면 조건이 어긋났을 때 조용히 느린 경로로 떨어진다. 성능을 확인하는 코드에서는 하나만 허용해 오류로 드러나게 하는 편이 안전하다.
 
 ### 4.5 융합 커널도 logsumexp를 저장한다
 
@@ -364,7 +364,7 @@ out vs 직접 구현 max|err| = 1.22e-04
 cudnn 반환 개수 9 | lse (1, 4, 1000, 1) torch.float32
 ```
 
-efficient 커널의 lse는 길이 1000을 1024로 올려 잡은 fp32 텐서이고, 3장의 직접 구현과 $$10^{-6}$$ 안에서 같다. 커널이 backward를 위해 저장하는 것은 이 $$N$$개짜리 벡터와 출력뿐이다. `MATH` 백엔드는 autograd가 softmax 결과 $$P$$를 저장한다. 5장의 메모리 차이는 여기서 나온다.
+efficient 커널의 lse는 길이 1000을 1024로 올려 잡은 fp32 텐서이고 3장의 직접 구현과 $$10^{-6}$$ 안에서 같다. 커널이 backward에 쓰려고 저장하는 것은 이 $$N$$개짜리 벡터와 출력뿐이다. `MATH` 백엔드는 autograd가 softmax 결과 $$P$$를 저장한다. 5장의 메모리 차이는 여기서 나온다.
 
 ## 5. 측정: 시퀀스 길이별 시간과 peak memory
 
@@ -375,7 +375,7 @@ efficient 커널의 lse는 길이 1000을 1024로 올려 잡은 fp32 텐서이�
 - 백엔드마다 `sdpa_kernel(백엔드)` 하나만 허용
 - forward 시간, forward+backward 시간: 워밍업 3회 후 10회, CUDA Event로 재고 중앙값
 - peak memory: 측정 직전 `memory_allocated()`를 기준으로 `max_memory_allocated()`의 증가분. 입력 q·k·v와 upstream gradient는 기준에 포함된다
-- `set_per_process_memory_fraction(0.6)`으로 상한 약 7.2GB, 실험실 GPU 잠금 아래에서 실행
+- `set_per_process_memory_fraction(0.6)`으로 상한 약 7.2GB, 다른 GPU 실험과 겹치지 않게 실행
 
 ```python
 # bench.py (핵심만)
@@ -434,7 +434,7 @@ with sdpa_kernel(be):
 
 
 
-표 3은 `is_causal=True`의 forward+backward 시간과, 표 1 대비 비율이다. 두 표는 따로 실행한 결과이다.
+표 3은 `is_causal=True`의 forward+backward 시간과 표 1 대비 비율이다. 두 표는 따로 실행한 결과이다.
 
 
 
@@ -455,14 +455,14 @@ with sdpa_kernel(be):
 | 16384 | 165.13 | **99.06** | 0.49 | 0.49 |
 
 ![백엔드별 시간과 메모리](/assets/img/posts/pytorch-flashattention-sdpa/bench.webp)
-_그림 3. 마스크 없는 경우의 forward+backward 시간과 추가 peak memory이다. 두 축 모두 로그 눈금이다. MATH의 메모리는 N이 2배가 될 때 약 4배, 융합 커널은 2배로 는다. (출처: 직접 작성)_
+_그림 3. 마스크 없는 경우의 forward+backward 시간과 추가 peak memory이다. 두 축 모두 로그 눈금이다. MATH의 메모리는 N이 2배가 될 때 약 4배, 융합 커널은 2배로 늘어난다. (출처: 직접 작성)_
 
 표에서 읽을 수 있는 것은 다음과 같다.
 
-- **메모리 증가율**이 다르다. MATH는 N이 2배가 될 때 약 4배(1,052 → 4,152 MB)로 늘고, N=8192에서 7.2GB 상한을 넘었다. 융합 커널 두 개는 정확히 2배씩 는다. N=4096에서 EFFICIENT의 추가 메모리는 MATH의 약 1/73이다. 융합 커널이 더 쓰는 메모리는 출력·gradient·logsumexp처럼 $$N \times d$$ 또는 $$N$$ 크기의 텐서뿐이다.
+- **메모리 증가율**이 다르다. MATH는 N이 2배가 될 때 약 4배(1,052 → 4,152 MB)로 늘고, N=8192에서 7.2GB 상한을 넘었다. 융합 커널 두 개는 정확히 2배씩 늘어난다. N=4096에서 EFFICIENT의 추가 메모리는 MATH의 약 1/73이다. 융합 커널이 더 쓰는 메모리는 출력·gradient·logsumexp처럼 $$N \times d$$ 또는 $$N$$ 크기의 텐서뿐이다.
 - forward+backward 시간은 N=1024~4096에서 EFFICIENT가 MATH보다 4.7~5.0배, cuDNN이 6.9~7.7배 빠르다. 메모리 왕복을 줄인 효과가 시간에도 그대로 나타난다.
 - forward는 두 융합 커널이 비슷하고, backward에서 cuDNN이 EFFICIENT보다 빠르다. N=16384의 forward+backward는 cuDNN 202 ms, EFFICIENT 338 ms이다. 그런데 4.3절에서 본 대로 기본 우선순위로는 EFFICIENT가 선택된다. 이 GPU에서는 `set_priority=True`로 cuDNN을 앞에 두는 것이 학습 속도에 유리했다.
-- `is_causal=True`는 N이 2048 이상이면 시간이 약 0.5배가 된다. 가려진 타일을 건너뛰므로 계산량이 절반이 된다. N이 작으면 비율이 1에 가깝다. 블록 수가 적어 건너뛸 수 있는 타일의 비중이 작고, 커널 실행 고정 비용이 차지하는 몫이 크기 때문으로 보인다.
+- `is_causal=True`는 N이 2048 이상이면 시간이 약 0.5배가 된다. 가려진 타일을 건너뛰므로 계산량이 절반이 된다. N이 작으면 비율이 1에 가깝다. 블록 수가 적어 건너뛸 수 있는 타일의 비중이 작고, 커널을 실행할 때 드는 고정 비용의 몫이 크기 때문으로 보인다.
 - 시간은 둘 다 $$N^2$$에 비례한다(N이 2배일 때 약 4배). FlashAttention 계열은 메모리를 줄일 뿐 계산량 $$O(N^2 d)$$는 그대로이다.
 
 이 수치는 RTX 3060(sm86) 한 장의 결과이다. FlashAttention-2 논문은 A100에서 FLASH 커널이 이론 최대 FLOPS의 50~73%에 이른다고 보고한다. 이 환경에는 FLASH 커널이 없어 그 비교는 하지 못했다.
@@ -490,7 +490,7 @@ allow_fp16_bf16_reduction_math_sdp(False): forward peak 2368 MB
 allow_fp16_bf16_reduction_math_sdp(True): forward peak 1288 MB
 ```
 
-fp32 점수 행렬과 확률 행렬이 동시에 살아 있는 순간이 2 GB를 넘긴다. 플래그를 켜면 fp16으로 계산해 절반 가까이 줄지만 여전히 $$O(N^2)$$이다. 정확도 기준값을 만드는 용도가 아니라면 MATH로 떨어지지 않게 하는 쪽이 근본 대책이다.
+fp32 점수 행렬과 확률 행렬이 동시에 살아 있는 순간에 메모리가 2 GB를 넘는다. 플래그를 켜면 fp16으로 계산해 절반 가까이 줄지만 여전히 $$O(N^2)$$이다. 정확도 기준값을 만드는 용도가 아니라면 MATH로 떨어지지 않게 하는 쪽이 근본 대책이다.
 
 ## 6. causal mask와 FlexAttention
 
@@ -498,7 +498,7 @@ fp32 점수 행렬과 확률 행렬이 동시에 살아 있는 순간이 2 GB를
 
 decoder의 causal attention은 $$j > i$$인 키를 가린다. 같은 마스크를 `attn_mask`에 bool 행렬로 넘길 수도 있고 `is_causal=True`로 알릴 수도 있다. 두 방식은 결과가 같지만 커널이 아는 정보가 다르다. `is_causal=True`이면 커널은 대각선 위쪽 타일을 아예 계산하지 않고 건너뛴다. bool 행렬을 넘기면 커널은 마스크가 어떤 모양인지 모르므로 모든 타일을 계산하고 마스크 텐서를 읽어 가린다.
 
-FlexAttention(`torch.nn.attention.flex_attention`, PyTorch 2.5부터)은 마스크와 점수 변형을 Python 함수로 받아 `torch.compile`이 Triton 커널을 생성하게 한다. `create_block_mask`는 `mask_mod` 함수를 128×128 블록 단위로 평가해 완전히 가려진 블록 목록을 미리 만든다. 커널은 그 블록을 건너뛴다. 아래는 causal과 causal+sliding window(512)를 SDPA와 비교한 것이다.
+FlexAttention(`torch.nn.attention.flex_attention`, PyTorch 2.5부터)은 마스크와 점수 변형을 Python 함수로 받아 `torch.compile`이 Triton 커널을 생성하게 한다. `create_block_mask`는 `mask_mod` 함수를 128×128 블록 단위로 평가해 완전히 가려진 블록 목록을 미리 만든다. 커널은 그 블록을 건너뛴다. 아래에서는 causal과 causal+sliding window(512)를 SDPA와 비교한다.
 
 ```python
 # flex_causal.py (import·timed 함수 생략)
@@ -535,10 +535,10 @@ flex_attention causal+window 512             0.575 ms  (5회 범위 0.551~0.656)
 
 - `is_causal=True`는 마스크 없는 경우의 약 절반(EFFICIENT 3.92 → 2.06 ms, cuDNN 3.61 → 1.97 ms)이다. 대각선 위쪽 타일을 건너뛰어 계산량이 절반으로 줄었다.
 - 같은 causal 마스크를 bool 행렬로 넘기면 5.35 ms로, 마스크가 없을 때보다 오히려 느리다. 모든 타일을 계산하고, 4096×4096 마스크 텐서(16 MB)를 HBM에서 추가로 읽는다.
-- FlexAttention의 causal은 2.00 ms로 `is_causal=True`와 같은 수준이다. `create_block_mask`가 128×128 블록의 48.4%를 비어 있는 블록으로 표시했고, 커널이 그 블록을 건너뛴다. 결과 차이는 fp16 수준인 $$4.9 \times 10^{-4}$$이다.
-- causal에 sliding window 512를 더하면 블록의 85.4%가 비고 시간은 0.575 ms로 준다. SDPA에는 이런 마스크를 알리는 인자가 없어 bool 행렬로 넘겨야 하고, 그러면 위의 5.35 ms 경로를 탄다.
+- FlexAttention의 causal은 2.00 ms로 `is_causal=True`와 같은 수준이다. `create_block_mask`가 128×128 블록의 48.4%를 비어 있는 블록으로 표시했고 커널이 그 블록을 건너뛴다. 결과 차이는 fp16 수준인 $$4.9 \times 10^{-4}$$이다.
+- causal에 sliding window 512를 더하면 블록의 85.4%가 비고 시간은 0.575 ms로 줄어든다. SDPA에는 이런 마스크를 알리는 인자가 없어 bool 행렬로 넘겨야 하고, 그러면 위의 5.35 ms 경로를 탄다.
 
-FlexAttention은 `score_mod`로 ALiBi·relative position bias 같은 점수 변형도 받는다. 대신 처음 호출할 때 `torch.compile`이 Triton 커널을 만드는 시간이 들고, `mask_mod`가 바뀌면 블록 마스크를 다시 만들어야 한다. compile 과정 자체는 [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 다룬다. 정해진 패턴(마스크 없음, causal)은 SDPA, 블록 희소성이 있는 사용자 정의 마스크는 FlexAttention이 맞는 선택으로 보인다.
+FlexAttention은 `score_mod`로 ALiBi·relative position bias 같은 점수 변형도 받는다. 대신 처음 호출할 때 `torch.compile`이 Triton 커널을 만드는 시간이 들고, `mask_mod`가 바뀌면 블록 마스크를 다시 만들어야 한다. compile 과정 자체는 [torch.compile 내부 글]({% post_url 2026-01-28-pytorch-torch-compile-internals %})에서 다룬다. 정해진 패턴(마스크 없음, causal)에는 SDPA가, 블록 희소성이 있는 사용자 정의 마스크에는 FlexAttention이 맞는 것으로 보인다.
 
 ## 7. 함정과 체크리스트
 

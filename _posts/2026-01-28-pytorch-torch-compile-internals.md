@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `torch.compile`, `torch._dynamo.explain`, `TORCH_LOGS`, `torch.compiler.disable`, `torch._dynamo.mark_dynamic`, `torch.cond`
 {: .prompt-tip }
 
-> 모델 한 줄에 `torch.compile`을 붙였더니 첫 step이 10초 넘게 걸렸다. 그 뒤 step도 기대만큼 빨라지지 않았다. 로그에는 `Recompiling function`과 `Graph break`가 섞여 나온다. 무엇이 그래프로 바뀌었고, 어디서 끊겼고, 무엇 때문에 다시 컴파일되는지를 알아야 고칠 수 있다. 이 글은 세 단계의 출력을 하나씩 직접 열어 본다.
+> 모델 한 줄에 `torch.compile`을 붙였더니 첫 step이 10초 넘게 걸렸다. 그 뒤 step도 기대만큼 빨라지지 않았다. 로그에는 `Recompiling function`과 `Graph break`가 섞여 나온다. 무엇이 그래프로 바뀌었고, 어디서 끊겼고, 무엇 때문에 다시 컴파일되는지를 알아야 고칠 수 있다. 이 글에서는 세 단계의 출력을 하나씩 직접 열어 본다.
 
 ## 1. 한 번 돌려 보기: 그래프와 guard
 
@@ -107,19 +107,19 @@ _그림 1. TorchDynamo가 파이썬 프레임을 가로채 FX 그래프와 guard
 
 TorchDynamo는 CPython의 frame evaluation API(PEP 523)를 쓴다. 파이썬 인터프리터가 함수 프레임을 실행하기 직전에 Dynamo의 콜백이 불린다(`torch/_dynamo/eval_frame.py`의 `set_eval_frame`). 콜백은 프레임의 바이트코드를 한 명령씩 기호 실행(symbolic execution)한다. 이 일은 `torch/_dynamo/symbolic_convert.py`의 `InstructionTranslator`가 맡는다.
 
-기호 실행 중에 텐서는 실제 값 대신 `TensorVariable`로 다룬다. 텐서 연산을 만나면 FX 그래프에 노드를 추가한다. 파이썬 상수, 리스트, `nn.Module` 속성 같은 것은 Dynamo가 값을 알고 있으므로 그래프 밖에서 미리 계산해 버린다. 그 대신 "이 값이 그대로일 때만 유효하다"는 guard를 남긴다(`torch/_dynamo/guards.py`).
+기호 실행 중에는 텐서를 실제 값 대신 `TensorVariable`로 다룬다. 텐서 연산을 만나면 FX 그래프에 노드를 추가한다. 파이썬 상수, 리스트, `nn.Module` 속성 같은 것은 Dynamo가 값을 알고 있으므로 그래프 밖에서 미리 계산해 버린다. 그 대신 "이 값이 그대로일 때만 유효하다"는 guard를 남긴다(`torch/_dynamo/guards.py`).
 
-Dynamo가 따라갈 수 없는 명령을 만나면 **graph break**가 난다. 그때까지 모은 노드로 그래프 하나를 끝낸다. 문제의 명령은 원래 파이썬으로 실행한다. 나머지 바이트코드는 `torch_dynamo_resume_in_<함수>_at_<줄>`이라는 새 함수로 만든다. 이 resume 함수가 호출되면 Dynamo가 다시 가로채 두 번째 그래프를 만든다. 결과 그래프와 guard, 수정된 바이트코드는 `torch/_dynamo/output_graph.py`의 `OutputGraph`가 묶는다.
+Dynamo가 따라갈 수 없는 명령을 만나면 **graph break**가 난다. 그때까지 모은 노드로 그래프 하나를 끝내고, 문제의 명령은 원래 파이썬으로 실행한다. 나머지 바이트코드는 `torch_dynamo_resume_in_<함수>_at_<줄>`이라는 새 함수로 만든다. 이 resume 함수가 호출되면 Dynamo가 다시 가로채 두 번째 그래프를 만든다. 결과 그래프와 guard, 수정된 바이트코드는 `torch/_dynamo/output_graph.py`의 `OutputGraph`가 묶는다.
 
 ### 2.2 AOTAutograd: forward와 backward를 미리 함께
 
-Dynamo가 넘긴 그래프는 forward만 담고 있다. 학습에서는 backward도 컴파일해야 속도가 난다. AOTAutograd(`torch/_functorch/aot_autograd.py`의 `aot_module_simplified`)는 forward 그래프를 실제로 한 번 추적하면서 autograd가 만들 backward까지 함께 기록한다. 이 joint 그래프를 forward와 backward로 다시 자른다. 이때 하는 일이 세 가지이다.
+Dynamo가 넘긴 그래프는 forward만 담고 있다. 학습에서는 backward도 컴파일해야 속도가 난다. AOTAutograd(`torch/_functorch/aot_autograd.py`의 `aot_module_simplified`)는 forward 그래프를 실제로 한 번 추적하면서 autograd가 만들 backward까지 함께 기록한다. 이 joint 그래프를 forward와 backward로 다시 자른다. 이때 하는 일은 세 가지이다.
 
 - **ATen 수준으로 내리기**: `torch.sin` 같은 호출이 `torch.ops.aten.sin.default` 같은 ATen 연산으로 바뀐다. decomposition 표에 있는 연산은 더 작은 연산으로 풀린다.
 - **functionalization**: in-place 연산과 view 변경을 함수형 연산으로 바꾼다. 컴파일러는 메모리 별칭(aliasing)을 신경 쓰지 않아도 된다.
 - **partition**: backward에 필요한 텐서 중 무엇을 저장하고 무엇을 다시 계산할지 정한다. Inductor는 min-cut 기반 `min_cut_rematerialization_partition`(`torch/_functorch/partitioners.py`)을 쓴다.
 
-직접 보려면 backend를 직접 만들어 각 단계의 그래프를 출력하면 된다. `aot_autograd` 헬퍼에 forward·backward용 컴파일러를 넘긴다. 여기서 컴파일러는 그래프 코드를 출력만 하고 그대로 실행한다.
+직접 보려면 각 단계의 그래프를 출력하는 backend를 만들면 된다. `aot_autograd` 헬퍼에 forward·backward용 컴파일러를 넘긴다. 여기서 컴파일러는 그래프 코드를 출력만 하고 그대로 실행한다.
 
 ```python
 # exp5_aot.py (import 줄임)
@@ -191,10 +191,10 @@ grad ok: True
 세 그래프를 비교하면 단계별 차이가 드러난다.
 
 1. Dynamo 그래프의 `x @ w`는 `@` 연산자 그대로이고, AOT 그래프에서는 `aten.mm.default`가 된다.
-2. forward 그래프는 손실 `sum_1` 말고도 `primals_1`, `primals_2`, `mm`을 돌려준다. backward에서 쓸 저장 텐서(saved tensor)이다. eager autograd라면 `GeluBackward` 노드가 `mm` 결과를 붙잡고 있었을 것이다([Autograd 그래프 내부]({% post_url 2025-04-22-pytorch-autograd-graph-internals %}) 참고). 여기서는 그것이 그래프의 출력·입력으로 드러난다.
+2. forward 그래프는 손실 `sum_1` 말고도 `primals_1`, `primals_2`, `mm`을 돌려준다. backward에서 쓸 저장 텐서(saved tensor)이다. eager autograd라면 `GeluBackward` 노드가 `mm` 결과를 붙잡고 있었을 것이다([Autograd 그래프 내부]({% post_url 2025-04-22-pytorch-autograd-graph-internals %}) 참고). 여기서는 저장 텐서가 그래프의 출력·입력으로 드러난다.
 3. backward 그래프에는 GELU 미분이 `erf`, `exp`, `mul`로 풀려 있다. $$\frac{d}{dx}\mathrm{GELU}(x) = \Phi(x) + x\,\phi(x)$$에서 $$\Phi(x)=0.5\,(1+\mathrm{erf}(x/\sqrt{2}))$$가 `mul_1`, $$x\,\phi(x)$$가 `mul_5`이다. 상수 0.3989…는 $$1/\sqrt{2\pi}$$이다. backward는 별도의 `GeluBackward` 커널 호출이 아니라 Inductor가 fusion할 수 있는 원소별 연산 묶음이 된다.
 
-functionalization은 in-place 연산을 넣어 보면 보인다.
+functionalization은 in-place 연산을 넣어 보면 드러난다.
 
 ```python
 # exp5_aot.py 이어서
@@ -227,11 +227,11 @@ def forward(self, arg0_1):
 
 ### 2.3 Inductor: ATen 그래프에서 커널로
 
-Inductor(`torch/_inductor/compile_fx.py`의 `compile_fx`)는 AOTAutograd가 준 ATen 그래프를 받는다. 먼저 자체 IR로 바꾼다. 그다음 `torch/_inductor/scheduler.py`의 `Scheduler`가 노드를 묶는다. 원소별(pointwise) 연산과 reduction을 한 커널로 합치는 것이 **fusion**이다. 묶음마다 GPU에서는 Triton 커널(`torch/_inductor/codegen/triton.py`), CPU에서는 C++/OpenMP 커널을 생성한다. 행렬곱과 convolution은 기본 mode에서 cuBLAS·cuDNN을 그대로 부른다(`extern_kernels`). 5장에서 실제 생성 코드를 본다.
+Inductor(`torch/_inductor/compile_fx.py`의 `compile_fx`)는 AOTAutograd가 준 ATen 그래프를 받아 먼저 자체 IR로 바꾼다. 그다음 `torch/_inductor/scheduler.py`의 `Scheduler`가 노드를 묶는다. 원소별(pointwise) 연산과 reduction을 한 커널로 합치는 것이 **fusion**이다. 묶음마다 GPU에서는 Triton 커널(`torch/_inductor/codegen/triton.py`), CPU에서는 C++/OpenMP 커널을 생성한다. 행렬곱과 convolution은 기본 mode에서 cuBLAS·cuDNN을 그대로 부른다(`extern_kernels`). 5장에서 실제 생성 코드를 본다.
 
 ## 3. graph break 재현과 해결
 
-graph break 하나마다 그래프가 둘로 갈린다. 경계에서는 컴파일된 코드에서 파이썬으로 나왔다가 다시 들어간다. 경계를 넘는 텐서는 메모리에 써야 하므로 그 사이의 fusion 기회도 사라진다. 먼저 `torch._dynamo.explain`으로 원인을 모아 본다. 이 함수는 실제로 함수를 한 번 실행하면서 그래프 수, break 수, 이유를 모은다.
+graph break 하나마다 그래프가 둘로 갈린다. 경계에서는 컴파일된 코드에서 파이썬으로 나왔다가 다시 들어간다. 경계를 넘는 텐서는 메모리에 써야 하므로 그 사이의 fusion 기회도 사라진다. 먼저 `torch._dynamo.explain`으로 원인을 모아 본다. 이 함수는 넘겨받은 함수를 실제로 한 번 실행하면서 그래프 수, break 수, 이유를 모은다.
 
 ```python
 # exp2_explain.py
@@ -286,7 +286,7 @@ debug torch.Size([16])
       at f_lib:23  z = scipy.special.erf(y.cpu().numpy())   # 4) 추적 못 하는 라이브러리
 ```
 
-네 함수 모두 그래프 2개, break 1개가 났다. 원인 문자열은 원인 종류를 알려 준다.
+네 함수 모두 그래프 2개, break 1개가 났다. 원인 문자열에 break의 종류가 나온다.
 
 - `print`: Dynamo가 부작용 있는 내장 함수를 그래프에 넣지 못한다.
 - `.item()`: 텐서 값을 파이썬 숫자로 꺼내는 순간, 그 뒤 코드는 실제 값에 따라 달라질 수 있다. 기본 설정(`capture_scalar_outputs=False`)에서는 여기서 끊는다. GPU 텐서라면 이 지점에서 동기화도 일어난다([CUDA 비동기 실행과 synchronize]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 참고).
@@ -418,7 +418,7 @@ Failed to trace builtin operator
   Developer debug context: builtin print [<class 'torch._dynamo.variables.constant.ConstantVariable'>] False
 ```
 
-결과를 원인별로 정리하면 다음과 같다.
+원인별 결과를 표로 정리했다.
 
 | 원인 | Before | After | break |
 |---|---|---|---|
@@ -485,7 +485,7 @@ dynamic=False                shapes=[8, 16, 32, 64] -> frame_count=4
 mark_dynamic(x, 0)           shapes=[8, 16, 32, 64] -> frame_count=1
 ```
 
-`TORCH_LOGS="recompiles"` 로그가 세 설정의 출력과 섞여 있다. 첫 묶음 한 개는 기본 설정, 다음 세 개는 `dynamic=False`에서 나왔다. `0/0`, `0/1`은 "프레임 0의 0번째, 1번째 컴파일 결과"이다. 새 입력이 오면 캐시된 결과의 guard를 하나씩 검사하고, 모두 실패해야 재컴파일한다.
+`TORCH_LOGS="recompiles"` 로그가 세 설정의 출력과 섞여 있다. 첫 묶음은 기본 설정, 다음 세 묶음은 `dynamic=False`에서 나왔다. `0/0`, `0/1`은 "프레임 0의 0번째, 1번째 컴파일 결과"이다. 새 입력이 오면 캐시된 결과의 guard를 하나씩 검사하고, 모두 실패해야 재컴파일한다.
 
 | 설정 | 동작 | 그래프 수 (shape 4종) |
 |---|---|---|
@@ -520,9 +520,9 @@ produce_guards
 
 배치 차원이 `s77`이라는 기호(SymInt)가 됐다. 기호의 범위는 `[2, int_oo]`이다. 크기 0과 1은 범위에서 빠진다. PyTorch는 0·1 크기를 특수하게 다루므로(broadcast, 빈 텐서) 이 두 값은 따로 특수화한다(0/1 specialization). 배치 크기 1이 들어오면 동적 그래프가 있어도 정적 그래프를 하나 더 만든다는 뜻이다.
 
-재컴파일 횟수에는 상한이 있다. `torch/_dynamo/config.py`의 `recompile_limit`가 8이다. 한 함수가 8번 넘게 재컴파일되면 Dynamo는 경고를 내고 그 함수를 eager로 실행한다. 학습 중에 갑자기 느려지는 원인 중 하나가 이것이다. 가변 길이 시퀀스라면 padding으로 길이 버킷을 몇 개로 줄이거나 `mark_dynamic`을 쓴다. dynamic 그래프는 shape을 상수로 못 박지 못하므로 정적 그래프보다 커널이 조금 느릴 수 있다.
+재컴파일 횟수에는 상한이 있다. `torch/_dynamo/config.py`의 `recompile_limit`가 8이다. 한 함수가 8번 넘게 재컴파일되면 Dynamo는 경고를 내고 그 함수를 eager로 실행한다. 학습 중에 갑자기 느려지는 원인 중 하나가 이것이다. 가변 길이 시퀀스라면 padding으로 길이 버킷을 몇 개로 줄이거나 `mark_dynamic`을 쓴다. dynamic 그래프는 shape을 상수로 박아 둘 수 없으므로 정적 그래프보다 커널이 조금 느릴 수 있다.
 
-shape 말고도 재컴파일을 부르는 것이 많다. 1장의 guard 목록에 있던 것들이다. `model.train()`·`model.eval()` 전환, `requires_grad` 변경, `torch.no_grad()` 여부, 모듈 속성으로 둔 파이썬 정수·문자열 값이 바뀌는 경우이다. `TORCH_LOGS="recompiles"`가 실패한 guard를 정확히 알려 준다.
+shape 말고도 재컴파일을 부르는 것이 많다. 1장의 guard 목록에 있던 항목들이다. `model.train()`·`model.eval()` 전환, `requires_grad` 변경, `torch.no_grad()` 여부, 모듈 속성으로 둔 파이썬 정수·문자열 값의 변화가 여기에 든다. `TORCH_LOGS="recompiles"`가 실패한 guard를 정확히 알려 준다.
 
 ## 5. Inductor가 만든 Triton 코드 읽기
 
@@ -547,7 +547,7 @@ torch.cuda.synchronize()
 print("max diff:", (out - f(x, w, b)).abs().max().item())
 ```
 
-출력은 160줄이다. 핵심인 Triton 커널과 이를 부르는 `call` 함수만 옮긴다. 커널 앞의 `@triton_heuristics.pointwise(...)` 장식자 인자(장치 정보, autotune 설정)는 줄였다.
+출력은 160줄이다. 그중 Triton 커널과 이를 부르는 `call` 함수만 옮긴다. 커널 앞의 `@triton_heuristics.pointwise(...)` 장식자 인자(장치 정보, autotune 설정)는 줄였다.
 
 ```text
 triton_poi_fused_add_gelu_mul_0 = async_compile.triton('triton_poi_fused_add_gelu_mul_0', '''
@@ -612,13 +612,13 @@ max diff: 2.384185791015625e-07
 
 `call` 함수 맨 앞의 `assert_size_stride`는 Inductor가 가정한 shape·stride를 런타임에 확인한다. 커널 안의 `xnumel = 131072`처럼 크기가 상수로 박혀 있는 것은 정적 shape으로 컴파일했기 때문이다. 4장의 dynamic 그래프였다면 이 크기는 상수가 아니라 실행할 때 넘기는 인자가 된다.
 
-생성된 파일은 로그 마지막 줄의 경로(`%TEMP%\torchinductor_<사용자>\...`)에 남는다. 파일을 직접 실행하면 그 커널만 벤치마크하는 코드도 들어 있다. 이 디렉터리가 Inductor의 FX graph cache와 Triton 커널 캐시이기도 하다. 6장에서 캐시 유무에 따라 첫 실행 시간이 어떻게 달라지는지 잰다. Triton 커널을 직접 짜는 방법은 [Triton으로 fused softmax 커널 작성]({% post_url 2026-04-09-triton-fused-softmax %})에서 다룬다.
+생성된 파일은 로그 마지막 줄의 경로(`%TEMP%\torchinductor_<사용자>\...`)에 남는다. 파일에는 직접 실행했을 때 그 커널만 벤치마크하는 코드도 들어 있다. 이 디렉터리가 Inductor의 FX graph cache와 Triton 커널 캐시이기도 하다. 6장에서 캐시 유무에 따라 첫 실행 시간이 어떻게 달라지는지 잰다. Triton 커널을 직접 짜는 방법은 [Triton으로 fused softmax 커널 작성]({% post_url 2026-04-09-triton-fused-softmax %})에서 다룬다.
 
 ## 6. mode 비교와 측정
 
-`mode`는 Inductor 설정 묶음이다. `torch/_inductor/__init__.py`의 `list_mode_options`에 정의가 있다. `reduce-overhead`는 `triton.cudagraphs=True`, `max-autotune`은 여기에 `max_autotune=True`, `coordinate_descent_tuning=True`를 더한다.
+`mode`는 Inductor 설정 묶음이다. 정의는 `torch/_inductor/__init__.py`의 `list_mode_options`에 있다. `reduce-overhead`는 `triton.cudagraphs=True`, `max-autotune`은 여기에 `max_autotune=True`, `coordinate_descent_tuning=True`를 더한다.
 
-측정 대상은 pre-LN Transformer 블록 4층(d=512, head 8, SDPA, FP32, `dynamic=False`)이다(`bench.py`, `bench_alt.py`). 측정 중 사용자 PC의 다른 프로그램(게임)이 GPU를 쓰고 있었다. 그래서 정상 상태 시간은 eager 모델과 compile 모델을 한 프로세스에서 10회씩 번갈아 10라운드 재고(워밍업 10회), CUDA Event 시간의 중앙값을 비교했다. 절대 시간보다 비율을 봐야 한다.
+측정 대상은 pre-LN Transformer 블록 4층(d=512, head 8, SDPA, FP32, `dynamic=False`)이다(`bench.py`, `bench_alt.py`). 측정 중 같은 PC의 다른 프로그램(게임)이 GPU를 쓰고 있었다. 그래서 정상 상태 시간은 eager 모델과 compile 모델을 한 프로세스에서 10회씩 번갈아 10라운드 재고(워밍업 10회), CUDA Event 시간의 중앙값을 비교했다. 절대 시간보다 비율을 봐야 한다.
 
 | 경우 | eager | default | reduce-overhead | max-autotune |
 |---|---|---|---|---|
@@ -629,9 +629,9 @@ max diff: 2.384185791015625e-07
 ![mode별 속도 향상](/assets/img/posts/pytorch-torch-compile-internals/speedup.webp)
 _그림 2. 작은 입력에서는 CUDA Graph가 있는 mode가 3배 가까이 빨랐고, 행렬곱이 대부분인 큰 입력에서는 차이가 거의 없었다. (출처: 직접 작성)_
 
-작은 입력에서 이득이 큰 이유는 커널 실행 오버헤드이다. profiler로 B=1 forward 한 번의 CUDA 커널 수를 세면 eager 56개, default 49개였다(`count_kernels.py`). LayerNorm·residual 더하기가 `triton_per_fused_add_addmm_native_layer_norm_view_1` 같은 커널로 합쳐졌다. 이 크기에서는 커널마다 CPU 쪽 실행 비용이 GPU 계산보다 커서, CUDA Graph로 실행 전체를 한 번에 내보내는 `reduce-overhead`가 크게 앞선다. B=16에서는 FP32 행렬곱(cuBLAS)이 시간 대부분이고, 5장에서 본 것처럼 행렬곱은 compile 뒤에도 같은 cuBLAS 커널이라 차이가 0~4%에 그쳤다. 이 GPU에서는 `max-autotune`의 Triton 행렬곱 템플릿도 꺼져 있다(SM 28개 < 68개).
+작은 입력에서 이득이 큰 이유는 커널 실행 오버헤드이다. profiler로 B=1 forward 한 번의 CUDA 커널 수를 세면 eager 56개, default 49개였다(`count_kernels.py`). LayerNorm·residual 더하기가 `triton_per_fused_add_addmm_native_layer_norm_view_1` 같은 커널로 합쳐졌다. 이 크기에서는 커널마다 CPU 쪽 실행 비용이 GPU 계산보다 커서, CUDA Graph로 실행 전체를 한 번에 내보내는 `reduce-overhead`가 크게 앞선다. B=16에서는 FP32 행렬곱(cuBLAS)이 시간 대부분을 차지하는데, 5장에서 본 것처럼 행렬곱은 compile 뒤에도 같은 cuBLAS 커널이라 차이가 0~4%에 그쳤다. 이 GPU에서는 `max-autotune`의 Triton 행렬곱 템플릿도 꺼져 있다(SM 28개 < 68개).
 
-첫 호출 시간(컴파일 포함)은 캐시 디렉터리를 비운 새 프로세스에서 한 번씩 쟀다(`bench.py`, 잠금 모드, 반복 1회라 대략값).
+첫 호출 시간(컴파일 포함)은 캐시 디렉터리를 비운 새 프로세스에서 한 번씩 쟀다(`bench.py`, 다른 실험과 동시에 돌리지 않음, 반복 1회라 대략값).
 
 | 첫 호출 | eager | default | reduce-overhead | max-autotune | default (캐시 있음) |
 |---|---|---|---|---|---|
@@ -649,8 +649,8 @@ _그림 3. max-autotune은 후보 커널을 실제로 돌려 보느라 학습 st
 - **첫 step 시간으로 판단하지 않는다**: 컴파일은 첫 호출 때 일어난다. 학습 루프 벤치마크는 워밍업을 몇 step 넣고 잰다. 학습 모델은 forward·backward 그래프를 따로 컴파일하므로 backward의 첫 호출도 느리다.
 - **graph break부터 센다**: `torch._dynamo.explain(model)(x)`로 그래프 수와 이유를 본다. 학습 step 함수 안의 `loss.item()` 로깅, 디버그 `print`, 데이터 의존 `if`가 흔한 원인이다. break가 남아도 동작은 맞지만 그래프 경계마다 fusion이 끊긴다.
 - **break 없애기 순서**: 텐서로 유지 → `torch.where`/`torch.cond` → `capture_scalar_outputs` → `torch.compiler.disable`로 격리. 배포·CUDA Graph용이면 `fullgraph=True`로 회귀를 막는다.
-- **재컴파일 로그를 켠다**: `TORCH_LOGS="recompiles"`. shape, `train()`/`eval()`, `no_grad`, `requires_grad`, 파이썬 상수 속성이 guard에 들어간다. `recompile_limit`(기본 8)을 넘으면 그 함수는 조용히 eager로 돈다.
-- **가변 shape**: 기본 automatic dynamic이 두 번째 shape부터 동적 그래프를 만든다. 첫 shape부터 동적으로 하려면 `mark_dynamic`. 크기 0·1은 따로 특수화된다.
+- **재컴파일 로그를 켠다**: `TORCH_LOGS="recompiles"`를 쓴다. shape, `train()`/`eval()`, `no_grad`, `requires_grad`, 파이썬 상수 속성이 guard에 들어간다. `recompile_limit`(기본 8)을 넘으면 그 함수는 조용히 eager로 돈다.
+- **가변 shape**: 기본 automatic dynamic이 두 번째 shape부터 동적 그래프를 만든다. 첫 shape부터 동적으로 하려면 `mark_dynamic`을 쓴다. 크기 0·1은 따로 특수화된다.
 - **`reduce-overhead`의 조건**: CUDA Graph는 입력 주소·shape이 고정되어야 하고, 출력 텐서는 다음 replay 때 덮어쓰인다. 출력을 step 사이에 보관하려면 `.clone()`한다. 자세한 제약은 CUDA Graphs 글에서 다룬다.
 - **`max-autotune`은 컴파일이 길다**: 후보 커널을 실제로 돌려 보고 고른다. 이 환경(SM 28개)에서는 행렬곱 템플릿이 꺼져 있어 얻는 것이 적었다. 큰 GPU에서는 결과가 다를 수 있다.
 - **캐시를 살린다**: Inductor 캐시(`TORCHINDUCTOR_CACHE_DIR`, 기본 `%TEMP%\torchinductor_<사용자>`)가 있으면 두 번째 실행부터 컴파일 시간이 크게 준다. 컨테이너·CI에서는 이 디렉터리를 보존하거나 공유한다.
@@ -659,9 +659,9 @@ _그림 3. max-autotune은 후보 커널을 실제로 돌려 보느라 학습 st
 
 ## 8. 정리
 
-`torch.compile`은 세 단계로 동작한다. TorchDynamo는 PEP 523 hook으로 프레임을 가로채 바이트코드를 기호 실행하고, FX 그래프와 guard를 만든다. 따라갈 수 없는 코드를 만나면 graph break를 내고 나머지를 resume 함수로 넘긴다. AOTAutograd는 forward와 backward를 ATen 연산 그래프로 펼치고, in-place 연산을 함수형으로 바꾸고, backward에 저장할 텐서를 정한다. Inductor는 원소별 연산을 묶어 Triton 커널을 만들고 행렬곱은 cuBLAS에 맡긴다.
+`torch.compile`은 세 단계로 동작한다. TorchDynamo는 PEP 523 hook으로 프레임을 가로채 바이트코드를 기호 실행하고 FX 그래프와 guard를 만든다. 따라갈 수 없는 코드를 만나면 graph break를 내고 나머지를 resume 함수로 넘긴다. AOTAutograd는 forward와 backward를 ATen 연산 그래프로 펼치고, in-place 연산을 함수형으로 바꾸고, backward에 저장할 텐서를 정한다. Inductor는 원소별 연산을 묶어 Triton 커널을 만들고 행렬곱은 cuBLAS에 맡긴다.
 
-이 환경의 측정에서 이득은 커널 실행 오버헤드가 큰 작은 입력에서 컸고, 행렬곱이 대부분인 큰 입력에서는 작았다. 첫 실행 비용은 default mode 학습 step 기준 약 10초(max-autotune은 약 69초)였고, 캐시가 있으면 0.5초로 줄었다. 작은 입력 추론은 reduce-overhead로 2.95배 빨라졌다.
+이 환경에서 재 보니 이득은 커널 실행 오버헤드가 두드러지는 작은 입력에서 컸고, 행렬곱이 대부분인 큰 입력에서는 작았다. 첫 실행 비용은 default mode 학습 step 기준 약 10초(max-autotune은 약 69초)였고, 캐시가 있으면 0.5초로 줄었다. 작은 입력 추론은 reduce-overhead로 2.95배 빨라졌다.
 
 다음 글 [CUDA Graphs]({% post_url 2026-02-04-pytorch-cuda-graphs %})에서는 `reduce-overhead` mode 안에서 쓰이는 CUDA Graph를 직접 capture·replay해 본다. 직접 만든 연산을 `torch.compile`에 graph break 없이 넣는 방법은 [torch.library로 커스텀 op 등록과 torch.compile 호환]({% post_url 2026-07-31-pytorch-torch-library-custom-op %})에서 다룬다.
 
