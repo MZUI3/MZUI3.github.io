@@ -108,7 +108,7 @@ step 6 loss 2.238235
 step 7 loss 2.252298
 ```
 
-두 실행 모두 기준 실행과 소수점 여섯째 자리까지 같다. step 0의 마지막 자리가 1 다른 것은 배치를 둘로 나눠 평균하면서 부동소수점 합산 순서가 달라졌기 때문이다. FSDP2는 모델 클래스를 `FSDPMLP`로 바꾼다. 이 동작은 FSDP 글에서 다뤘다.
+두 실행 모두 step 0을 빼면 기준 실행과 소수점 여섯째 자리까지 같다. step 0의 마지막 자리가 1 다른 것은 배치를 둘로 나눠 평균하면서 부동소수점 합산 순서가 달라졌기 때문이다. FSDP2는 모델 클래스를 `FSDPMLP`로 바꾼다. 이 동작은 FSDP 글에서 다뤘다.
 
 FSDP2에서 지킬 순서가 하나 있다. optimizer는 `fully_shard` 뒤에 만든다. 샤딩 뒤의 파라미터는 원래 `nn.Parameter`가 아니라 DTensor로 바뀌므로, 먼저 만든 optimizer는 옛 텐서를 가리킨다.
 
@@ -411,7 +411,7 @@ step 7 loss 2.252298
 
 (앞의 torch elastic 경고 `module 'signal' has no attribute 'SIGHUP'`, `SIGQUIT`와 중간 loss는 줄였다. 경고는 Windows에 없는 신호 처리기를 등록하려다 난 것이고 실행에는 영향이 없었다.)
 
-8 step의 loss가 2.4절의 `mp.spawn` 실행과 같다. `accelerate launch`는 torchrun에 `RANK`, `LOCAL_RANK`, `WORLD_SIZE` 같은 환경 변수를 넘기고, `Accelerator()`는 그 값을 읽는다. 2.4절에서 `mp.spawn`으로 띄우고 환경 변수를 직접 넣었을 때 같은 결과가 나온 것도 이 구조 덕분이다.
+8 step의 loss가 2.4절의 `mp.spawn` 실행과 같다. `accelerate launch`가 부른 torchrun이 worker마다 `RANK`, `LOCAL_RANK`, `WORLD_SIZE` 같은 환경 변수를 넣고, `Accelerator()`는 그 값을 읽는다. 2.4절에서 `mp.spawn`으로 띄우고 환경 변수를 직접 넣었을 때 같은 결과가 나온 것도 이 구조 덕분이다.
 
 ## 4. 기능 비교
 
