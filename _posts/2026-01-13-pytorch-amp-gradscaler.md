@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] AMP 내부 동작: autocast 정책과 GradScaler가 loss를 키우는 이유"
 date: 2026-01-13 22:58:00 +0900
+last_modified_at: 2026-09-25 23:26:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, amp, autocast, gradscaler, mixed-precision, fp16, bf16, cuda]
 description: "autocast가 연산마다 dtype을 고르는 정책과 dispatcher 키, 캐스트 캐시를 소스로 확인한다. FP16 gradient underflow를 실측하고 GradScaler의 scale·skip·update 과정을 따라간 뒤 RTX 3060에서 FP32·FP16·BF16을 비교한다."

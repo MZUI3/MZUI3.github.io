@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Forward·Backward hook으로 activation과 gradient 뽑기: Grad-CAM 직접 구현"
 date: 2025-04-28 20:07:00 +0900
+last_modified_at: 2026-09-25 23:26:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, hooks, grad-cam, autograd, explainability, resnet, feature-extraction, memory-leak]
 description: "모델 코드를 고치지 않고 중간 층의 출력과 gradient를 꺼내는 PyTorch hook 다섯 종류의 실행 시점을 확인하고, 옛 backward hook·in-place·handle 누수 같은 함정을 재현한다. 이 hook으로 ResNet-50 Grad-CAM을 직접 구현하고 오버헤드를 잰다."
