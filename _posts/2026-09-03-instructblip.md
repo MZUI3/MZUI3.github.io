@@ -12,11 +12,11 @@ math: true
 > - **학회**: NeurIPS 2023 · [arXiv:2305.06500](https://arxiv.org/abs/2305.06500) · [Code](https://github.com/salesforce/LAVIS/tree/main/projects/instructblip)
 {: .prompt-tip }
 
-> [BLIP-2]({% post_url 2026-08-28-blip-2 %})는 얼린 이미지 인코더와 얼린 LLM 사이에 Q-Former 하나만 학습해 zero-shot VQA에서 Flamingo80B를 넘었다. 그런데 BLIP-2의 Q-Former는 이미지와 캡션만 보고 학습했고, 질문이 무엇이든 같은 시각 특징을 LLM에 넘긴다. "이 사진에 쓰인 글자를 읽어라"와 "왼쪽 그림과 오른쪽 그림 중 어느 쪽인가"에 같은 요약을 주는 셈이다. **InstructBLIP**은 공개 데이터셋 26개를 지시 형식으로 바꿔 Q-Former를 다시 학습하고, 지시 문장을 LLM뿐 아니라 Q-Former에도 넣어 질문에 맞는 시각 특징을 뽑게 한다. 학습 때 본 적 없는 비디오 QA인 MSRVTT-QA에서 25.6으로, 이전 최고 17.4보다 상대적으로 47.1% 높다.
+> [BLIP-2]({% post_url 2026-08-28-blip-2 %})는 얼린 이미지 인코더와 얼린 LLM 사이에 Q-Former 하나만 학습해 zero-shot VQA에서 Flamingo80B를 넘었다. 그런데 BLIP-2의 Q-Former는 이미지와 캡션만 보고 학습했고, 질문이 무엇이든 같은 시각 특징을 LLM에 넘긴다. "이 사진에 쓰인 글자를 읽어라"와 "왼쪽 그림과 오른쪽 그림 중 어느 쪽인가"에 같은 요약을 준다. **InstructBLIP**은 공개 데이터셋 26개를 지시 형식으로 바꿔 Q-Former를 다시 학습하고, 지시 문장을 LLM뿐 아니라 Q-Former에도 넣어 질문에 맞는 시각 특징을 뽑게 한다. 학습 때 본 적 없는 비디오 QA인 MSRVTT-QA 점수는 25.6으로 이전 최고 17.4보다 상대적으로 47.1% 높다.
 
 ## 1. 문제: 캡션으로만 배운 연결부는 지시를 모른다
 
-NLP에서는 여러 과제를 자연어 지시로 바꿔 LLM을 fine-tuning하는 **instruction tuning**이 처음 보는 과제로의 일반화를 끌어올렸다(FLAN, FlanT5가 대표적이다. [GPT 글]({% post_url 2025-08-14-transformer-decoder-to-gpt %})의 SFT 단계도 같은 아이디어이다). 비전-언어 쪽은 시각 입력의 도메인과 과제가 훨씬 다양해서, 하나의 모델이 처음 보는 과제까지 풀게 만들기가 더 어렵다. 논문은 기존 접근을 두 갈래로 나누고 각각의 한계를 든다.
+NLP에서는 여러 과제를 자연어 지시로 바꿔 LLM을 fine-tuning하는 **instruction tuning**이 처음 보는 과제로 일반화하는 능력을 끌어올렸다(FLAN, FlanT5가 대표적이다. [GPT 글]({% post_url 2025-08-14-transformer-decoder-to-gpt %})의 SFT 단계도 같은 아이디어이다). 비전-언어 쪽은 시각 입력의 도메인과 과제가 훨씬 다양해서, 하나의 모델이 처음 보는 과제까지 풀게 만들기가 더 어렵다. 논문은 기존 접근을 두 갈래로 나누고 각각의 한계를 든다.
 
 - **지시 없는 multitask learning은 처음 보는 데이터셋으로 일반화하지 못한다.** 여러 과제를 같은 입출력 형식으로 묶어 함께 학습하는 방식이다. 논문의 실험(4장 Figure 4)에서 이렇게 학습한 모델의 held-out 평균은 원래 BLIP-2와 거의 같다.
 - **캡션 데이터로만 학습한 시각 연결부는 좁다.** BLIP-2와 Flamingo처럼 사전학습된 LLM에 시각 모듈을 붙이고 이미지-캡션 데이터로 학습하는 방식이다. 논문은 이런 데이터가 "too limited"해서 시각 묘사 이상을 요구하는 과제로 넓게 일반화하기 어렵다고 본다.
@@ -28,7 +28,7 @@ InstructBLIP의 답은 세 가지이다. 26개 데이터셋을 지시 형식으�
 
 ### 11개 과제 범주와 held-in/held-out
 
-저자들은 공개된 비전-언어 데이터셋을 모아 11개 과제 범주, 26개 데이터셋으로 정리했다. 이미지 캡션, 글자를 읽어야 하는 캡션, 시각 추론, 이미지 QA, 지식 기반 QA, 글자를 읽어야 하는 QA, 질문 생성, 비디오 QA, 시각 대화형 QA, 이미지 분류, 그리고 LLaVA-Instruct-150K이다.
+저자들은 공개된 비전-언어 데이터셋을 모아 11개 과제 범주, 26개 데이터셋으로 정리했다. 과제 범주는 이미지 캡션, 글자를 읽어야 하는 캡션, 시각 추론, 이미지 QA, 지식 기반 QA, 글자를 읽어야 하는 QA, 질문 생성, 비디오 QA, 시각 대화형 QA, 이미지 분류, 그리고 LLaVA-Instruct-150K이다.
 
 ![지시 학습에 쓴 과제와 데이터셋](/assets/img/posts/instructblip/fig2.webp)
 _Figure 2. 비전-언어 instruction tuning에 쓴 과제 범주와 데이터셋이다. 노란색이 학습에 쓰는 held-in, 흰색이 zero-shot 평가에만 쓰는 held-out이다. (출처: Dai et al., 2023)_
@@ -40,7 +40,7 @@ _Figure 2. 비전-언어 instruction tuning에 쓴 과제 범주와 데이터셋
 | 데이터셋만 처음 봄 | 과제 유형은 held-in에 있다 | NoCaps, Flickr30K(캡션), VizWiz(QA), TextVQA(글자 QA), ScienceQA(지식 QA) |
 | 과제 자체를 처음 봄 | 과제 범주 전체를 뺐다 | GQA, VSR, IconQA(시각 추론), MSVD-QA, MSRVTT-QA, iVQA(비디오 QA), Visual Dialog(대화형 QA), HatefulMemes(분류) |
 
-과제 단위로 통째로 뺀 범주가 4개라는 점이 이 논문의 평가 설계에서 가장 중요하다. 비디오 QA는 학습 중에 시간 축이 있는 데이터를 한 번도 보지 않는다. 저자들은 평가 데이터가 다른 held-in 데이터셋의 학습 세트에 섞여 들어가지 않도록 데이터셋을 골랐다고 밝힌다.
+이 논문의 평가 설계에서 가장 중요한 것은 과제 범주 4개를 통째로 뺐다는 점이다. 비디오 QA의 경우 모델은 학습 중에 시간 축이 있는 데이터를 한 번도 보지 않는다. 저자들은 평가 데이터가 다른 held-in 데이터셋의 학습 세트에 섞여 들어가지 않도록 데이터셋을 골랐다고 밝힌다.
 
 "26개"를 셀 때 주의할 점이 있다. 부록 Table 4의 데이터셋 설명은 21행이다. Figure 2에서는 VQAv2, OKVQA, A-OKVQA를 질문 생성 과제로 한 번 더 세고, LLaVA-Instruct-150K를 세 부분(대화, 복잡한 추론, 상세 묘사)으로 나눠 센다. 그렇게 세야 held-in이 13개가 된다.
 
@@ -68,7 +68,7 @@ _Figure 2. 비전-언어 instruction tuning에 쓴 과제 범주와 데이터셋
 ![InstructBLIP 구조](/assets/img/posts/instructblip/fig3.webp)
 _Figure 3. InstructBLIP 구조이다. Q-Former는 얼린 이미지 인코더의 출력에서 지시에 맞춘 시각 특징을 뽑아 얼린 LLM에 soft prompt로 넣는다. 오른쪽은 Q-Former 내부로, query와 지시가 self-attention을 공유하고 query만 cross-attention으로 이미지 임베딩을 본다. (출처: Dai et al., 2023)_
 
-학습하는 것은 Q-Former(와 FC 층)뿐이다. 이미지 인코더와 LLM은 얼린 채 둔다. 출발점은 BLIP-2가 두 단계로 사전학습한 체크포인트이다. BLIP-2에는 Vicuna용 체크포인트가 없어서, 저자들이 BLIP-2와 같은 절차로 Vicuna용 사전학습을 따로 했다.
+학습하는 것은 Q-Former(와 FC 층)뿐이다. 이미지 인코더와 LLM은 얼린 채 둔다. 출발점은 BLIP-2가 두 단계로 사전학습한 체크포인트이다. BLIP-2에는 Vicuna용 체크포인트가 없어서 저자들이 BLIP-2와 같은 절차로 Vicuna용 사전학습을 따로 했다.
 
 ### Instruction-aware 시각 특징 추출
 
@@ -80,7 +80,7 @@ $$
 
 $$Q$$는 학습 가능한 query, $$T_{\text{inst}}$$는 지시 문장 토큰, $$E_{\text{img}}$$는 얼린 이미지 인코더 출력이다. 지시는 Q-Former의 self-attention 층에서 query와 상호작용한다. cross-attention은 query 쪽에만 있으므로 지시 토큰이 이미지를 직접 보지는 않는다. 그 대신 query가 지시를 참고한 상태로 이미지에서 무엇을 꺼낼지 정한다. 출력 $$Z$$의 개수는 여전히 query 수 $$K$$와 같아서, LLM이 받는 시각 토큰 수는 늘지 않는다. BLIP-2는 $$K = 32$$를 썼고, 이 논문은 $$K$$ 값을 따로 적지 않았다.
 
-이 구조가 BLIP-2와 어떻게 다른지 정리하면 다음과 같다.
+BLIP-2와 다른 점을 표로 정리했다.
 
 | 항목 | BLIP-2 | InstructBLIP |
 |---|---|---|
@@ -90,19 +90,19 @@ $$Q$$는 학습 가능한 query, $$T_{\text{inst}}$$는 지시 문장 토큰, $$
 | 학습하는 부분 | Q-Former (인코더·LLM 얼림) | 같음 |
 | LLM | OPT, FlanT5 | FlanT5-XL(3B), FlanT5-XXL(11B), Vicuna-7B, Vicuna-13B |
 
-BLIP-2의 사전학습 데이터 규모(129M 이미지)는 [BLIP-2 글]({% post_url 2026-08-28-blip-2 %})의 내용이다. Figure 3의 예시 지시 "Choose the correct option to the following question: which picture shows the pizza inside the over? Options: (a) left one (b) right one."처럼, 같은 이미지라도 지시에 따라 봐야 할 곳이 달라지는 과제에서 차이가 날 것이라는 것이 설계의 직관이다.
+BLIP-2의 사전학습 데이터 규모(129M 이미지)는 [BLIP-2 글]({% post_url 2026-08-28-blip-2 %})의 내용이다. Figure 3의 예시 지시는 "Choose the correct option to the following question: which picture shows the pizza inside the over? Options: (a) left one (b) right one."이다. 이처럼 같은 이미지라도 지시에 따라 봐야 할 곳이 달라지는 과제에서 차이가 나리라는 것이 설계의 직관이다.
 
 ### 균형 데이터 샘플링
 
-held-in 데이터셋은 크기 차이가 크다. 부록 Table 4 기준으로 Web CapFilt는 14M 쌍, OCR-VQA 학습 세트는 800K인데 OKVQA 학습 세트는 9K이다. 논문은 이를 그냥 섞으면 작은 데이터셋에는 과적합하고 큰 데이터셋에는 덜 학습된다고 보고, 데이터셋 $$d$$에서 샘플을 뽑을 확률을 크기의 제곱근에 비례하게 둔다.
+held-in 데이터셋은 크기 차이가 크다. 부록 Table 4 기준으로 Web CapFilt는 14M 쌍, OCR-VQA 학습 세트는 800K인데 OKVQA 학습 세트는 9K이다. 논문은 이를 그냥 섞으면 작은 데이터셋에는 과적합하고 큰 데이터셋에는 덜 학습된다고 본다. 그래서 데이터셋 $$d$$에서 샘플을 뽑을 확률을 크기의 제곱근에 비례하게 둔다.
 
 $$
 p_d = \frac{\sqrt{S_d}}{\sum_{i=1}^{D} \sqrt{S_i}}
 $$
 
-$$S_d$$는 데이터셋 $$d$$의 학습 샘플 수, $$D$$는 데이터셋 수이다. 여기에 손으로 조정을 더했다. 객관식인 A-OKVQA의 가중치는 낮추고, 개방형 생성을 요구하는 OKVQA의 가중치는 높였다. 조정 폭은 논문에 나오지 않는다.
+$$S_d$$는 데이터셋 $$d$$의 학습 샘플 수, $$D$$는 데이터셋 수이다. 여기에 손으로 조정을 더했다. 객관식인 A-OKVQA의 가중치는 낮추고 개방형 생성을 요구하는 OKVQA의 가중치는 높였다. 조정 폭은 논문에 나오지 않는다.
 
-제곱근 규칙이 무엇을 바꾸는지는 숫자로 바로 보인다. 아래 코드는 크기가 10배씩 다른 가상 데이터셋 4개를, 논문의 3B 모델 설정(최대 60K 스텝, 배치 192)만큼 뽑았을 때 데이터셋마다 몇 바퀴(epoch)를 도는지 센다.
+제곱근 규칙이 무엇을 바꾸는지는 숫자로 보면 분명하다. 아래 코드는 크기가 10배씩 다른 가상 데이터셋 4개에서 논문의 3B 모델 설정(최대 60K 스텝, 배치 192)만큼 샘플을 뽑았을 때 데이터셋마다 몇 바퀴(epoch)를 도는지 센다.
 
 ```python
 import numpy as np
@@ -138,16 +138,16 @@ sqrt(크기의 제곱근 비례)
   epochs : [126.23  39.78  12.58   3.98]  최대/최소 = 32배
 ```
 
-데이터셋마다 같은 확률로 뽑으면 가장 작은 데이터셋을 1,440바퀴 넘게 도는 동안 가장 큰 데이터셋은 1.44바퀴에 그친다. 크기에 비례해 섞으면 바퀴 수는 같아지지만, 가장 작은 데이터셋은 전체 샘플의 0.09%만 차지해 학습 신호가 거의 없다. 제곱근 규칙은 그 사이에 있다. 바퀴 수 차이를 1001배에서 32배로 줄이면서도 작은 데이터셋에 2%가 넘는 몫을 준다. 크기가 100배 차이 나면 확률은 10배만 차이 나는 구조이다. 다만 이 코드는 바퀴 수만 보여 준다. "작은 데이터셋에 과적합한다"는 것은 바퀴 수가 많을 때 생길 수 있는 현상이고, 실제로 어느 정도에서 과적합이 일어나는지는 데이터와 과제에 달려 있다. 논문이 직접 보인 근거는 4장 Table 2의 ablation이다. 논문의 "mixing them uniformly"가 위의 uniform인지 proportional인지도 본문만으로는 분명하지 않다. 서술한 증상(작은 데이터셋 과적합, 큰 데이터셋 과소적합)은 uniform 쪽에 들어맞는다.
+데이터셋마다 같은 확률로 뽑으면 가장 작은 데이터셋을 1,440바퀴 넘게 도는 동안 가장 큰 데이터셋은 1.44바퀴에 그친다. 크기에 비례해 섞으면 바퀴 수는 같아지지만, 가장 작은 데이터셋은 전체 샘플의 0.09%만 차지해 학습 신호가 거의 없다. 제곱근 규칙은 그 사이에 있다. 바퀴 수 차이를 1001배에서 32배로 줄이면서도 작은 데이터셋에 2%가 넘는 몫을 준다. 크기가 100배 차이 나도 확률은 10배만 차이 난다. 다만 이 코드는 바퀴 수만 보여 준다. "작은 데이터셋에 과적합한다"는 것은 바퀴 수가 많을 때 생길 수 있는 현상이고, 실제로 어느 정도에서 과적합이 일어나는지는 데이터와 과제에 달려 있다. 논문이 직접 보인 근거는 4장 Table 2의 ablation이다. 논문의 "mixing them uniformly"가 위의 uniform인지 proportional인지도 본문만으로는 분명하지 않다. 논문이 서술한 증상(작은 데이터셋 과적합, 큰 데이터셋 과소적합)은 uniform 쪽에 들어맞는다.
 
 ### 추론 방식
 
 평가 때는 데이터셋에 따라 두 방식을 쓴다.
 
-- **직접 생성**: 캡션, 개방형 VQA 등 대부분의 데이터셋. 생성한 답을 정답과 비교한다.
-- **vocabulary ranking**: ScienceQA, IconQA, A-OKVQA(객관식), HatefulMemes, Visual Dialog, MSVD-QA, MSRVTT-QA. 생성 어휘를 후보 목록으로 제한하고 후보마다 log-likelihood를 계산해 가장 높은 것을 고른다. 이진 분류는 긍정에 "yes"와 "true", 부정에 "no"와 "false"처럼 표현을 넓혀 쓴다.
+- **직접 생성**: 캡션, 개방형 VQA 등 대부분의 데이터셋에 쓴다. 생성한 답을 정답과 비교한다.
+- **vocabulary ranking**: ScienceQA, IconQA, A-OKVQA(객관식), HatefulMemes, Visual Dialog, MSVD-QA, MSRVTT-QA에 쓴다. 생성 어휘를 후보 목록으로 제한하고 후보마다 log-likelihood를 계산해 가장 높은 것을 고른다. 이진 분류는 긍정에 "yes"와 "true", 부정에 "no"와 "false"처럼 표현을 넓혀 쓴다.
 
-비디오는 프레임 4장을 균일하게 뽑아 각각 이미지 인코더와 Q-Former에 따로 넣고, 나온 시각 특징을 이어 붙여 LLM에 넣는다. 시간 축을 다루는 전용 모듈은 없다.
+비디오는 프레임 4장을 균일하게 뽑아 한 장씩 이미지 인코더와 Q-Former에 넣고, 나온 시각 특징을 이어 붙여 LLM에 넣는다. 시간 축을 다루는 전용 모듈은 없다.
 
 ### 구현 디테일
 
@@ -167,7 +167,7 @@ sqrt(크기의 제곱근 비례)
 
 ### 설정
 
-held-out 13개 데이터셋에서 InstructBLIP 네 모델을 BLIP-2와 [Flamingo]({% post_url 2026-08-22-flamingo %})와 비교한다. 지표는 NoCaps·Flickr30K는 CIDEr, iVQA는 iVQA accuracy, HatefulMemes는 AUC, Visual Dialog는 MRR(Mean Reciprocal Rank), 나머지는 top-1 정확도(%)이다. Visual Dialog에서 NDCG 대신 MRR을 고른 이유로, 논문은 NDCG가 일반적이고 애매한 답을 선호하는 반면 MRR은 확신 있는 답을 선호해 zero-shot 상황에 더 맞는다고 설명한다. BLIP-2의 Vicuna 두 모델은 저자들이 이번에 새로 사전학습한 것이다.
+held-out 13개 데이터셋에서 InstructBLIP 네 모델을 BLIP-2와 [Flamingo]({% post_url 2026-08-22-flamingo %})와 비교한다. 지표는 NoCaps·Flickr30K는 CIDEr, iVQA는 iVQA accuracy, HatefulMemes는 AUC, Visual Dialog는 MRR(Mean Reciprocal Rank), 나머지는 top-1 정확도(%)이다. Visual Dialog에서는 NDCG 대신 MRR을 골랐다. 논문은 NDCG가 일반적이고 애매한 답을 선호하는 반면 MRR은 확신 있는 답을 선호해 zero-shot 상황에 더 맞기 때문이라고 설명한다. BLIP-2의 Vicuna 두 모델은 저자들이 이번에 새로 사전학습했다.
 
 ### 결과
 
@@ -187,9 +187,9 @@ held-out 13개 데이터셋에서 InstructBLIP 네 모델을 BLIP-2와 [Flamingo
 | InstructBLIP (Vicuna-7B) | **123.1** | 82.4 | 49.2 | 54.3 | 43.1 | 50.1 | 45.2 | **59.6** | **34.5** | 60.5 | 41.8 | 22.1 | 52.2 |
 | InstructBLIP (Vicuna-13B) | 121.9 | 82.8 | **49.5** | 52.1 | 44.8 | **50.7** | 45.4 | 57.5 | 33.4 | 63.1 | 41.2 | 24.8 | 51.0 |
 
-같은 LLM끼리 비교하면 지시 학습의 효과가 분명하다. FlanT5XL 기준으로 ScienceQA는 54.9에서 70.4로, MSVD-QA는 33.7에서 43.4로, iVQA는 40.4에서 53.1로 오른다. Vicuna 쪽은 BLIP-2 단계의 비디오 QA 점수가 특히 낮다(Vicuna-7B MSRVTT 9.2, iVQA 27.5). InstructBLIP을 거치면 22.1, 52.2가 된다. 논문은 FlanT5XL 쌍의 평균 상대 향상을 15.0%로 보고한다.
+같은 LLM끼리 비교하면 지시 학습의 효과가 분명하다. FlanT5XL 기준으로 ScienceQA는 54.9에서 70.4로, MSVD-QA는 33.7에서 43.4로, iVQA는 40.4에서 53.1로 오른다. Vicuna 쪽은 BLIP-2 단계의 비디오 QA 점수가 특히 낮다(Vicuna-7B MSRVTT 9.2, iVQA 27.5). InstructBLIP에서는 각각 22.1, 52.2가 된다. 논문은 FlanT5XL 쌍의 평균 상대 향상을 15.0%로 보고한다.
 
-과제 자체를 처음 보는 비디오 QA에서 이득이 크다. MSRVTT-QA의 이전 최고는 Flamingo-80B와 BLIP-2 FlanT5XXL의 17.4이다. InstructBLIP FlanT5XXL은 25.6으로, 논문이 말하는 "최대 47.1% 상대 향상"이 이 값이다. 학습 중에 비디오를 한 번도 보지 않았고 프레임 4장을 이어 붙였을 뿐이라는 점을 생각하면, 이 향상은 시간 추론 능력보다는 프레임별 QA 능력이 좋아진 결과로 읽는 편이 맞아 보인다.
+과제 자체를 처음 보는 비디오 QA에서 이득이 크다. MSRVTT-QA의 이전 최고는 Flamingo-80B와 BLIP-2 FlanT5XXL의 17.4이다. InstructBLIP FlanT5XXL은 25.6이고, 논문이 말하는 "최대 47.1% 상대 향상"이 여기서 나온다. 학습 중에 비디오를 한 번도 보지 않았고 프레임 4장을 이어 붙였을 뿐이라는 점을 생각하면, 이 향상은 시간 추론 능력보다는 프레임별 QA 능력이 좋아진 결과로 읽는 편이 맞아 보인다.
 
 가장 작은 InstructBLIP FlanT5XL(전체 약 4B)은 Flamingo-80B보다 Flickr30K(84.5 대 67.2), TextVQA(46.6 대 35.0), HatefulMemes(56.6 대 46.4), VizWiz(32.7 대 31.6), MSVD-QA(43.4 대 35.6), MSRVTT-QA(25.0 대 17.4), iVQA(53.1 대 40.7)에서 모두 높다. 논문은 평균 상대 향상을 24.8%로 보고한다.
 
@@ -201,7 +201,7 @@ FlanT5와 Vicuna의 강점도 갈린다. VSR, IconQA, ScienceQA처럼 정해진 
 
 ### 두 기법의 ablation
 
-instruction-aware 특징 추출과 균형 샘플링을 하나씩 뺀 결과이다(논문 Table 2). held-in 평균은 COCO Caption, OKVQA, A-OKVQA, TextCaps 네 데이터셋의 평균이고, held-out은 과제가 다른 다섯 데이터셋을 골랐다.
+instruction-aware 특징 추출과 균형 샘플링을 하나씩 뺀 결과이다(논문 Table 2). held-in 평균은 COCO Caption, OKVQA, A-OKVQA, TextCaps 네 데이터셋의 평균이고, held-out으로는 과제가 다른 다섯 데이터셋을 골랐다.
 
 | 모델 | Held-in 평균 | GQA | ScienceQA | IconQA | VizWiz | iVQA |
 |---|---|---|---|---|---|---|
@@ -212,9 +212,9 @@ instruction-aware 특징 추출과 균형 샘플링을 하나씩 뺀 결과이�
 | − instruction-aware 특징 | 98.9 | 48.2 (−1.0) | 55.2 (−5.3) | 41.2 (−1.9) | 32.4 (−2.1) | 36.8 (−15.4) |
 | − 데이터 균형 | 98.8 | 47.8 (−1.4) | 59.4 (−1.1) | **43.5 (+0.4)** | 32.3 (−2.2) | 50.3 (−1.9) |
 
-지시를 Q-Former에서 빼면 모든 칸이 내려간다. 낙폭이 큰 곳은 FlanT5XL의 VizWiz(−7.6), ScienceQA(−7.0)와 Vicuna-7B의 iVQA(−15.4)이다. 논문은 ScienceQA 같은 공간 추론과 iVQA 같은 시간 추론에서, Q-Former에 들어간 지시가 시각 특징을 정보 있는 영역으로 이끌기 때문이라고 해석한다. held-in 평균도 FlanT5XL에서 4.3 떨어지므로, 이 장치는 처음 보는 과제에만 듣는 것이 아니라 학습한 과제에도 듣는다.
+지시를 Q-Former에서 빼면 모든 칸이 내려간다. 낙폭이 큰 곳은 FlanT5XL의 VizWiz(−7.6), ScienceQA(−7.0)와 Vicuna-7B의 iVQA(−15.4)이다. 논문은 ScienceQA 같은 공간 추론과 iVQA 같은 시간 추론에서, Q-Former에 들어간 지시가 시각 특징을 정보 있는 영역으로 이끌기 때문이라고 해석한다. held-in 평균도 FlanT5XL에서 4.3 떨어지므로, 이 장치는 처음 보는 과제뿐 아니라 학습한 과제에도 효과가 있다.
 
-데이터 균형을 빼면 낙폭은 더 작다(FlanT5XL ScienceQA −4.4를 빼면 모두 2.2 이하). 논문은 균형 샘플링이 없으면 데이터셋마다 최고 성능에 이르는 스텝이 크게 달라져 학습이 불안정해진다고 설명한다. 체크포인트 하나로 모든 데이터셋을 평가하는 설정에서는 이 동기화가 특히 중요하다. 다만 Vicuna-7B의 IconQA는 균형 샘플링을 빼자 오히려 0.4 올랐다. 본문은 "전반적으로 개선"이라고만 쓰고 이 예외는 언급하지 않는다. 두 ablation 모두 시드 반복이나 분산이 없어서 1점 안쪽 차이는 잡음일 수 있다.
+데이터 균형을 빼면 낙폭은 더 작다(FlanT5XL ScienceQA −4.4를 빼면 모두 2.2 이하). 논문은 균형 샘플링이 없으면 데이터셋마다 최고 성능에 이르는 스텝이 크게 달라져 학습이 불안정해진다고 설명한다. 체크포인트 하나로 모든 데이터셋을 평가하는 설정에서는 이 시점을 맞추는 일이 특히 중요하다. 다만 Vicuna-7B의 IconQA는 균형 샘플링을 빼자 오히려 0.4 올랐다. 본문은 "전반적으로 개선"이라고만 쓰고 이 예외는 언급하지 않는다. 두 ablation 모두 시드 반복이나 분산이 없어서 1점 안쪽 차이는 잡음일 수 있다.
 
 ### Instruction tuning인가, multitask learning인가
 
@@ -234,9 +234,9 @@ _Figure 4. BLIP-2 FlanT5XL에서 출발한 instruction tuning과 multitask 학�
 | multitask: dataset name으로 학습, dataset name으로 평가 | 46.8 | 93.7 |
 | InstructBLIP | **52.9** | **93.8** |
 
-held-in에서는 multitask와 instruction tuning이 거의 같다(93.7 대 93.8). 학습한 데이터라면 입력 형식이 무엇이든 잘 맞춘다는 뜻이다. held-out에서는 갈린다. multitask 세 설정은 45.5~46.8로 학습 전 BLIP-2(46.1)와 사실상 같고, InstructBLIP만 52.9로 올라간다. 처음 보는 과제로 일반화하는 힘은 데이터를 많이 섞은 데서가 아니라 지시 형식에서 나온다는 것이 논문의 결론이다. 1장에서 본 "지시 없는 multitask는 일반화하지 못한다"는 주장의 근거가 이 그림이다. 본문 1장은 이 결과를 "Table 4"로 가리키는데, 실제로는 Figure 4이다.
+held-in에서는 multitask와 instruction tuning이 거의 같다(93.7 대 93.8). 학습한 데이터라면 입력 형식이 무엇이든 잘 맞춘다는 뜻이다. held-out에서는 갈린다. multitask 세 설정은 45.5~46.8로 학습 전 BLIP-2(46.1)와 사실상 같고, InstructBLIP만 52.9로 올라간다. 처음 보는 과제로 일반화하는 힘은 데이터를 많이 섞은 데서가 아니라 지시 형식에서 나온다는 것이 논문의 결론이다. 1장에서 본 "지시 없는 multitask는 일반화하지 못한다"는 주장의 근거가 이 그림이다. 논문 본문 1장은 이 결과를 "Table 4"로 가리키는데 실제로는 Figure 4이다.
 
-이 비교에서 InstructBLIP 쪽에는 instruction-aware Q-Former와 지시 형식이 함께 들어 있다. multitask 쪽 Q-Former에도 식별자나 지시가 들어갔는지는 본문에서 분명하지 않다. 두 효과가 섞여 있을 수 있다. 또 held-out 평균에 들어간 8개는 Table 1의 같은 모델 값으로 평균을 내면 그림의 52.9, 46.1과 소수 첫째 자리에서 조금 어긋난다. 그림을 만든 실행이 Table 1과 다른 실행일 가능성이 있다.
+이 비교에서 InstructBLIP 쪽에는 instruction-aware Q-Former와 지시 형식이 함께 들어 있다. multitask 쪽 Q-Former에도 식별자나 지시가 들어갔는지는 본문에서 분명하지 않다. 두 효과가 섞여 있을 수 있다. 또 held-out 평균에 들어간 8개를 Table 1의 같은 모델 값으로 평균 내 보면 그림의 52.9, 46.1과 소수 첫째 자리에서 조금 어긋난다. 그림이 Table 1과 다른 실행에서 나왔을 가능성이 있다.
 
 ### 다운스트림 fine-tuning의 출발점으로
 
@@ -252,11 +252,11 @@ InstructBLIP을 개별 데이터셋에 fine-tuning한 결과이다(논문 Table 
 
 ScienceQA IMG 90.7, OCR-VQA 73.3, A-OKVQA(직접 답 test 62.1, 객관식 test 76.7)에서 이전 최고를 넘었다. OKVQA에서는 InstructBLIP 최고 62.1이 PaLM-E-562B의 66.1에 못 미친다. [PaLM-E 글]({% post_url 2026-08-26-palm-e %})에서 본 대로 이 66.1은 562B 모델이 과제별 fine-tuning 없이 낸 값이다. 여기서도 FlanT5는 객관식(MC test 76.7 대 73.4), Vicuna는 직접 답(DA test 62.1 대 54.8)과 OKVQA에서 앞선다.
 
-본문은 InstructBLIP이 BLIP-2보다 "모든 데이터셋에서" fine-tuning 성능이 좋다고 쓴다. 그런데 FlanT5XXL의 A-OKVQA 직접 답 val은 BLIP-2 57.6, InstructBLIP 57.1로 거꾸로이다. 나머지 13칸에서는 InstructBLIP이 높다. 이 비교에서 BLIP-2 쪽도 같은 224×224·얼린 인코더 설정으로 fine-tuning했는지는 본문에서 분명하지 않다.
+본문은 InstructBLIP이 BLIP-2보다 "모든 데이터셋에서" fine-tuning 성능이 좋다고 쓴다. 그런데 FlanT5XXL의 A-OKVQA 직접 답 val은 BLIP-2 57.6, InstructBLIP 57.1로 순서가 뒤집힌다. 나머지 13칸에서는 InstructBLIP이 높다. 이 비교에서 BLIP-2 쪽도 같은 224×224·얼린 인코더 설정으로 fine-tuning했는지는 본문에서 분명하지 않다.
 
 ### 정성 비교와 실패 유형
 
-논문의 정성 예시는 InstructBLIP Vicuna 모델로 만든 것이다. Figure 1은 재난 현장 사진에서 야자수를 근거로 허리케인을 추론하는 답, "진주 귀걸이를 한 소녀"를 페르메이르의 1665년 작품으로 소개하는 답, 재료 사진에서 샐러드 조리 순서까지 이어지는 여러 턴 대화를 보여 준다.
+논문의 정성 예시는 InstructBLIP Vicuna 모델로 만들었다. Figure 1은 재난 현장 사진에서 야자수를 근거로 허리케인을 추론하는 답, "진주 귀걸이를 한 소녀"를 페르메이르의 1665년 작품으로 소개하는 답, 재료 사진에서 샐러드 조리 순서까지 이어지는 여러 턴 대화를 보여 준다.
 
 ![InstructBLIP 정성 예시](/assets/img/posts/instructblip/fig1.webp)
 _Figure 1. InstructBLIP Vicuna 모델이 생성한 예시이다. 복잡한 장면 이해와 추론, 지식에 기반한 그림 설명, 여러 턴의 시각 대화를 보여 준다. (출처: Dai et al., 2023)_
@@ -273,19 +273,19 @@ _Figure 5. 택시 위 다림질 사진에 대한 InstructBLIP, GPT-4, LLaVA, Min
 ![모나리자 질문에 대한 답 길이 비교](/assets/img/posts/instructblip/fig6.webp)
 _Figure 6. 긴 답이 늘 바람직하지는 않다는 예시이다. InstructBLIP은 질문 의도에 맞춰 답 길이를 줄이고, 다른 모델은 관련이 적은 문장을 덧붙인다. (출처: Dai et al., 2023)_
 
-이 정성 비교는 고른 예시 몇 개이고, 비교 대상의 답은 각 논문이나 데모에서 가져온 것이라 조건이 같지 않다. 사람 평가나 정량 지표는 없다. 짧게 답하는 경향은 학습 데이터 대부분이 짧은 답을 가진 공개 데이터셋이라는 점과도 맞물려 있어서, "의도에 맞춰 길이를 조절한다"는 해석과 "짧게 답하는 쪽으로 기울었다"는 해석을 이 예시만으로 가르기는 어렵다.
+이 정성 비교는 고른 예시 몇 개이고, 비교 대상의 답은 각 논문이나 데모에서 가져온 것이라 조건이 같지 않다. 사람 평가나 정량 지표는 없다. 짧게 답하는 경향은 학습 데이터 대부분이 답이 짧은 공개 데이터셋이라는 점과도 맞물려 있다. 그래서 "의도에 맞춰 길이를 조절한다"는 해석과 "짧게 답하는 쪽으로 기울었다"는 해석을 이 예시만으로 가르기는 어렵다.
 
 ## 6. 해석: 남긴 것과 숙제
 
-**남긴 것 1: held-in/held-out 분리라는 평가 틀.** 지시 학습의 효과를 "학습에 쓰지 않은 데이터셋과 과제"에서 재야 한다는 원칙을 비전-언어 쪽에 체계적으로 가져왔다. 과제 범주 4개를 통째로 빼고, 같은 학습 설정으로 multitask와 비교한 Figure 4는 "지시 형식이 일반화를 만든다"는 주장을 숫자로 받친다. held-in 평균은 93.7 대 93.8로 같은데 held-out은 46.8 대 52.9로 갈린다는 대비가 이 논문에서 가장 설득력 있는 결과이다. 이후의 [LLaVA-1.5]({% post_url 2026-09-07-llava-1-5 %})도 학술 VQA 데이터를 답 형식을 정하는 지시와 함께 학습 데이터에 섞는다.
+**남긴 것 1: held-in/held-out 분리라는 평가 틀.** 지시 학습의 효과를 "학습에 쓰지 않은 데이터셋과 과제"에서 재야 한다는 원칙을 비전-언어 쪽에 체계적으로 가져왔다. 과제 범주 4개를 통째로 빼고, 같은 학습 설정으로 multitask와 비교한 Figure 4는 "지시 형식이 일반화를 만든다"는 주장을 숫자로 뒷받침한다. held-in 평균은 93.7 대 93.8로 같은데 held-out은 46.8 대 52.9로 갈린다는 대비가 이 논문에서 가장 설득력 있는 결과이다. 이후의 [LLaVA-1.5]({% post_url 2026-09-07-llava-1-5 %})도 학술 VQA 데이터를 답 형식을 정하는 지시와 함께 학습 데이터에 섞는다.
 
 **남긴 것 2: 연결부가 지시를 읽는 구조.** [BLIP-2]({% post_url 2026-08-28-blip-2 %})는 LLM이 볼 시각 토큰 수를 32개로 묶어 두고, 그 안에 무엇을 담을지는 이미지만 보고 정했다. InstructBLIP은 토큰 수는 그대로 두고, 무엇을 담을지를 지시에 따라 바꾼다. Table 2에서 이 장치를 빼면 iVQA가 15.4 떨어진다. 시각 토큰 예산이 작을수록 "무엇을 담을지"를 질문에 맞추는 것이 중요하다는 신호로 읽힌다. 반대로 패치 특징을 모두 LLM에 넘기는 구조(LLaVA 계열, [OpenVLA]({% post_url 2025-12-25-openvla %})가 쓰는 [Prismatic]({% post_url 2026-09-19-prismatic-vlms %}))에서는 이 선택을 LLM의 attention이 대신 한다.
 
 **숙제 1: zero-shot의 경계가 생각보다 흐리다.** held-out 데이터셋 가운데 NoCaps와 Flickr30K는 캡션, VizWiz는 VQA, TextVQA는 글자 QA로 과제 유형이 이미 held-in에 있다. 또 Q-Former 출발점인 BLIP-2 사전학습은 129M 이미지를 썼고, LLM인 FlanT5는 많은 NLP 벤치마크로 지시 학습된 모델이다. 체크포인트 선택 기준도 적혀 있지 않다. "unseen"의 범위를 어디까지로 볼지에 따라 결과의 무게가 달라진다.
 
-**숙제 2: 논문 안 숫자의 불일치.** VSR에서 BLIP-2(68.2)가 InstructBLIP(65.6)보다 높은데도 "모든 held-out 데이터셋에서 SOTA"라고 쓴다. Flamingo-80B와 겹치는 데이터셋은 7개인데 "six"라고 쓰고, 15.0%·24.8%의 계산 방식은 없다. Table 3의 "모든 데이터셋에서 BLIP-2보다 좋다"도 A-OKVQA 직접 답 val에서 깨진다. 본문의 그림·표 참조도 두 곳이 틀렸다("Table 4"는 Figure 4, 부록의 "Figure 2"는 Figure 6). 큰 결론을 뒤집는 오류는 아니지만, 요약 문장만 인용하면 과장이 된다. 여기서 본 것은 arXiv v2이고, NeurIPS 최종본에서 고쳐졌는지는 확인하지 않았다.
+**숙제 2: 논문 안 숫자의 불일치.** VSR에서 BLIP-2(68.2)가 InstructBLIP(65.6)보다 높은데도 "모든 held-out 데이터셋에서 SOTA"라고 쓴다. Flamingo-80B와 겹치는 데이터셋은 7개인데 "six"라고 쓰고, 15.0%·24.8%의 계산 방식은 없다. Table 3의 "모든 데이터셋에서 BLIP-2보다 좋다"도 A-OKVQA 직접 답 val에서는 맞지 않는다. 본문의 그림·표 참조도 두 곳이 틀렸다("Table 4"는 Figure 4, 부록의 "Figure 2"는 Figure 6). 큰 결론을 뒤집는 오류는 아니지만, 요약 문장만 인용하면 과장이 된다. 여기서 본 것은 arXiv v2이고, NeurIPS 최종본에서 고쳐졌는지는 확인하지 않았다.
 
-**숙제 3: 짧은 답에 맞춘 데이터와 평가.** held-in 13개 중 LLaVA-Instruct-150K의 세 부분을 빼면 대부분 답이 짧은 공개 데이터셋이다. 평가 지표도 정확도, CIDEr처럼 짧은 정답과 맞추는 것이다. 긴 대화와 자유 서술 능력은 Figure 1, 5, 6의 고른 예시로만 보였고, 택시 예시에서처럼 긴 답에는 근거 없는 세부가 섞인다. 긴 답의 사실성과 환각은 이 논문의 평가로는 잴 수 없다.
+**숙제 3: 짧은 답에 맞춘 데이터와 평가.** held-in 13개 중 LLaVA-Instruct-150K의 세 부분을 빼면 대부분 답이 짧은 공개 데이터셋이다. 평가 지표도 정확도, CIDEr처럼 짧은 정답과 비교하는 방식이다. 긴 대화와 자유 서술 능력은 Figure 1, 5, 6의 고른 예시로만 보였고, 택시 예시에서처럼 긴 답에는 근거 없는 세부가 섞인다. 긴 답의 사실성과 환각은 이 논문의 평가로는 잴 수 없다.
 
 ## 7. 정리
 

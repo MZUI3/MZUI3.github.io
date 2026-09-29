@@ -12,18 +12,18 @@ math: true
 > - **학회**: ICML 2024 · [arXiv:2402.07865](https://arxiv.org/abs/2402.07865) · [Code](https://github.com/TRI-ML/prismatic-vlms) · [Eval](https://github.com/TRI-ML/vlm-evaluation)
 {: .prompt-tip }
 
-> [LLaVA-1.5]({% post_url 2026-09-07-llava-1-5 %}) 이후 공개 VLM은 대부분 같은 뼈대를 쓴다. 비전 인코더의 패치 특징을 MLP로 LLM 입력 공간에 옮기고, 다음 토큰 예측으로 학습한다. 그런데 이미지를 어떻게 정사각형으로 만들지, 어떤 비전 인코더를 쓸지, 정렬 단계가 정말 필요한지 같은 선택은 대개 앞선 모델을 그대로 따른 것이라 각 선택이 성능에 얼마나 기여하는지는 알 수 없었다. **Prismatic VLMs**는 LLaVA v1.5를 그대로 재현한 뒤 설계 축을 한 번에 하나씩 바꾸고, 12개 벤치마크와 유의성 검정으로 효과를 잰다. 그렇게 고른 선택(1단계 정렬 생략, DINOv2+SigLIP 특징 융합, 비율 무시 resize, base LLM)을 모으면, 같은 데이터로 학습한 7B 모델이 LLaVA v1.5 7B보다 RefCOCO에서 55.12 → 73.62, VSR에서 51.47 → 66.28로 오르고 학습 시간은 13.09시간에서 8.80시간으로 준다.
+> [LLaVA-1.5]({% post_url 2026-09-07-llava-1-5 %}) 이후 공개 VLM은 대부분 같은 뼈대를 쓴다. 비전 인코더의 패치 특징을 MLP로 LLM 입력 공간에 옮기고 다음 토큰 예측으로 학습한다. 그런데 이미지를 어떻게 정사각형으로 만들지, 어떤 비전 인코더를 쓸지, 정렬 단계가 정말 필요한지 같은 선택은 대개 앞선 모델을 그대로 따른 것이라 각 선택이 성능에 얼마나 기여하는지는 알 수 없었다. **Prismatic VLMs**는 LLaVA v1.5를 그대로 재현한 뒤 설계 축을 한 번에 하나씩 바꾸고 12개 벤치마크와 유의성 검정으로 효과를 잰다. 그렇게 고른 선택(1단계 정렬 생략, DINOv2+SigLIP 특징 융합, 비율 무시 resize, base LLM)을 모아 같은 데이터로 학습한 7B 모델은 LLaVA v1.5 7B와 비교해 RefCOCO가 55.12 → 73.62, VSR이 51.47 → 66.28로 오르고 학습 시간은 13.09시간에서 8.80시간으로 준다.
 
 ## 1. 문제: 모두 같은 레시피를 쓰지만 왜 그 레시피인지 모른다
 
-논문은 최근 VLM의 공통 구조를 "patch-as-token" 접근이라고 부른다. [CLIP]({% post_url 2026-08-09-clip %}) 같은 사전학습 비전 백본이 낸 패치 특징을 토큰처럼 LLM 입력 공간에 투영하고, 다음 토큰 예측 하나로 학습한다. 이 단순함 덕분에 Llama-2, Mistral 같은 LLM과 FSDP 같은 학습 도구를 그대로 쓸 수 있고, LLaVA v1.5와 PaLI-3 같은 모델이 같은 레시피에서 재료만 바꿔 나왔다.
+논문은 최근 VLM의 공통 구조를 "patch-as-token" 접근이라고 부른다. [CLIP]({% post_url 2026-08-09-clip %}) 같은 사전학습 비전 백본이 낸 패치 특징을 토큰처럼 LLM 입력 공간에 투영하고 다음 토큰 예측 하나로 학습한다. 이 단순함 덕분에 Llama-2, Mistral 같은 LLM과 FSDP 같은 학습 도구를 그대로 쓸 수 있고, LLaVA v1.5와 PaLI-3 같은 모델이 같은 레시피에서 재료만 바꿔 나왔다.
 
 저자들이 꼽는 빈틈은 두 가지이다.
 
-- **설계 선택이 검증되지 않았다.** 초록은 이미지 전처리, 구조, 최적화에 관한 핵심 결정이 "under-explored"라고 쓴다. 예컨대 LLaVA v1.5의 letterbox padding, CLIP ViT-L/14 @ 336px, Vicuña v1.5, 2단계 학습은 많은 후속 모델이 그대로 가져다 쓰지만, 각각을 바꾸면 무엇이 달라지는지 비교한 실험은 드물다.
+- **설계 선택이 검증되지 않았다.** 초록은 이미지 전처리, 구조, 최적화에 관한 핵심 결정이 "under-explored"라고 쓴다. 예컨대 LLaVA v1.5의 letterbox padding, CLIP ViT-L/14 @ 336px, Vicuña v1.5, 2단계 학습은 많은 후속 모델이 그대로 가져다 쓰지만 각각을 바꾸면 무엇이 달라지는지 비교한 실험은 드물다.
 - **평가가 일관되지 않다.** 최근 VLM 평가는 GPT-4를 심판으로 쓰는 상대·주관 평가에 기대는 경우가 많다. 이러면 설계 하나를 바꿨을 때의 절대 효과를 재기 어렵다.
 
-논문의 답은 세 가지 자원과 하나의 실험 묶음이다. 정답이 분명한 12개 과제로 된 **평가 묶음**, 부품을 갈아 끼우기 쉬운 **학습 코드**, 학습한 모든 모델의 체크포인트를 공개하고, 이를 써서 **최적화 절차, 이미지 처리와 비전 표현, LLM, 학습 시간과 데이터**라는 네 축을 통제 실험으로 훑는다.
+논문의 답은 세 가지 자원과 하나의 실험 묶음이다. 정답이 분명한 12개 과제로 된 **평가 묶음**, 부품을 갈아 끼우기 쉬운 **학습 코드**, 학습한 모든 모델의 체크포인트를 공개하고, 이를 써서 최적화 절차, 이미지 처리와 비전 표현, LLM, 학습 시간과 데이터라는 네 축을 통제 실험으로 훑는다.
 
 ## 2. 실험 틀: 구조, 데이터, 평가 묶음
 
@@ -36,7 +36,7 @@ _Figure 2. 논문이 탐색하는 네 설계 축(최적화 절차, 이미지 처
 
 1. 비전 백본 $$V_\omega$$가 패치 특징 $$p_{\text{img}} = V_\omega(x_{\text{img}}) \in \mathbb{R}^{L \times h_{\text{vision}}}$$를 낸다. ViT의 끝에서 두 번째 층 특징을 쓴다.
 2. projector $$F_\psi$$(2층 GELU MLP)가 패치마다 따로 $$e_{\text{img}} = F_\psi(p_{\text{img}}) \in \mathbb{R}^{L \times h_{\text{text}}}$$로 옮긴다.
-3. LLM이 $$[e_{\text{img}}; e_{\text{prompt}}]$$를 받아 답을 생성한다. 패치 임베딩은 프롬프트 왼쪽에 붙으며, 논문은 이를 prefix tuning의 prefix 자리를 패치가 차지한 것에 비유한다.
+3. LLM이 $$[e_{\text{img}}; e_{\text{prompt}}]$$를 받아 답을 생성한다. 패치 임베딩은 프롬프트 왼쪽에 붙는다. 논문은 이를 prefix tuning의 prefix 자리를 패치가 차지한 것에 비유한다.
 
 학습 목표는 정답 응답의 음의 로그우도 하나이다.
 
@@ -63,7 +63,7 @@ base LLM인 Llama-2에는 시스템 프롬프트 없이 `In: {Input 1} Out: {Res
 | Referring Expression | 116K | RefCOCO, Visual Genome. "Provide the bounding box coordinates of the region this sentence describes." |
 | ShareGPT (언어 전용) | 40K | 사용자가 올린 ChatGPT 대화 |
 
-스케일링 실험에서는 두 데이터를 더한다. GPT-4V로 LVIS 이미지에 대한 합성 예시를 만든 LVIS-Instruct-4V와, 차트·과학 도표·신문 같은 이미지 다양성을 늘린 LRV-Instruct이다.
+스케일링 실험에서는 두 데이터를 더한다. LVIS 이미지로 GPT-4V가 만든 합성 예시인 LVIS-Instruct-4V와, 차트·과학 도표·신문 같은 이미지 다양성을 늘린 LRV-Instruct이다.
 
 ### 평가 묶음: 정답이 있는 12개 과제
 
@@ -76,13 +76,13 @@ _Figure 3. 평가 묶음 구성이다. 열린 VQA 4개(VQAv2, TextVQA, GQA, VizW
 | Localization | RefCOCO, RefCOCO+, RefCOCOg, OCID-Ref | 지시 표현에 맞는 박스 좌표를 문자열로 생성. RefCOCO 계열 IoU 0.5, OCID-Ref IoU 0.25 기준 정확도 |
 | Challenge | VSR, TallyQA, POPE, AI2D | 공간 관계 참·거짓, 계수(0~15의 16지선다), 물체 환각 Yes/No, 도표 4지선다 |
 
-OCID-Ref는 어질러진 장면에서 물체를 찾는 로봇 데이터셋으로, 분포 밖 일반화를 본다(Figure 3 예: "The mint toothpaste on the rear right"). VSR은 "the cake is at the edge of the dining table" 같은 문장의 참·거짓을 묻는데, 논문은 대부분의 모델이 다수 클래스 기준선(51%)을 넘지 못한다고 쓴다. 생성은 모두 greedy decoding이다. TextVQA는 본문에서 OCR 토큰 없이 이미지와 질문만 주고 평가한다.
+OCID-Ref는 어질러진 장면에서 물체를 찾는 로봇 데이터셋으로, 분포 밖 일반화를 본다(Figure 3 예: "The mint toothpaste on the rear right"). VSR은 "the cake is at the edge of the dining table" 같은 문장의 참·거짓을 묻는다. 논문은 대부분의 모델이 다수 클래스 기준선(51%)을 넘지 못한다고 쓴다. 생성은 모두 greedy decoding이다. TextVQA는 본문에서 OCR 토큰 없이 이미지와 질문만 주고 평가한다.
 
-과제마다 지표의 척도가 달라서, 논문은 모델·과제별 점수를 전체 모델의 평균과 표준편차로 Z-score로 바꾼 뒤 12개를 평균한다. 설계 선택 하나를 판단할 때는 기본 설정 모델 집합과 바꾼 설정 모델 집합의 짝별 차이에 단측 검정을 하고, 유의 수준은 $$p < 0.01$$로 둔다(부록 B.2).
+과제마다 지표의 척도가 달라서, 논문은 모델·과제별 점수를 전체 모델의 평균과 표준편차를 써서 Z-score로 바꾼 뒤 12개를 평균한다. 설계 선택 하나를 판단할 때는 기본 설정 모델 집합과 바꾼 설정 모델 집합의 짝별 차이에 단측 검정을 하고 유의 수준은 $$p < 0.01$$로 둔다(부록 B.2).
 
 ### 기준점: LLaVA v1.5 재현
 
-모든 실험의 출발점은 LLaVA v1.5의 선택을 그대로 쓴 재현 모델이다. letterbox padding, CLIP ViT-L/14 @ 336px, Vicuña v1.5, 2단계 학습이다. 4.2~4.4절의 실험은 모두 이 기준에서 한 가지만 바꾸고 나머지는 고정한다. 학습 코드는 PyTorch FSDP와 BF16 mixed precision을 쓰고, 초기화 난수와 배치 순서를 고정한다. 같은 AWS p4de.24xlarge 노드(A100 8장)에서 DeepSpeed ZeRO를 쓰는 LLaVA 원본 코드보다 step 시간이 20% 빠르다.
+모든 실험의 출발점은 LLaVA v1.5의 선택을 그대로 쓴 재현 모델이다. letterbox padding, CLIP ViT-L/14 @ 336px, Vicuña v1.5, 2단계 학습을 쓴다. 4.2~4.4절의 실험은 모두 이 기준에서 한 가지만 바꾸고 나머지는 고정한다. 학습 코드는 PyTorch FSDP와 BF16 mixed precision을 쓰고 초기화 난수와 배치 순서를 고정한다. 같은 AWS p4de.24xlarge 노드(A100 8장)에서 DeepSpeed ZeRO를 쓰는 LLaVA 원본 코드보다 step 시간이 20% 빠르다.
 
 | 항목 | 값 |
 |---|---|
@@ -97,7 +97,7 @@ OCID-Ref는 어질러진 장면에서 물체를 찾는 로봇 데이터셋으로
 
 ### 정렬 단계는 생략해도 된다
 
-LLaVA v1.5를 비롯한 많은 VLM은 2단계로 학습한다. 1단계(vision-language alignment)에서는 비전 백본과 LLM을 얼리고 무작위 초기화한 projector만 558K 캡션 데이터로 학습한다. 2단계(multimodal instruct tuning)에서는 비전 백본만 얼리고 projector와 LLM을 함께 학습한다. 논문은 1단계를 건너뛰고 처음부터 projector와 LLM을 함께 학습하는 단일 단계를 비교한다.
+LLaVA v1.5를 비롯한 많은 VLM은 2단계로 학습한다. 1단계(vision-language alignment)에서는 비전 백본과 LLM을 얼리고 무작위 초기화한 projector만 558K 캡션 데이터로 학습한다. 2단계(multimodal instruct tuning)에서는 비전 백본만 얼리고 projector와 LLM을 함께 학습한다. 논문은 1단계를 건너뛰고 처음부터 projector와 LLM을 함께 학습하는 단일 단계를 이와 비교한다.
 
 ![재현과 최적화 절차](/assets/img/posts/prismatic-vlms/fig4.webp)
 _Figure 4. 왼쪽과 가운데는 7B·13B에서 공식 LLaVA v1.5(회색), 재현 모델(초록), 단일 단계 모델(주황)을 비교한다. 오른쪽은 두 학습 절차에서 무엇을 얼리고 학습하는지와 A100 8장 기준 단계별 학습 시간이다. (출처: Karamcheti et al., 2024)_
@@ -120,7 +120,7 @@ _Figure 5. 비전 백본까지 fine-tuning하면 단일 단계와 다단계 모�
 | 2단계, ViT fine-tuning | 74.36 | 60.08 | **57.27** | 44.40 | 19.24 | 16.35 | 82.70 | 59.15 |
 | 단일 단계, ViT fine-tuning | 73.53 | 59.65 | 55.26 | 38.33 | 42.56 | 33.42 | 83.82 | 59.53 |
 
-ViT를 학습한 다단계 모델은 RefCOCO가 60.54에서 19.24로 떨어진다. 그런데 VizWiz만은 51.26에서 57.27로 오히려 오른다. 논문은 원인을 단정하지 않는다. 데이터 규모와 다양성, 또는 세밀한 지각 특징을 장려하지 않는 언어 생성 목표 때문일 수 있다고 보고, 비전 백본까지 학습하는 Fuyu-8B 같은 사례가 있으니 보조 목표로 특징 붕괴(feature collapse)를 막는 방법이 연구할 만하다고 남긴다.
+ViT를 학습한 다단계 모델은 RefCOCO가 60.54에서 19.24로 떨어진다. 그런데 VizWiz만은 51.26에서 57.27로 오히려 오른다. 논문은 원인을 단정하지 않는다. 데이터 규모와 다양성, 또는 세밀한 지각 특징을 장려하지 않는 언어 생성 목표 때문일 수 있다고 본다. 그리고 비전 백본까지 학습하는 Fuyu-8B 같은 사례가 있으니 보조 목표로 특징 붕괴(feature collapse)를 막는 방법이 연구할 만하다고 덧붙인다.
 
 ## 4. 축 2: 이미지 처리와 비전 표현
 
@@ -129,7 +129,7 @@ _Figure 6. 왼쪽은 224px에서 비전 표현 네 가지(ImageNet ViT, DINOv2, 
 
 ### 비전 표현: 대조 학습 백본이 앞선다
 
-CLIP, [SigLIP]({% post_url 2026-08-29-siglip %}), DINOv2, ImageNet-21K로 학습하고 ImageNet-1K로 fine-tuning한 [ViT]({% post_url 2026-08-02-vit %})를 같은 ViT-Large급, 같은 224px로 비교한다. SigLIP은 224px 모델이 있는 shape-optimized 모델(ViT-SO)을 써서 400M 파라미터로 ViT-Large(307M)보다 조금 크다.
+CLIP, [SigLIP]({% post_url 2026-08-29-siglip %}), DINOv2와, ImageNet-21K로 학습하고 ImageNet-1K로 fine-tuning한 [ViT]({% post_url 2026-08-02-vit %})를 모두 ViT-Large급, 224px로 맞춰 비교한다. SigLIP은 224px 모델이 있는 shape-optimized 모델(ViT-SO)을 썼는데, 파라미터가 400M으로 ViT-Large(307M)보다 조금 크다.
 
 | 비전 표현 (224px) | VQAv2 | TextVQA | RefCOCO | OCID-Ref | TallyQA | AI2D |
 |---|---|---|---|---|---|---|
@@ -159,7 +159,7 @@ CLIP, [SigLIP]({% post_url 2026-08-29-siglip %}), DINOv2, ImageNet-21K로 학습
 
 자르기는 장면 전체를 봐야 하는 과제에 해롭다. RefCOCO가 CLIP에서 64.08에서 54.31로 떨어진다. naive resize는 CLIP에서 가장 좋고, SigLIP에서는 letterbox와 비슷하다. 저자들도 naive resize의 우위가 유의하다고 말하지 못한다($$p = 0.0176$$, 기준 0.01). SigLIP에서는 naive resize가 RefCOCO(63.09 → 61.38)와 OCID-Ref(45.50 → 41.49)를 오히려 낮춘다.
 
-논문이 내놓는 설명은 추측이라고 스스로 밝힌 두 가지이다. 하나는 letterbox가 만드는 "죽은 픽셀"이다. 16:9 이미지를 정사각형으로 채우면 정보 없는 픽셀이 40%를 넘는다. 다른 하나는 비율을 늘리는 쪽이 분포 이동이 더 작을 수 있다는 것이다.
+논문은 추측이라고 밝히면서 두 가지 설명을 내놓는다. 하나는 letterbox가 만드는 "죽은 픽셀"이다. 16:9 이미지를 정사각형으로 채우면 정보 없는 픽셀이 40%를 넘는다. 다른 하나는 비율을 늘리는 쪽이 분포 이동이 더 작을 수 있다는 것이다.
 
 ### 코드로 보기: letterbox가 버리는 패치 수
 
@@ -198,17 +198,17 @@ for name, (w, h) in {"1:1": (1, 1), "4:3": (4, 3), "16:9": (16, 9), "21:9": (21,
  21:9: 패딩 픽셀  57.1% | 패딩만 있는 패치 288/576 | naive resize 늘림 x2.33
 ```
 
-16:9에서 패딩은 43.8%로, 논문의 "40% 초과"와 맞는다. 패치로 보면 576개 중 240개가 패딩만 담고 있는데, letterbox에서도 이 토큰들은 LLM에 그대로 들어가 계산을 쓴다. naive resize는 같은 576개 패치를 모두 실제 내용으로 채우는 대신 짧은 변을 1.78배 늘린다. 이 계산은 "토큰을 얼마나 버리는가"만 보여 준다. 늘어난 이미지를 비전 백본이 얼마나 잘 읽는지는 알려 주지 않으며, SigLIP에서 localization이 letterbox 쪽에서 더 높았던 결과가 그 한계를 보여 준다.
+16:9에서 패딩은 43.8%로, 논문의 "40% 초과"와 맞는다. 패치로 보면 576개 중 240개에 패딩만 들어 있는데, letterbox에서는 이 토큰들도 LLM에 그대로 들어가 계산량을 차지한다. naive resize는 같은 576개 패치를 모두 실제 내용으로 채우는 대신 짧은 변을 1.78배 늘린다. 이 계산은 "토큰을 얼마나 버리는가"만 보여 준다. 늘어난 이미지를 비전 백본이 얼마나 잘 읽는지는 알려 주지 않는다. SigLIP의 localization 점수가 letterbox 쪽에서 더 높았던 결과가 그 한계를 보여 준다.
 
 ### 해상도: 올리면 좋지만 비용이 제곱으로 는다
 
 CLIP을 224px에서 336px로, SigLIP을 224px에서 384px로 올리면 유의하게 좋아진다($$p = 6.05 \times 10^{-4}$$). TextVQA는 CLIP 36.61 → 44.45, SigLIP 40.50 → 52.71로 오르고, RefCOCO는 각각 59.88 → 64.08, 57.94 → 63.09로 오른다. 다만 VizWiz는 SigLIP에서 58.82 → 56.88로 내려간다.
 
-논문은 비용을 따로 경고한다. 패치 크기가 고정이면 해상도를 2배로 올릴 때 패치 수가 4배가 되고, 어텐션 비용은 시퀀스 길이의 제곱이므로 시간 복잡도는 16배가 된다. 메모리 요구도 비슷하게 늘어난다.
+논문은 비용을 따로 경고한다. 패치 크기가 고정이면 해상도를 2배로 올릴 때 패치 수가 4배가 되고, 어텐션 비용은 시퀀스 길이의 제곱에 비례하므로 시간 복잡도는 16배가 된다. 메모리 요구량도 비슷하게 늘어난다.
 
 ### 특징 융합: DINOv2 + SigLIP
 
-앞의 비교에서 DINOv2 단독은 가장 나빴다. 그런데 저자들은 서로 다른 귀납 편향을 가진 표현을 합치면 좋아진다는 비전 분야의 선행 결과(LERF 등)를 따라, DINOv2 특징을 CLIP 또는 SigLIP 특징과 합쳐 본다. 구현은 패치마다 두 백본의 특징을 채널 방향으로 이어 붙이는 것이다.
+앞의 비교에서 DINOv2 단독은 가장 나빴다. 그런데 저자들은 귀납 편향이 서로 다른 표현을 합치면 좋아진다는 비전 분야의 선행 결과(LERF 등)를 따라, DINOv2 특징을 CLIP 또는 SigLIP 특징과 합쳐 본다. 구현할 때는 패치마다 두 백본의 특징을 채널 방향으로 이어 붙인다.
 
 $$
 p_{\text{img}} = \big[\, V_{\text{DINOv2}}(x_{\text{img}}) \;\|\; V_{\text{SigLIP}}(x_{\text{img}}) \,\big] \in \mathbb{R}^{L \times (h_1 + h_2)}
@@ -226,7 +226,7 @@ _Figure 7. 왼쪽 둘은 DINOv2 특징을 CLIP·SigLIP과 융합한 결과이다
 | SigLIP 384px | 78.81 | **54.87** | 61.38 | 55.76 | 56.84 | 41.49 | 86.52 | 65.47 |
 | DINOv2 + SigLIP 384px | **79.18** | 52.18 | **73.86** | **67.29** | **67.85** | **52.82** | **88.30** | **67.63** |
 
-DINOv2+SigLIP은 유의하게 좋아진다($$p = 0.00164$$). SigLIP 단독과 비교하면 RefCOCO가 61.38에서 73.86으로, OCID-Ref가 41.49에서 52.82로 오른다. 반면 DINOv2+CLIP은 유의하지 않고($$p = 0.37313$$), TextVQA가 49.66에서 15.67로 무너진다. 저자들의 해석은 DINOv2가 저수준 공간 정보를, 대조 학습 모델이 고수준 의미 정보를 맡아 서로 보완한다는 것이다. 단독으로는 가장 약했던 DINOv2가 융합에서는 localization을 10점 넘게 끌어올리는 셈이다. 이 표에서 TextVQA는 SigLIP 단독(54.87)이 융합(52.18)보다 높다. 본문은 localization과 challenge 과제에서 5~10%의 이득이라고 쓰지만, 표로 보면 SigLIP 단독 대비 localization 네 과제는 11.01~12.48점 오르고, challenge 네 과제는 AI2D −0.07점에서 TallyQA +2.16점 사이로 범위가 맞지 않는다.
+DINOv2+SigLIP은 유의하게 좋아진다($$p = 0.00164$$). SigLIP 단독과 비교하면 RefCOCO가 61.38에서 73.86으로, OCID-Ref가 41.49에서 52.82로 오른다. 반면 DINOv2+CLIP은 유의하지 않고($$p = 0.37313$$), TextVQA가 49.66에서 15.67로 무너진다. 저자들은 DINOv2가 저수준 공간 정보를, 대조 학습 모델이 고수준 의미 정보를 맡아 서로 보완한다고 해석한다. 단독으로는 가장 약했던 DINOv2가 융합에서는 localization을 10점 넘게 끌어올렸다. 이 표에서 TextVQA는 SigLIP 단독(54.87)이 융합(52.18)보다 높다. 본문은 localization과 challenge 과제에서 5~10%의 이득이라고 쓰지만 표의 범위는 이와 맞지 않는다. SigLIP 단독과 비교하면 localization 네 과제는 11.01~12.48점 오르고, challenge 네 과제의 변화는 AI2D −0.07점에서 TallyQA +2.16점 사이이다.
 
 ## 5. 축 3·4: LLM과 스케일링
 
@@ -239,7 +239,7 @@ _Figure 11. Vicuña v1.5와 Llama-2로 만든 VLM의 응답 비교이다. 원숭
 
 원숭이 예에서 Vicuña 모델은 "a monkey is holding two knives in its paws"라고 한 뒤 "a man, who is also holding a knife"라고 덧붙인다. Llama-2 모델은 원숭이가 칼 두 개를 입에 물고 있고 하나는 버터나이프라고 답한다. 오른쪽은 논문이 [BLIP-2]({% post_url 2026-08-28-blip-2 %}) 논문의 예시라고 밝힌 만리장성 사진이다. Vicuña 모델은 "ancient brick wall with a castle-like structure"라고만 하고, Llama-2 모델은 "the Great Wall of China"라고 이름을 맞힌다.
 
-LLM 자체를 더 좋은 것으로 바꾸면 VLM도 좋아지는지도 본다. 언어·코드 벤치마크에서 Llama-2보다 앞서는 Mistral v1 7B와 Mistral Instruct v1 7B로 VLM을 만들었지만, Llama-2보다 유의하게 낫지 않았다($$p = 0.03097$$).
+LLM 자체를 더 좋은 것으로 바꾸면 VLM도 좋아지는지도 본다. 언어·코드 벤치마크에서 Llama-2보다 앞서는 Mistral v1 7B와 Mistral Instruct v1 7B로 VLM을 만들었지만 Llama-2보다 유의하게 낫지 않았다($$p = 0.03097$$).
 
 | LLM (7B) | VQAv2 | TextVQA | RefCOCO | OCID-Ref | VSR | POPE | AI2D |
 |---|---|---|---|---|---|---|---|
@@ -248,7 +248,7 @@ LLM 자체를 더 좋은 것으로 바꾸면 VLM도 좋아지는지도 본다. �
 | Mistral v1 | **77.30** | 44.40 | **71.10** | **48.80** | 58.50 | 87.10 | 50.54 |
 | Mistral Instruct v1 | 77.13 | 44.10 | 70.59 | 48.00 | 57.80 | **87.50** | 51.48 |
 
-Mistral 계열은 RefCOCO가 70을 넘어 localization에서 강하다. 논문은 그 이유로 Mistral의 훨씬 강한 코딩·수학 추론 성능을 조심스럽게 든다. 대신 AI2D는 50대 초반으로 내려가, 집계로는 차이가 상쇄된다. 13B에서도 Llama-2와 Vicuña v1.5는 비슷했다(Figure 10 왼쪽).
+Mistral 계열은 RefCOCO가 70을 넘어 localization에서 강하다. 논문은 Mistral의 코딩·수학 추론 성능이 훨씬 강하다는 점을 조심스럽게 이유로 든다. 대신 AI2D는 50대 초반으로 내려가, 집계로는 차이가 상쇄된다. 13B에서도 Llama-2와 Vicuña v1.5는 비슷했다(Figure 10 왼쪽).
 
 ### 언어 전용 데이터와 안전성
 
@@ -305,7 +305,7 @@ _Figure 10. 왼쪽은 13B에서 base와 instruct LLM 비교, 가운데는 1~3 ep
 3. LLM: Llama-2 같은 base LLM, 안전을 위해 언어 전용 데이터 함께 학습
 4. 스케일링: 데이터를 늘리고(LVIS-Instruct-4V, LRV-Instruct) 2 epoch 학습
 
-비교는 두 가지이다. Prism (Controlled)는 LLaVA v1.5와 데이터와 학습 예산이 같고, 1~3번만 적용한다. 전체 Prism은 4번의 데이터 추가와 2 epoch까지 적용한다.
+비교는 두 가지이다. Prism (Controlled)는 데이터와 학습 예산이 LLaVA v1.5와 같고 1~3번만 적용한다. 전체 Prism은 4번의 데이터 추가와 2 epoch까지 적용한다.
 
 ![Prism 결과](/assets/img/posts/prismatic-vlms/fig9.webp)
 _Figure 9. 7B(왼쪽)와 13B(가운데)에서 LLaVA v1.5, InstructBLIP, Prism (Controlled), Prism-DINOSigLIP 비교와, Prism의 정성 예시(오른쪽, 냉장고 속 아몬드 위치 질문)이다. (출처: Karamcheti et al., 2024)_
@@ -339,25 +339,25 @@ Controlled 7B는 LLaVA v1.5 7B보다 12개 과제 모두에서 높다. 차이는
 
 **"strictly outperform"의 범위.** 초록은 Prism이 [InstructBLIP]({% post_url 2026-09-03-instructblip %})과 LLaVA v1.5를 "strictly outperform"한다고 쓰고, 5절은 "uniformly outperform"이라고 쓴다. 그런데 부록 표에서 전체 Prism-DINOSigLIP 7B의 VizWiz는 52.82로 LLaVA v1.5 7B(54.24)보다 낮다. 13B Controlled의 VizWiz도 56.61로 LLaVA v1.5 13B(56.66)보다 0.05 낮다. 7B에서 데이터와 epoch를 늘린 전체 모델은 Controlled보다 VizWiz(59.82 → 52.82)와 VSR(66.28 → 59.57)이 내려가기도 한다. "모든 과제에서 이긴다"는 문장은 Controlled 7B에만 정확히 맞는다.
 
-**VSR 51.47이라는 숫자.** 7B 모델 상당수가 VSR에서 정확히 51.47을 받는다. LLaVA v1.5 7B, 단일 단계 7B, 224px 백본 네 개 모두, 이미지 처리 변형 여섯 개 모두가 그렇다. 논문이 말한 다수 클래스 기준선(51%)과 같은 값이므로, 이 모델들은 한 가지 답만 낸 것으로 보인다. 그렇다면 7B에서 VSR의 차이는 공간 추론 능력보다 "상수 답에서 벗어났는가"를 재는 셈이다. Figure 1의 VSR 51.47 → 66.28도 이렇게 읽어야 한다.
+**VSR 51.47이라는 숫자.** 7B 모델 상당수가 VSR에서 정확히 51.47을 받는다. LLaVA v1.5 7B, 단일 단계 7B, 224px 백본 네 개 모두, 이미지 처리 변형 여섯 개 모두가 그렇다. 논문이 말한 다수 클래스 기준선(51%)과 같은 값이므로 이 모델들은 한 가지 답만 낸 것으로 보인다. 그렇다면 7B에서 VSR의 차이는 공간 추론 능력보다 "상수 답에서 벗어났는가"를 재는 셈이다. Figure 1의 VSR 51.47 → 66.28도 이렇게 읽어야 한다.
 
-**공식 모델 수치는 저자들의 재평가이다.** "Official Models" 행은 공개 체크포인트를 이 논문의 평가 코드와 split(대부분 validation)으로 다시 잰 값이다. InstructBLIP 13B의 VQAv2(59.46)가 7B(76.12)보다 17점 가까이 낮고, TallyQA는 반대로 7B가 15.51로 13B(49.73)보다 크게 낮다. 논문은 InstructBLIP에 원 논문의 trigger prompt를 썼다고만 밝히고, 이 이상한 값에 대한 설명은 없다. InstructBLIP과의 격차는 프롬프트 형식 차이가 섞인 값으로 읽는 편이 안전하다.
+**공식 모델 수치는 저자들의 재평가이다.** "Official Models" 행은 공개 체크포인트를 이 논문의 평가 코드와 split(대부분 validation)으로 다시 잰 값이다. InstructBLIP 13B의 VQAv2(59.46)가 7B(76.12)보다 17점 가까이 낮고, TallyQA는 반대로 7B가 15.51로 13B(49.73)보다 크게 낮다. 논문은 InstructBLIP에 원 논문의 trigger prompt를 썼다고만 밝히고 이 이상한 값은 설명하지 않는다. InstructBLIP과의 격차는 프롬프트 형식 차이가 섞인 값으로 읽는 편이 안전하다.
 
-**집계 점수가 가리는 것.** 결론은 대부분 12개 과제의 Z-score 평균에 대한 검정이다. 그래서 언어 전용 데이터 제거로 VizWiz가 10점 가까이 떨어진 일이나, DINOv2+CLIP에서 TextVQA가 34점 떨어진 일이 "유의하지 않음" 한 줄로 정리된다. 설계 선택은 과제별로 효과 방향이 다를 수 있다.
+**집계 점수가 가리는 것.** 결론은 대부분 12개 과제의 Z-score 평균을 검정해 얻은 것이다. 그래서 언어 전용 데이터 제거로 VizWiz가 10점 가까이 떨어진 일이나, DINOv2+CLIP에서 TextVQA가 34점 떨어진 일이 "유의하지 않음" 한 줄로 정리된다. 설계 선택은 과제별로 효과 방향이 다를 수 있다.
 
 ## 7. 해석: 남긴 것과 숙제
 
-**남긴 것 1: OpenVLA의 백본.** 이 논문의 가장 직접적인 후속은 [OpenVLA]({% post_url 2025-12-25-openvla %})이다. OpenVLA는 Prismatic-7B를 fine-tuning해 만든 VLA로, 이 논문이 고른 DINOv2+SigLIP 융합, 2층 MLP projector, Llama 2 7B를 그대로 쓴다. OpenVLA 글에서 정리했듯, 백본 비교에서 Prismatic은 LLaVA보다 지시한 물체를 집는 작업에서 약 10%p 높았다. 이 논문이 localization(RefCOCO, OCID-Ref)에서 본 융합 특징의 이득이 로봇 조작으로도 이어진 것으로 읽힌다. 흥미로운 차이도 있다. 이 논문은 VLM 학습에서 비전 백본을 얼려야 한다고 결론 내렸지만, OpenVLA는 VLA에서는 비전 인코더까지 fine-tuning해야 훨씬 좋았다고 보고한다. 해상도 역시 이 논문에서는 높을수록 좋았지만, OpenVLA에서는 224px와 384px의 차이가 없었다. VLM에서 고른 설계가 행동 출력 과제에서는 다시 검증되어야 한다는 사례이다. VLA 전반의 흐름은 [VLA 서베이 글]({% post_url 2025-12-24-vision-language-action-models %})에 있다.
+**남긴 것 1: OpenVLA의 백본.** 이 논문의 가장 직접적인 후속은 [OpenVLA]({% post_url 2025-12-25-openvla %})이다. OpenVLA는 Prismatic-7B를 fine-tuning해 만든 VLA로, 이 논문이 고른 DINOv2+SigLIP 융합, 2층 MLP projector, Llama 2 7B를 그대로 쓴다. OpenVLA 글에서 정리했듯, 백본 비교에서 Prismatic은 LLaVA보다 지시한 물체를 집는 작업에서 약 10%p 높았다. 이 논문이 localization(RefCOCO, OCID-Ref)에서 본 융합 특징의 이득이 로봇 조작으로도 이어진 것으로 읽힌다. 두 논문이 갈리는 지점도 있다. 이 논문은 VLM 학습에서 비전 백본을 얼려야 한다고 결론 내렸지만, OpenVLA는 VLA에서는 비전 인코더까지 fine-tuning해야 훨씬 좋았다고 보고한다. 해상도 역시 이 논문에서는 높을수록 좋았지만, OpenVLA에서는 224px와 384px의 차이가 없었다. VLM에서 고른 설계도 행동 출력 과제에서는 다시 검증해야 한다는 사례이다. VLA 전반의 흐름은 [VLA 서베이 글]({% post_url 2025-12-24-vision-language-action-models %})에 있다.
 
-**남긴 것 2: "한 번에 하나씩" 바꾸는 평가 틀.** LLaVA-1.5는 변경을 차례로 쌓아 Table 2 한 장에 보였다. 이 논문은 같은 기준점에서 한 축만 바꾸고, 12개 과제와 유의성 검정으로 판정한다. 그리고 학습 코드, 평가 코드, 모든 체크포인트(Figure 8의 인종차별 출력을 낸 모델 포함)를 공개했다. 7B 모델 하나를 A100 8장으로 9시간 안에 학습할 수 있다는 점이 이런 통제 실험을 현실적으로 만든다.
+**남긴 것 2: "한 번에 하나씩" 바꾸는 평가 틀.** LLaVA-1.5는 변경을 차례로 쌓아 Table 2 한 장에 보였다. 이 논문은 같은 기준점에서 한 축만 바꾸고, 12개 과제와 유의성 검정으로 판정한다. 그리고 학습 코드, 평가 코드, 모든 체크포인트(Figure 8의 인종차별 출력을 낸 모델 포함)를 공개했다. 7B 모델 하나를 A100 8장으로 9시간 안에 학습할 수 있어서 이런 통제 실험이 현실적으로 가능하다.
 
-**남긴 것 3: 기본값을 의심할 근거.** letterbox, 2단계 학습, instruct LLM은 [LLaVA]({% post_url 2026-09-01-llava %}) 이후 별 검증 없이 이어진 기본값이었다. 이 논문은 그중 2단계 학습은 빼도 되고, instruct LLM은 정량적 이득이 없으며, letterbox는 naive resize보다 낫다고 할 근거가 없음을 보였다. 반대로 비전 백본을 얼리는 기본값은 데이터로 지지했다.
+**남긴 것 3: 기본값을 의심할 근거.** letterbox, 2단계 학습, instruct LLM은 [LLaVA]({% post_url 2026-09-01-llava %}) 이후 별 검증 없이 이어진 기본값이었다. 이 논문은 그중 2단계 학습은 빼도 되고, instruct LLM은 정량적 이득이 없으며, letterbox는 naive resize보다 낫다고 할 근거가 없음을 보였다. 반대로 비전 백본을 얼리는 기본값은 데이터로 뒷받침했다.
 
-**숙제 1: 구조 범위.** 논문 스스로 첫째 한계로 꼽듯, 실험은 패치를 모두 LLM에 넣는 3단 구조에 한정된다. [Flamingo]({% post_url 2026-08-22-flamingo %})와 IDEFICS의 Perceiver처럼 패치를 학습으로 줄이는 구조, [BLIP-2]({% post_url 2026-08-28-blip-2 %})의 Q-Former 같은 연결부는 다루지 않는다. 규모도 7B·13B뿐이라 70B 이상에서 결론이 유지되는지는 열려 있다. 해상도를 올리면 어텐션 비용이 16배로 늘어난다는 논문의 경고는, 패치를 줄이는 구조가 바로 그 비용을 줄이려는 시도라는 점에서 이 한계와 맞물린다.
+**숙제 1: 구조 범위.** 논문 스스로 첫째 한계로 꼽듯, 실험은 패치를 모두 LLM에 넣는 3단 구조에 한정된다. [Flamingo]({% post_url 2026-08-22-flamingo %})와 IDEFICS의 Perceiver처럼 패치를 학습으로 줄이는 구조, [BLIP-2]({% post_url 2026-08-28-blip-2 %})의 Q-Former 같은 연결부는 다루지 않는다. 규모도 7B·13B뿐이라 70B 이상에서 결론이 유지되는지는 열려 있다. 해상도를 올리면 어텐션 비용이 16배로 늘어난다는 논문의 경고도 이 한계와 맞물린다. 패치를 줄이는 구조가 바로 그 비용을 줄이려는 시도이기 때문이다.
 
 **숙제 2: 유의성 판정의 일관성.** 부록은 기준을 $$p < 0.01$$로 둔다. 이 기준으로 naive resize($$p = 0.0176$$)와 Mistral($$p = 0.03097$$)은 유의하지 않다고 판정한다. 그런데 데이터 추가($$p = 0.01459$$)는 "improves performance"로 결론 내리고 Prism 레시피에 넣는다. Figure 7 캡션은 DINOv2와 CLIP/SigLIP 융합이 "significantly boosts performance"라고 쓰지만, 본문에서 DINOv2+CLIP은 $$p = 0.37313$$이다. 비교 쌍이 몇 개인지, 여러 번 검정한 것을 어떻게 보정했는지도 나오지 않는다.
 
-**숙제 3: 대화와 안전 평가.** 평가 묶음은 정답이 있는 과제에 집중한 대신, 여러 주제를 오가는 긴 대화 능력은 재지 않는다고 논문이 밝힌다. instruct LLM이 더 장황하고 환각이 잦다는 결론도 Figure 11 몇 개 예시에 기대며, [POPE]({% post_url 2026-09-12-pope %})로 보면 Vicuña 86.57과 Llama-2 86.74로 차이가 거의 없다. 안전성 탐색도 저자들 표현대로 "cursory"하며, 인종·외국인 혐오·성별 편향 프롬프트에 한정된다.
+**숙제 3: 대화와 안전 평가.** 논문은 평가 묶음이 정답이 있는 과제에 집중한 대신 여러 주제를 오가는 긴 대화 능력은 재지 않는다고 밝힌다. instruct LLM이 더 장황하고 환각이 잦다는 결론도 Figure 11의 예시 몇 개에 기댄다. [POPE]({% post_url 2026-09-12-pope %})로 보면 Vicuña 86.57과 Llama-2 86.74로 차이가 거의 없다. 안전성 탐색도 저자들 표현대로 "cursory"하며, 인종·외국인 혐오·성별 편향 프롬프트에 한정된다.
 
 ## 8. 정리
 
