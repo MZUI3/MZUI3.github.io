@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Loss가 NaN이 되는 원인 추적: detect_anomaly와 gradient norm 모니터링"
 date: 2026-09-25 23:14:00 +0900
+last_modified_at: 2026-10-24 17:40:00 +0900
 categories: [PyTorch, Deployment]
 tags: [pytorch, nan, debugging, autograd, detect-anomaly, gradient-clipping, amp, numerical-stability]
 description: "학습 도중 loss가 NaN이 될 때 처음 생긴 위치를 찾는 방법을 정리한다. 원인을 데이터·수치·최적화·코드로 나눠 재현하고, detect_anomaly와 forward hook, gradient norm 로깅으로 추적하는 과정을 RTX 3060에서 측정한다."
