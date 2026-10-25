@@ -264,7 +264,7 @@ _Figure 1. InstructBLIP Vicuna 모델이 생성한 예시이다. 복잡한 장�
 부록 B는 같은 시기 모델인 GPT-4, [LLaVA]({% post_url 2026-09-01-llava %}), MiniGPT-4와 답을 나란히 놓는다. 노란 택시 뒤에서 다림질하는 사진에 "What is unusual about this image?"라고 물으면, LLaVA는 택시를 "minivan or van"으로 잘못 보고 MiniGPT-4는 다림질 자체를 언급하지 않는다. InstructBLIP은 노란 택시와 다림질을 맞게 짚고 위험하다는 판단까지 붙인다.
 
 ![택시 다림질 사진에 대한 모델별 답](/assets/img/posts/instructblip/fig5.webp)
-_Figure 5. 택시 위 다림질 사진에 대한 InstructBLIP, GPT-4, LLaVA, MiniGPT-4의 답이다. GPT-4와 LLaVA 답은 각 논문에서, MiniGPT-4 답은 공식 데모에서 가져왔다. (출처: Dai et al., 2023)_
+_Figure 5. 택시 뒤쪽 다림질 사진에 대한 InstructBLIP, GPT-4, LLaVA, MiniGPT-4의 답이다. GPT-4와 LLaVA 답은 각 논문에서, MiniGPT-4 답은 공식 데모에서 가져왔다. (출처: Dai et al., 2023)_
 
 이 예시의 InstructBLIP 답도 매끄럽지만은 않다. "driving down a bus city street"처럼 어색한 구절이 있고, 사람이 "standing on top of the car's trunk"라는 세부는 사진만으로 확인하기 어렵다. 논문 캡션은 InstructBLIP 답이 LLaVA보다 "more visually-grounded"하다고 쓰지만, 답이 길어질수록 검증하기 어려운 세부도 함께 늘어난다. 부록 A도 InstructBLIP이 얼린 LLM의 환각과 편향을 물려받는다고 밝히고, 응용 전에 안전성과 공정성을 따로 평가하라고 권한다.
 
