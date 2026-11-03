@@ -7,22 +7,22 @@ description: 범용 프로세서와 전용 회로의 중간인 ASIP의 개념과
 math: true
 ---
 
-> [Edge AI 하드웨어]({% post_url 2025-07-30-edge-ai-hardware %}) 글에서 부동소수점을 대체하는 **Posit** 숫자 체계와 RISC-V 커스텀 명령어를 정리했다. 이번 글은 그 후속으로, NN에 맞는 연산기를 직접 프로세서에 넣는 방법인 **ASIP(Application Specific Instruction-set Processor)**와 Synopsys **ASIP Designer**의 설계 흐름을, Posit 덧셈기 구현을 예로 정리한다.
+> [Edge AI 하드웨어]({% post_url 2025-07-30-edge-ai-hardware %}) 글에서 부동소수점을 대체하는 **Posit** 숫자 체계와 RISC-V 커스텀 명령어를 정리했다. 이번 글은 그 후속이다. Posit 덧셈기 구현을 예로 들어, NN에 맞는 연산기를 직접 프로세서에 넣는 방법인 **ASIP(Application Specific Instruction-set Processor)**와 Synopsys **ASIP Designer**의 설계 흐름을 정리한다.
 
 ## 1. 배경: NN에 맞는 하드웨어
 
-좋은 NN 하드웨어를 만들려면 연산기와 구조를 NN 친화적으로 구현해야 한다.
+좋은 NN 하드웨어를 만들려면 연산기와 구조를 NN에 맞게 구현해야 한다.
 
-- 신경망마다 빠르고 정확하게 동작하려면 **특정 함수**(활성 함수 등)가 필요
-- 숫자 표현도 중요. NN의 가중치·활성값은 대부분 크기가 작은 값에 몰려 있고, **크기 1 근처에 정밀도를 집중**하는(tapered precision) **Posit**이 IEEE 754 부동소수점의 대안으로 제안됨. 스케일을 잘 맞추면 같은 비트 수로 더 높은 정확도를 낼 수 있다는 보고가 있다.
+- 신경망마다 빠르고 정확하게 동작하려면 **특정 함수**(활성 함수 등)가 필요하다.
+- 숫자 표현도 중요하다. NN의 가중치·활성값은 대부분 크기가 작은 값에 몰려 있고, **크기 1 근처에 정밀도를 집중**하는(tapered precision) **Posit**이 IEEE 754 부동소수점의 대안으로 제안됐다. 스케일을 잘 맞추면 같은 비트 수로 더 높은 정확도를 낼 수 있다는 보고가 있다.
 
 ### Posit 복습
 
 $$n$$bit posit은 sign, regime, exponent, fraction으로 구성된다.
 
-- **Regime**: 같은 비트가 연속되다가 반대 비트에서 끝남. 첫 비트가 0이고 $$M$$개 연속이면 $$k = -M$$, 1이면 $$k = M - 1$$
+- **Regime**: 같은 비트가 연속되다가 반대 비트에서 끝난다. 첫 비트가 0이고 $$M$$개 연속이면 $$k = -M$$, 1이면 $$k = M - 1$$이다.
 - **Exponent**: $$es$$bit, bias 없는 2의 거듭제곱. $$\text{useed} = 2^{2^{es}}$$
-- **Fraction**: 나머지 비트. Regime이 전체를 채우면 exponent와 fraction은 0
+- **Fraction**: 나머지 비트. Regime이 전체를 채우면 exponent와 fraction은 0이다.
 
 $$
 x = (-1)^s \times \text{useed}^{\,k} \times 2^{e} \times (1 + f)
@@ -32,7 +32,7 @@ $$
 
 ## 2. ASIP란
 
-**범용 마이크로프로세서(GP core)**와 **고정된 전용 회로(hardwired datapath)**의 중간 형태이다.
+ASIP는 **범용 마이크로프로세서(GP core)**와 **고정된 전용 회로(hardwired datapath)**의 중간 형태이다.
 
 | | 범용 프로세서 | ASIP | 전용 회로 (ASIC 가속기) |
 |---|---|---|---|
@@ -40,13 +40,13 @@ $$
 | 성능·전력 | 낮음 | **높음** | 가장 높음 |
 | 유연성 | 높음 | 중간 | 낮음 |
 
-병렬 연산 능력을 가지면서도 소프트웨어로 프로그래밍할 수 있다.
+병렬 연산 능력이 있으면서도 소프트웨어로 프로그래밍할 수 있다.
 
 ### Synopsys ASIP Designer의 장점
 
 - **성능 최대화**: 구조 최적화, 명령어·데이터·태스크 수준 병렬화
 - **전력 최소화**: 전력에 최적화된 RTL 생성 (예: 코어 power gating)
-- **프로그래밍 가능성**: 구성 요소나 알고리즘을 바꿀 때 SoC 시뮬레이션을 처음부터 다시 할 필요 없이, C와 모듈을 연결
+- **프로그래밍 가능성**: 구성 요소나 알고리즘을 바꿀 때 SoC 시뮬레이션을 처음부터 다시 할 필요 없이 C와 모듈을 연결
 
 ## 3. 설계 흐름
 
@@ -59,17 +59,17 @@ Chess header ─────┘
 
 1. **nML**로 명령어 집합(ISA)과 구조를 정의
 2. 이를 바탕으로 **컴파일러와 SDK를 자동 생성**
-3. 생성된 도구로 응용 프로그램을 컴파일하고 **시뮬레이터**로 실행해, HW와 SW를 함께 최적화
+3. 생성된 도구로 응용 프로그램을 컴파일하고 **시뮬레이터**로 실행해 HW와 SW를 함께 최적화
 4. 만족하면 **HDL을 생성**해 합성
 
 ## 4. 구성 파일들
 
 ### Primitive Header File
 
-프로세서의 **기본 데이터 타입과 기본 연산(primitive)**을 선언한다. C 헤더(`<processor>.h`)와 같은 형식이며, primitive들은 `<processor>_primitive` 네임스페이스에 둔다.
+프로세서의 **기본 데이터 타입과 기본 연산(primitive)**을 선언한다. C 헤더(`<processor>.h`)와 같은 형식이고, primitive는 `<processor>_primitive` 네임스페이스에 둔다.
 
-- **Primitive type**: C++ 클래스처럼 선언. 기존 C 타입이 primitive 타입에 매핑됨
-- **Primitive function**: nML에서 레지스터 전송(register transfer)을 구현하는 데 쓰이며, C++ 함수처럼 선언. 기존 C 연산자와 intrinsic 함수가 여기에 매핑됨
+- **Primitive type**: C++ 클래스처럼 선언한다. 기존 C 타입이 primitive 타입에 매핑된다.
+- **Primitive function**: nML에서 레지스터 전송(register transfer)을 구현하는 데 쓰이며 C++ 함수처럼 선언한다. 기존 C 연산자와 intrinsic 함수가 여기에 매핑된다.
 
 예: "2 word 입력 → 1 word 출력"인 posit 덧셈 primitive
 
@@ -105,13 +105,13 @@ Primitive 함수가 **실제로 어떻게 동작하는지**를 PDG 언어로 정
 
 ### Chess Header File
 
-C 컴파일러(**Chess**)를 위한 파일로, ASIP에서 쓸 **C 언어 타입, 연산, intrinsic 함수**를 정의하고 이를 primitive 타입·함수에 매핑한다.
+C 컴파일러(**Chess**)용 파일이다. ASIP에서 쓸 **C 언어 타입, 연산, intrinsic 함수**를 정의하고 이를 primitive 타입·함수에 매핑한다.
 
 - 새로운 응용 타입 정의, 기존 타입 매핑
 - 타입 표현, 타입 승격(promotion), **연산자 매핑**
 - 함수 승격, inline 함수, 서브루틴
 
-예를 들어 클래스 문법으로 16bit 중 15bit를 fraction으로 쓰는 `frac_t` 타입을 만들고, `operator+`를 덧셈 primitive에 매핑하면, C 코드에서 `a + b`라고 쓰는 것만으로 전용 명령어가 생성된다.
+예를 들어 클래스 문법으로 16bit 중 15bit를 fraction으로 쓰는 `frac_t` 타입을 만들고 `operator+`를 덧셈 primitive에 매핑했다고 하자. 그러면 C 코드에서 `a + b`라고 쓰기만 해도 전용 명령어가 생성된다.
 
 ## 5. 예제: Posit 덧셈기(PAU) 구현
 
