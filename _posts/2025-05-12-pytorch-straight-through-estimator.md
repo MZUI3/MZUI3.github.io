@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] Straight-Through Estimator: 양자화·이산 연산을 역전파하는 방법"
 date: 2025-05-12 23:07:00 +0900
+last_modified_at: 2026-11-12 23:59:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, autograd, straight-through-estimator, quantization, qat, lsq, binary-neural-network, gumbel-softmax]
 description: "round·sign·argmax처럼 기울기가 0이거나 없는 연산을 지나 학습하는 Straight-Through Estimator를 detach 트릭과 autograd.Function으로 구현하고, MNIST MLP를 4bit·2bit·1bit로 학습해 identity·clipped STE와 LSQ를 비교한다."

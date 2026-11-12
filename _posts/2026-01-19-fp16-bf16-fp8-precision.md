@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] FP16, BF16, FP8 비교: 수치 범위와 학습 안정성"
 date: 2026-01-19 23:25:00 +0900
+last_modified_at: 2026-11-12 23:59:00 +0900
 categories: [PyTorch, Performance]
 tags: [pytorch, mixed-precision, fp16, bfloat16, fp8, tf32, numerical-stability, torchao]
 description: "FP16·BF16·FP8의 비트 구성이 범위와 정밀도를 어떻게 나누는지 torch.finfo와 수치 실험으로 확인한다. TF32·FP16·BF16 행렬곱의 속도와 오차를 RTX 3060에서 재고, FP8 스케일링과 BF16 가중치 업데이트가 사라지는 문제를 실험으로 보인다."

@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] 실험 재현성의 한계: cuDNN 비결정 연산과 use_deterministic_algorithms"
 date: 2026-10-24 17:32:00 +0900
+last_modified_at: 2026-11-12 23:59:00 +0900
 categories: [PyTorch, Deployment]
 tags: [pytorch, reproducibility, determinism, cudnn, cuda, atomicadd, dataloader, random-seed]
 description: "시드를 고정해도 GPU 학습 결과가 실행마다 달라지는 원인을 atomicAdd 누적 순서와 cuDNN 알고리즘 선택에서 찾고, use_deterministic_algorithms로 막을 수 있는 범위와 그 비용을 측정한다."
