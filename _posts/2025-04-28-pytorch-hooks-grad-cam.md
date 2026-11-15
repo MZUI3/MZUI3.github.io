@@ -14,7 +14,7 @@ math: true
 
 > torchvision의 ResNet-50이 사진의 어디를 보고 "고양이"라고 답했는지 보고 싶다. Grad-CAM을 하려면 `layer4`의 출력과, 그 출력에 대한 클래스 점수의 gradient가 필요하다. 그런데 `ResNet.forward`는 `layer4`의 출력을 바깥으로 돌려주지 않는다. 라이브러리 코드를 복사해 `return x, feat`로 고치는 방법은 모델이 바뀔 때마다 다시 해야 한다. 게다가 hook으로 꺼내 보려고 `layer4[2].bn3`에 backward hook을 달았더니 `Output 0 of BackwardHookFunctionBackward is a view and is being modified inplace`가 났다.
 
-이 글은 모델 코드를 그대로 두고 중간 층의 activation과 gradient를 꺼내는 hook을 다룬다. 먼저 hook 다섯 종류가 forward·backward의 어느 시점에 불리는지 출력으로 확인하고, `Module._call_impl` 소스에서 그 순서가 정해지는 곳을 찾는다. 이어서 옛 `register_backward_hook`의 문제, in-place 충돌, handle을 지우지 않거나 `detach`를 빠뜨려 생기는 메모리 누수를 재현한다. 마지막으로 이 hook만으로 Grad-CAM을 구현하고, hook이 학습 속도에 주는 영향을 잰다.
+이 글은 모델 코드를 그대로 두고 중간 층의 activation과 gradient를 꺼내는 hook을 다룬다. 먼저 hook 다섯 종류가 forward·backward의 어느 시점에 불리는지 출력으로 확인하고, `Module._call_impl` 소스에서 그 순서가 정해지는 곳을 찾는다. 이어서 옛 `register_backward_hook`의 문제, in-place 충돌, handle을 지우지 않거나 `detach`를 빠뜨려 생기는 메모리 누수를 재현한다. 마지막으로 이 hook만으로 Grad-CAM을 구현하고 hook이 학습 속도에 주는 영향을 잰다.
 
 ## 1. hook 다섯 종류와 실행 순서
 
@@ -31,7 +31,7 @@ PyTorch hook은 붙는 대상에 따라 둘로 나뉜다. 모듈 hook은 `nn.Mod
 
 모든 등록 함수는 `torch.utils.hooks.RemovableHandle`을 돌려준다. `handle.remove()`를 부르면 hook이 등록 dict에서 빠진다. 모듈 hook에는 키워드 인자도 있다. `prepend=True`는 기존 hook보다 먼저 실행되게 하고, `with_kwargs=True`는 `forward`의 키워드 인자까지 hook에 넘긴다. `register_forward_hook`의 `always_call=True`는 `forward`에서 예외가 나도 hook을 부른다.
 
-작은 모델의 첫 블록에 모듈 hook 네 개를 달고, 블록 출력·입력 텐서·파라미터에 텐서 hook을 달아 불리는 순서를 기록한다.
+작은 모델의 첫 블록에 모듈 hook 네 개를 달고 블록 출력·입력 텐서·파라미터에는 텐서 hook을 달아 불리는 순서를 기록한다.
 
 ```python
 import torch
@@ -91,9 +91,9 @@ print("남은 forward hook 수:", len(blk._forward_hooks))
 남은 forward hook 수: 0
 ```
 
-forward에서는 pre-hook, `forward()`, forward hook 순서이다. backward는 출력 쪽에서 입력 쪽으로 진행한다. 모듈 출력의 gradient가 도착하면 `full_backward_pre_hook`이 먼저 불린다. 모듈 내부 연산의 backward가 돌면서 `weight.grad`가 채워지고, 모듈 입력의 gradient가 나오면 `full_backward_hook`이 불린다. 그 gradient가 입력 텐서 `x`에 도착하면 `x`의 텐서 hook이 마지막으로 불린다.
+forward에서는 pre-hook, `forward()`, forward hook 순서로 실행된다. backward는 출력 쪽에서 입력 쪽으로 진행한다. 모듈 출력의 gradient가 도착하면 `full_backward_pre_hook`이 먼저 불린다. 모듈 내부 연산의 backward가 돌면서 `weight.grad`가 채워지고, 모듈 입력의 gradient가 나오면 `full_backward_hook`이 불린다. 그 gradient가 입력 텐서 `x`에 도착하면 `x`의 텐서 hook이 마지막으로 불린다.
 
-4번 줄이 3번 뒤에 온 이유는 2장에서 설명한다. 5번과 6번의 순서는 `AddmmBackward0` 노드가 입력 gradient와 weight gradient를 함께 낸 뒤 엔진이 어느 쪽을 먼저 처리했는가에 달려 있다. 이 둘의 상대 순서를 보장한다는 설명은 공식 문서에서 찾지 못했다. 그러므로 서로 다른 갈래의 hook 사이에 순서 의존을 만들지 않는다.
+4번 줄이 3번 뒤에 온 이유는 2장에서 설명한다. 5번과 6번의 순서는 `AddmmBackward0` 노드가 입력 gradient와 weight gradient를 함께 낸 뒤 엔진이 어느 쪽을 먼저 처리했느냐에 달려 있다. 이 둘의 상대 순서를 보장한다는 설명은 공식 문서에서 찾지 못했다. 그러므로 서로 다른 갈래의 hook끼리는 불리는 순서에 의존하지 않게 짠다.
 
 ![hook 실행 시점](/assets/img/posts/pytorch-hooks-grad-cam/hook-timeline.webp)
 _그림 1. 모듈 호출 한 번에서 hook이 불리는 시점이다. full backward hook이 있으면 입력과 출력이 BackwardHookFunction으로 감싸진다. (출처: 직접 작성)_
@@ -145,7 +145,7 @@ class BackwardHookFunction(torch.autograd.Function):
         return args
 ```
 
-`torch/utils/hooks.py`의 `BackwardHook`은 출력 쪽 노드에 hook을 달아 `grad_output`을 받아 두고, 입력 쪽 노드에 hook을 달아 `grad_input`이 나오면 사용자 hook을 부른다. 출력 쪽에서 받은 값이 `self.grad_outputs`에 있다가 입력 쪽 hook에서 함께 넘어간다. 그래서 full backward hook은 모듈 입력과 출력의 gradient를 한 번에 정확히 받는다. 입력 중 `requires_grad`인 텐서가 없으면 입력 쪽 노드가 생기지 않는다. 이때는 출력 gradient가 나온 시점에 경고와 함께 hook이 불린다. 문서는 이 규칙을 "입력이 gradient를 요구하지 않으면 출력 gradient 시점에 불린다"로 적는다. 6장 측정에서 ResNet의 첫 `conv1`에 hook을 달았을 때 이 경고가 실제로 나왔다.
+`torch/utils/hooks.py`의 `BackwardHook`은 출력 쪽 노드에 hook을 달아 `grad_output`을 받아 두고, 입력 쪽 노드에 hook을 달아 `grad_input`이 나오면 사용자 hook을 부른다. 출력 쪽에서 받은 값이 `self.grad_outputs`에 있다가 입력 쪽 hook에서 함께 넘어간다. 그래서 full backward hook은 모듈 입력과 출력의 gradient를 한 번에 정확히 받는다. 입력 중 `requires_grad`인 텐서가 없으면 입력 쪽 노드가 생기지 않는다. 이때는 출력 gradient가 나온 시점에 경고와 함께 hook이 불린다. 문서는 이 규칙을 "입력이 gradient를 요구하지 않으면 출력 gradient 시점에 불린다"라고 적는다. 6장 측정에서 ResNet의 첫 `conv1`에 hook을 달았을 때 이 경고가 실제로 나왔다.
 
 입력을 감싸는 대가도 있다. 감싼 결과는 custom Function이 입력을 그대로 돌려준 view이다. autograd는 이런 view를 in-place로 바꾸는 것을 막는다. 3.2절의 오류가 여기서 나온다.
 
@@ -207,7 +207,7 @@ except RuntimeError as e:
 RuntimeError: Cannot use both regular backward hooks and full backward hooks on a single Module. Please use only one of them.
 ```
 
-모듈 입력 `x`는 `(2, 4)`인데 옛 hook의 `grad_input`은 `[(2, 3), None]`이다. 마지막 연산 `+ 1`의 두 입력(`lin(x) * 2`의 결과와 상수 1)에 대한 gradient이기 때문이다. 이 값으로 입력 gradient를 계산하면 조용히 틀린다. PyTorch는 이 상황을 `_maybe_warn_non_full_backward_hook`에서 감지해 `FutureWarning`만 낸다. 한 모듈에 두 방식을 섞으면 `RuntimeError`가 난다. 새 코드는 `register_full_backward_hook`을 쓴다.
+모듈 입력 `x`는 `(2, 4)`인데 옛 hook의 `grad_input`은 `[(2, 3), None]`이다. 마지막 연산 `+ 1`의 두 입력(`lin(x) * 2`의 결과와 상수 1)에 대한 gradient이기 때문이다. 이 값으로 입력 gradient를 계산하면 오류 없이 틀린 값이 나온다. PyTorch는 이 상황을 `_maybe_warn_non_full_backward_hook`에서 감지해 `FutureWarning`만 낸다. 한 모듈에 두 방식을 섞으면 `RuntimeError`가 난다. 새 코드는 `register_full_backward_hook`을 쓴다.
 
 ### 3.2 in-place 연산과 full backward hook
 
@@ -253,11 +253,11 @@ Bottleneck.relu 객체 하나를 forward에서 몇 번 부르나:
   layer4[2].relu forward_hook 호출 횟수 = 3
 ```
 
-오류 메시지는 코드에서 260자로 잘랐다. torchvision `Bottleneck.forward`는 `out = self.bn3(out)` 다음에 `out += identity`를 실행한다. `bn3`에 full backward hook을 달면 `bn3`의 출력이 `BackwardHookFunction`이 만든 view가 되고, 바로 다음 `+=`가 그 view를 in-place로 바꾼다. stem의 `nn.ReLU(inplace=True)`는 hook이 감싼 입력 자체를 바꾸므로 같은 오류가 난다. `layer4` 전체에 단 hook은 문제가 없었다. `layer4`의 입력과 출력을 바꾸는 in-place 연산이 바깥에 없기 때문이다.
+오류 메시지는 코드에서 260자로 잘랐다. torchvision `Bottleneck.forward`는 `out = self.bn3(out)` 다음에 `out += identity`를 실행한다. `bn3`에 full backward hook을 달면 `bn3`의 출력이 `BackwardHookFunction`이 만든 view가 되고 바로 다음 `+=`가 그 view를 in-place로 바꾼다. stem의 `nn.ReLU(inplace=True)`는 hook이 감싼 입력 자체를 바꾸므로 같은 오류가 난다. `layer4` 전체에 단 hook은 문제가 없었다. `layer4`의 입력과 출력을 바꾸는 in-place 연산이 바깥에 없기 때문이다.
 
-해결은 두 가지이다. hook을 in-place 연산과 맞닿지 않은 모듈(블록 단위 `layer4`, `layer4[2]`)에 단다. 또는 forward hook 안에서 `output.register_hook`으로 텐서 hook을 건다. 텐서 hook은 그래프에 view를 끼워 넣지 않는다. 4장의 Grad-CAM은 두 번째 방식을 쓴다.
+해결 방법은 두 가지이다. hook을 in-place 연산과 맞닿지 않은 모듈(블록 단위 `layer4`, `layer4[2]`)에 달거나, forward hook 안에서 `output.register_hook`으로 텐서 hook을 건다. 텐서 hook은 그래프에 view를 끼워 넣지 않는다. 4장의 Grad-CAM은 두 번째 방식을 쓴다.
 
-마지막 출력도 함정 하나를 보여 준다. `Bottleneck`은 `self.relu` 모듈 하나를 forward에서 세 번 부른다. 이런 재사용 모듈에 hook을 달면 한 번의 forward에서 hook이 세 번 불린다. `self.activations = output` 식으로 저장하면 마지막 호출의 값만 남는다.
+마지막 출력에서도 함정이 하나 보인다. `Bottleneck`은 `self.relu` 모듈 하나를 forward에서 세 번 부른다. 이런 재사용 모듈에 hook을 달면 한 번의 forward에서 hook이 세 번 불린다. `self.activations = output` 식으로 저장하면 마지막 호출의 값만 남는다.
 
 ### 3.3 forward hook이 값을 반환하면 출력이 바뀐다
 
@@ -275,7 +275,7 @@ hs = [m.register_forward_hook(lambda m, a, o: o.float().std().item()) for m in m
 AttributeError: 'float' object has no attribute 'dim'
 ```
 
-6장 측정 스크립트를 처음 돌렸을 때 실제로 난 오류이다(앞부분 traceback은 줄였다). 람다가 `std().item()`의 `float`를 반환했고, `conv1`의 출력이 그 `float`로 바뀌어 `bn1`에 들어갔다. 이 경우는 오류가 나서 바로 알았다. 반환값이 우연히 텐서이면 모델 출력이 조용히 바뀐다. 기록용 hook은 `def`로 쓰고 아무것도 반환하지 않는다.
+6장 측정 스크립트를 처음 돌렸을 때 실제로 난 오류이다(앞부분 traceback은 줄였다). 람다가 `std().item()`의 `float`를 반환했고 `conv1`의 출력이 그 `float`로 바뀌어 `bn1`에 들어갔다. 이 경우는 오류가 나서 바로 알았지만 반환값이 우연히 텐서이면 모델 출력이 조용히 바뀐다. 기록용 hook은 `def`로 쓰고 아무것도 반환하지 않는다.
 
 ### 3.4 handle을 지우지 않거나 detach를 빠뜨린 메모리 누수
 
@@ -328,7 +328,7 @@ B remove=False: MB 3.1, 6.1, 9.7, 12.8, 15.8, 18.9, 22.0, 25.0, 28.1, 31.2 | 남
 B remove=True : MB 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 | 남은 hook 0
 ```
 
-`reset()`은 남은 hook을 지우고 `gc.collect()`와 `empty_cache()`를 부르는 함수이고, 결과 저장 코드와 함께 줄였다. 측정은 잠금 모드에서 한 번 실행했다. `memory_allocated`는 텐서가 차지한 바이트만 세므로 실행마다 흔들림이 거의 없다.
+`reset()`은 남은 hook을 지우고 `gc.collect()`와 `empty_cache()`를 부르는 함수인데, 결과 저장 코드와 함께 위 코드에서 생략했다. 측정은 다른 GPU 작업 없이 한 번 실행했다. `memory_allocated`는 텐서가 차지한 바이트만 세므로 실행마다 흔들림이 거의 없다.
 
 A에서 `detach`를 뺀 쪽은 forward 한 번에 약 654 MB씩 늘었다. `layer4` 출력 자체는 $$8 \times 2048 \times 7 \times 7 \times 4$$ 바이트, 약 3.1 MB이다. 나머지 약 651 MB는 이 출력의 `grad_fn`에서 이어지는 그래프가 저장한 activation이다. `detach()`한 쪽은 출력 크기인 3.1 MB씩만 늘었다. 저장한 특징으로 backward를 할 일이 없다면 `detach()`는 꼭 붙인다. 처음에는 A를 batch 16, 10회로 돌렸는데 13 GB를 넘겼다. 이 GPU의 12 GB를 넘는 할당은 OOM 대신 공유 메모리로 넘어가 측정이 왜곡되므로([단편화 글]({% post_url 2025-04-09-pytorch-cuda-memory-fragmentation %})) 상한을 걸고 batch 8, 5회로 줄였다.
 
@@ -358,7 +358,7 @@ no_grad 안에서: RuntimeError - cannot register a hook on a tensor that doesn'
 남은 hook: 0
 ```
 
-평가 루프가 `torch.no_grad()`나 `torch.inference_mode()`로 감싸져 있으면 Grad-CAM 호출만 그 밖으로 뺀다. 예외가 나도 hook이 남지 않도록 `with` 문으로 `remove()`를 보장한다. `GradCAM` 클래스는 다음 장에 있다.
+평가 루프를 `torch.no_grad()`나 `torch.inference_mode()`로 감쌌다면 Grad-CAM 호출만 그 밖으로 뺀다. 예외가 나도 hook이 남지 않도록 `with` 문으로 `remove()`를 보장한다. `GradCAM` 클래스는 다음 장에 있다.
 
 ## 4. Grad-CAM 구현
 
@@ -370,13 +370,13 @@ $$
 \alpha_k^c = \frac{1}{Z} \sum_{i}\sum_{j} \frac{\partial y^c}{\partial A^k_{ij}}, \qquad Z = h \cdot w
 $$
 
-이 가중치로 feature map을 더하고 ReLU를 씌운다.
+이 가중치를 곱해 feature map을 더하고 ReLU를 씌운다.
 
 $$
 L^c_{\text{Grad-CAM}} = \mathrm{ReLU}\left(\sum_k \alpha_k^c A^k\right)
 $$
 
-ReLU는 클래스 점수를 높이는 쪽으로 기여한 위치만 남긴다. 결과는 $$h \times w$$ 크기이므로 입력 크기로 보간해 겹쳐 그린다. 필요한 값은 $$A^k$$와 $$\partial y^c / \partial A^k$$ 두 개이고, 둘 다 `layer4`에 단 hook으로 꺼낼 수 있다.
+ReLU는 클래스 점수를 높이는 쪽으로 기여한 위치만 남긴다. 결과는 $$h \times w$$ 크기이므로 입력 크기로 보간해 겹쳐 그린다. 필요한 값은 $$A^k$$와 $$\partial y^c / \partial A^k$$ 두 개이고 둘 다 `layer4`에 단 hook으로 꺼낼 수 있다.
 
 ### 4.2 구현
 
@@ -425,9 +425,9 @@ class GradCAM:
         self.remove()
 ```
 
-forward hook 하나가 두 가지를 한다. activation은 `detach()`해서 저장하고, 같은 출력 텐서에 텐서 hook을 걸어 backward 때 gradient를 받는다. 배치의 각 샘플은 서로 독립이므로 점수를 `sum()`해 한 번만 backward해도 샘플별 gradient가 섞이지 않는다(BatchNorm이 eval 모드일 때). `score.backward()`는 모델 파라미터의 `.grad`도 채우므로 학습 루프 안에서 쓴다면 호출 전후 `zero_grad`가 필요하다.
+forward hook 하나가 두 가지 일을 한다. activation은 `detach()`해서 저장하고, 같은 출력 텐서에 텐서 hook을 걸어 backward 때 gradient를 받는다. 배치의 각 샘플은 서로 독립이므로 점수를 `sum()`해 한 번만 backward해도 샘플별 gradient가 섞이지 않는다(BatchNorm이 eval 모드일 때). `score.backward()`는 모델 파라미터의 `.grad`도 채우므로 학습 루프 안에서 쓴다면 호출 전후에 `zero_grad`를 불러야 한다.
 
-입력 이미지는 scikit-image에 들어 있는 사진이다. `chelsea`(고양이)와 `coffee`(커피잔)는 촬영자가 CC0으로 공개했고, `rocket`(DSCOVR 발사 사진)은 SpaceX가 퍼블릭 도메인으로 공개했다(`skimage/data/_fetchers.py`의 docstring). 고양이와 커피잔을 각각 가운데에서 정사각형으로 잘라 224×224로 줄이고, 가로로 붙여 224×448 입력 한 장을 만든다. 가중치는 torchvision 공식 URL의 `ResNet50_Weights.IMAGENET1K_V2`이다.
+입력 이미지는 scikit-image에 들어 있는 사진이다. `chelsea`(고양이)와 `coffee`(커피잔)는 촬영자가 CC0으로 공개했고, `rocket`(DSCOVR 발사 사진)은 SpaceX가 퍼블릭 도메인으로 공개했다(`skimage/data/_fetchers.py`의 docstring). 고양이와 커피잔을 각각 가운데에서 정사각형으로 잘라 224×224로 줄이고 가로로 붙여 224×448 입력 한 장을 만든다. 가중치는 torchvision 공식 URL의 `ResNet50_Weights.IMAGENET1K_V2`이다.
 
 ### 4.3 hook으로 꺼낸 값이 맞는지 확인
 
@@ -489,13 +489,13 @@ Tensor hook grad == autograd.grad: True max|diff|: 0.0
 full_backward_hook grad_output == Tensor hook grad: True
 ```
 
-`load_images`, `normalize`, `get_model`은 위에서 설명한 전처리와 모델 생성 함수이다. 두 물체를 붙인 입력에서 top-5에 espresso와 고양이 클래스가 함께 올라왔다. `IMAGENET1K_V2` 가중치는 확률이 낮게 나오는 편이어서 단독 고양이 사진도 top-1 확률이 0.373이다. torchvision 문서에 따르면 이 가중치는 V1과 다른 새 학습 레시피로 학습했고, 그 레시피에는 label smoothing이 들어 있다. 이 글에서는 확률이 아니라 logit의 gradient를 쓰므로 영향이 없다.
+`load_images`, `normalize`, `get_model`은 위에서 설명한 전처리와 모델 생성 함수이다. 두 물체를 붙인 입력에서 top-5에 espresso와 고양이 클래스가 함께 올라왔다. `IMAGENET1K_V2` 가중치는 확률이 낮게 나오는 편이어서 단독 고양이 사진도 top-1 확률이 0.373이다. torchvision 문서에 따르면 이 가중치는 V1과 다른 새 학습 레시피로 학습했고 그 레시피에는 label smoothing이 들어 있다. 이 글에서는 확률이 아니라 logit의 gradient를 쓰므로 영향이 없다.
 
 hook으로 꺼낸 gradient는 `torch.autograd.grad`로 직접 구한 값과 차이가 0.0이었다. `layer4`의 full backward hook이 받은 `grad_output[0]`도 같은 값이다. 1장의 그림대로 텐서 hook이 붙은 `output`과 full backward hook이 보는 출력은 같은 gradient를 받는다. 7×14 feature map은 입력 224×448을 stride 32로 줄인 크기이다.
 
 ### 4.4 클래스마다 다른 위치를 본다
 
-같은 입력에서 클래스만 바꿔 CAM을 만들고, 열지도 질량의 몇 %가 왼쪽 절반(고양이)에 있는지 센다.
+같은 입력에서 클래스만 바꿔 CAM을 만들고 열지도 질량의 몇 %가 왼쪽 절반(고양이)에 있는지 센다.
 
 ```python
 cls = {"Egyptian cat": 285, "tabby": 281, "espresso": 967, "cup": 968}
@@ -535,9 +535,9 @@ rocket top-1: 657 missile
 ```
 
 ![층별 Grad-CAM](/assets/img/posts/pytorch-hooks-grad-cam/gradcam-layers.webp)
-_그림 4. 같은 클래스(Egyptian cat)에 대해 hook을 단 층만 바꾼 결과와, rocket 사진의 top-1 클래스 Grad-CAM이다. 얕은 층일수록 해상도는 높지만 클래스를 구분하지 못한다. (출처: 직접 작성)_
+_그림 4. 같은 클래스(Egyptian cat)에서 hook을 단 층만 바꾼 결과와, rocket 사진의 top-1 클래스 Grad-CAM이다. 얕은 층일수록 해상도는 높지만 클래스를 구분하지 못한다. (출처: 직접 작성)_
 
-layer2의 CAM은 고양이 클래스인데도 커피잔 가장자리와 받침의 밝은 점에 값이 크다. layer3도 고양이 쪽에 모이지 않는다. layer4만 고양이 얼굴에 집중했다. 논문도 마지막 합성곱 층을 고른 이유로 높은 수준의 의미와 공간 정보의 균형을 든다. 얕은 층의 gradient 평균 $$\alpha_k^c$$는 클래스 정보가 아직 섞이지 않은 저수준 특징(밝기 경계 등)에 가중치를 주는 것으로 보인다. 오른쪽 아래 rocket 사진은 top-1 missile 클래스의 열지도가 발사대 탑이 아니라 로켓 몸체에 모였다.
+layer2의 CAM은 고양이 클래스인데도 커피잔 가장자리와 받침의 밝은 점에 값이 크다. layer3도 고양이 쪽에 모이지 않는다. layer4만 고양이 얼굴에 집중했다. 논문도 마지막 합성곱 층을 고른 이유로 높은 수준의 의미와 공간 정보의 균형을 든다. 얕은 층의 gradient 평균 $$\alpha_k^c$$는 클래스 정보가 아직 섞이지 않은 저수준 특징(밝기 경계 등)에 가중치를 주는 것으로 보인다. 오른쪽 아래 rocket 사진에서는 top-1 missile 클래스의 열지도가 발사대 탑이 아니라 로켓 몸체에 모였다.
 
 ## 5. 다른 활용: activation 통계와 feature 추출
 
@@ -610,11 +610,11 @@ FX 모델 타입: ResNet
 
 전역 hook은 ReLU를 49번 셌다. stem의 ReLU 1번과, Bottleneck 16개가 각자의 `relu` 모듈을 3번씩 부른 48번이다. 3.2절의 재사용 모듈 문제가 여기서도 보인다.
 
-`torchvision.models.feature_extraction.create_feature_extractor`는 hook 대신 `torch.fx`로 모델을 추적해 원하는 노드의 출력을 반환하는 새 `GraphModule`을 만든다(출력의 클래스 이름은 원래 모델 이름을 따른다). 결과는 hook으로 꺼낸 값과 `torch.equal`로 같았다. FX 방식은 모듈 경계가 아닌 연산(예: `Bottleneck` 안의 덧셈) 출력도 꺼낼 수 있고 hook 정리가 필요 없다. 대신 동적 제어 흐름이 있는 모델은 추적에 실패할 수 있다. hook은 어떤 모델에도 바로 붙지만, 모듈 경계의 값만 꺼낼 수 있다.
+`torchvision.models.feature_extraction.create_feature_extractor`는 hook 대신 `torch.fx`로 모델을 추적해 원하는 노드의 출력을 반환하는 새 `GraphModule`을 만든다(출력의 클래스 이름은 원래 모델 이름을 따른다). 결과를 `torch.equal`로 비교하니 hook으로 꺼낸 값과 같았다. FX 방식은 모듈 경계가 아닌 연산(예: `Bottleneck` 안의 덧셈) 출력도 꺼낼 수 있고 hook 정리가 필요 없다. 대신 동적 제어 흐름이 있는 모델은 추적에 실패할 수 있다. hook은 어떤 모델에도 바로 붙지만 모듈 경계의 값만 꺼낼 수 있다.
 
 ## 6. 측정: hook이 학습 step에 주는 비용
 
-hook 개수와 종류에 따라 forward+backward 한 번의 시간을 잰다. ResNet-50(FP32, NCHW, eval 모드)을 GPU에서 돌리고, `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=1.5)`의 중앙값을 쓴다. 워밍업 5회 뒤 다섯 설정을 차례로 도는 바퀴를 3번 반복해 바퀴별 중앙값의 중앙값을 적는다. 잠금 모드에서 다른 GPU 작업 없이 쟀다.
+hook 개수와 종류에 따라 forward+backward 한 번의 시간을 잰다. ResNet-50(FP32, NCHW, eval 모드)을 GPU에서 돌리고, `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=1.5)`의 중앙값을 쓴다. 워밍업 5회 뒤 다섯 설정을 차례로 도는 바퀴를 3번 반복해 바퀴별 중앙값의 중앙값을 적는다. 다른 GPU 작업 없이 쟀다.
 
 ```python
 log = []
@@ -660,16 +660,16 @@ sys:1: UserWarning: Full backward hook is firing when gradients are computed wit
 
 경고는 첫 `conv1`의 입력(이미지)이 gradient를 요구하지 않아서 나왔다. 2장에서 본 "출력 gradient 시점에 부르는" 규칙이다.
 
-GradCAM처럼 hook 한두 개는 두 크기 모두 차이가 바퀴별 최소~최대 범위 안이었다. 빈 forward hook은 151개를 달아도 1% 안쪽이다. full backward hook 53개는 작은 입력에서 31% 느려졌다. 모듈마다 `BackwardHookFunction` 노드가 입력·출력에 하나씩 끼어들고 파이썬 콜백이 backward마다 두 번 불리기 때문이다. 큰 입력에서는 GPU 연산 시간이 길어 이 CPU 쪽 비용이 GPU 실행 뒤에 숨었다. `std().item()` hook은 두 크기 모두 느려졌다. `.item()`이 GPU를 기다리게 만들어 커널 발사와 GPU 실행이 겹치지 못하기 때문이다([CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 큰 입력에서도 8.3 ms가 늘었다.
+GradCAM처럼 hook을 한두 개만 달면 두 크기 모두 차이가 바퀴별 최소~최대 범위 안이었다. 빈 forward hook은 151개를 달아도 1% 안쪽이다. full backward hook 53개는 작은 입력에서 31% 느려졌다. 모듈마다 `BackwardHookFunction` 노드가 입력·출력에 하나씩 끼어들고 파이썬 콜백이 backward마다 두 번 불리기 때문이다. 큰 입력에서는 GPU 연산 시간이 길어 이 CPU 쪽 비용이 GPU 실행에 가려졌다. `std().item()` hook은 두 크기 모두 느려졌다. `.item()`이 GPU를 기다리게 만들어 커널 발사와 GPU 실행이 겹치지 못하기 때문이다([CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 큰 입력에서도 8.3 ms가 늘었다.
 
-이 표는 GPU 1장·ResNet-50 한 모델의 결과이다. 모듈이 작고 많은 모델(예: 작은 Transformer 층을 수십 개 쌓은 모델)이나 CPU 학습에서는 hook 콜백의 파이썬 비용이 더 크게 보일 수 있다. 처음 한 바퀴만 잰 예비 측정에서는 같은 "hook 없음" 설정이 92.40 ms와 87.62 ms로 5% 흔들렸다. 그래서 바퀴를 반복해 범위를 함께 적었다.
+이 표는 GPU 1장·ResNet-50 한 모델의 결과이다. 모듈이 작고 많은 모델(예: 작은 Transformer 층을 수십 개 쌓은 모델)이나 CPU 학습에서는 hook 콜백의 파이썬 비용이 더 크게 보일 수 있다. 처음 한 바퀴만 잰 예비 측정에서는 같은 "hook 없음" 설정이 92.40 ms와 87.62 ms로 5% 차이가 났다. 그래서 바퀴를 반복해 범위를 함께 적었다.
 
 ## 7. 체크리스트
 
 - 모듈 입력·출력의 gradient가 필요하면 `register_full_backward_hook`을 쓴다. `register_backward_hook`은 모듈의 마지막 연산만 본다.
 - full backward hook을 단 모듈의 입력이나 출력을 바로 in-place로 바꾸는 코드(`ReLU(inplace=True)`, `out += identity`)가 있으면 오류가 난다. 블록 단위 모듈에 달거나, forward hook 안에서 `output.register_hook`을 쓴다.
 - hook에서 텐서를 저장할 때는 `detach()`한다. 그래프를 붙잡으면 forward마다 activation 전체(ResNet-50 batch 8에서 약 650 MB)가 남는다.
-- 모든 hook의 handle을 보관하고 `remove()`한다. `with` 문이나 `try/finally`로 예외에도 지워지게 한다. 모듈의 `_forward_hooks`·`_backward_hooks` 길이로 남은 hook을 확인할 수 있다.
+- 모든 hook의 handle을 보관하고 `remove()`한다. `with` 문이나 `try/finally`로 예외가 나도 지워지게 한다. 모듈의 `_forward_hooks`·`_backward_hooks` 길이로 남은 hook을 확인할 수 있다.
 - 기록용 forward hook은 `None`을 반환한다. 값을 반환하면 모듈 출력이 바뀐다.
 - 같은 모듈 객체를 forward에서 여러 번 부르면(torchvision `Bottleneck.relu`) hook도 여러 번 불린다. 덮어쓰는 저장은 마지막 값만 남는다.
 - `no_grad`·`inference_mode` 안에서는 텐서 hook을 걸 수 없고 backward hook도 불리지 않는다.
@@ -681,7 +681,7 @@ GradCAM처럼 hook 한두 개는 두 크기 모두 차이가 바퀴별 최소~�
 - 모듈 hook(`forward_pre`, `forward`, `full_backward_pre`, `full_backward`)과 텐서 hook(`register_hook`, `register_post_accumulate_grad_hook`)은 모델 코드를 고치지 않고 중간 값과 gradient를 꺼낸다. 실행 순서는 `Module._call_impl`과 autograd 그래프의 노드 순서가 정한다.
 - full backward hook은 `BackwardHookFunction` 항등 노드를 입력·출력에 끼워 구현된다. 그래서 정확한 `grad_input`을 주지만, 감싼 텐서의 in-place 수정을 막고 작은 입력에서는 backward 비용을 늘린다.
 - ResNet-50 `layer4`에 forward hook 하나와 텐서 hook 하나를 달아 Grad-CAM을 구현했다. hook으로 꺼낸 gradient는 `autograd.grad`와 정확히 같았고, 클래스에 따라 열지도의 94~95%와 1~7%가 고양이 쪽에 놓였다.
-- 누수는 detach 누락(그래프 전체 유지)과 handle 미제거(hook이 객체를 붙잡음) 두 경로로 생긴다.
+- 누수는 두 경로로 생긴다. detach를 빠뜨리면 그래프 전체가 남고, handle을 지우지 않으면 hook이 객체를 붙잡는다.
 
 다음 글은 [Gradient Checkpointing]({% post_url 2025-05-01-pytorch-gradient-checkpointing %})이다. 3.4절에서 본 "forward가 backward를 위해 붙잡는 activation"을 저장하지 않고 다시 계산해 메모리를 줄인다. 이 글의 hook과 같은 층위에서 동작하는 `saved_tensors_hooks`가 그 구현의 바탕이다.
 

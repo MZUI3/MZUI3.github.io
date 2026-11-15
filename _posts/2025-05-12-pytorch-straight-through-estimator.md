@@ -51,7 +51,7 @@ argmax requires_grad: False torch.int64
 argmax backward error: element 0 of tensors does not require grad and does not have a grad_fn
 ```
 
-`round`와 `sign`은 그래프에 연결은 된다(`RoundBackward0`). 다만 backward 공식이 0이다. PyTorch의 미분 공식 표 `tools/autograd/derivatives.yaml`에는 `round`, `sign`, `floor`, `ceil`의 기울기가 `zeros_like(grad)`로 적혀 있다. 계단 함수는 거의 모든 점에서 평평하고 계단 경계에서는 미분이 정의되지 않으므로 수학적으로 맞는 값이다. `argmax`는 정수 텐서를 돌려주므로 그래프에서 아예 끊긴다.
+`round`와 `sign`은 그래프에 연결되기는 하지만(`RoundBackward0`) backward 공식이 0이다. PyTorch의 미분 공식 표 `tools/autograd/derivatives.yaml`에는 `round`, `sign`, `floor`, `ceil`의 기울기가 `zeros_like(grad)`로 적혀 있다. 계단 함수는 거의 모든 점에서 평평하고 계단 경계에서는 미분이 정의되지 않으므로 수학적으로 맞는 값이다. `argmax`는 정수 텐서를 돌려주므로 그래프에서 아예 끊긴다.
 
 이 0이 학습을 어떻게 막는지 세 원소짜리 회귀로 본다. `round(w)`가 목표 정수에 맞도록 `w`를 학습한다.
 
@@ -71,24 +71,24 @@ step 1: loss=38.0 w=[0.4, -1.2, 2.9] grad=[0.0, 0.0, 0.0]
 step 2: loss=38.0 w=[0.4, -1.2, 2.9] grad=[0.0, 0.0, 0.0]
 ```
 
-loss가 38인데 기울기는 0이다. optimizer는 아무것도 하지 않는다. 실제 신경망에서는 증상이 덜 드러난다. 양자화하지 않은 마지막 층과 bias는 계속 학습되므로 loss가 내려가고, 그 앞의 양자화된 층만 초기값에 멈춘다. 5장의 MNIST 실험에서 STE 없이 4bit 반올림을 넣으면 첫 층 가중치 변화량이 정확히 0.0이고, 정확도는 랜덤 특징 위에서 마지막 층만 학습한 수준(89.81%)에 머문다.
+loss가 38인데 기울기는 0이다. optimizer는 아무것도 하지 않는다. 실제 신경망에서는 증상이 덜 드러난다. 양자화하지 않은 마지막 층과 bias는 계속 학습되므로 loss가 내려가고 그 앞의 양자화된 층만 초기값에 멈춘다. 5장의 MNIST 실험에서 STE 없이 4bit 반올림을 넣으면 첫 층 가중치 변화량이 정확히 0.0이고 정확도는 랜덤 특징 위에서 마지막 층만 학습한 수준(89.81%)에 머문다.
 
 ## 2. STE 아이디어: forward는 이산, backward는 항등
 
-Straight-Through Estimator(STE)는 forward에서는 이산 연산을 그대로 쓰고, backward에서는 그 연산을 다른 함수로 바꿔 미분한다. 가장 단순한 형태는 이산 연산을 항등 함수로 보고 기울기를 그대로 통과시키는 것이다.
+Straight-Through Estimator(STE)는 forward에서는 이산 연산을 그대로 쓰고 backward에서는 그 연산을 다른 함수로 바꿔 미분한다. 가장 단순한 형태는 이산 연산을 항등 함수로 보고 기울기를 그대로 통과시키는 것이다.
 
 $$y = \mathrm{round}(x), \qquad \frac{\partial \mathcal{L}}{\partial x} := \frac{\partial \mathcal{L}}{\partial y}$$
 
-이름은 Bengio, Léonard, Courville(2013)이 확률적 이진 뉴런의 기울기 추정법들을 비교하면서 붙였다. 논문은 이 방법을 Hinton의 강의에서 소개된 것으로 적고, 여러 추정법 가운데 STE가 실험에서 가장 좋았다고 보고한다. 이 추정량은 실제 기울기의 불편 추정량이 아니다. 계단 함수를 $$y = x$$로 근사했다고 가정하고 그 근사 함수의 기울기를 쓰는 것이다.
+이름은 Bengio, Léonard, Courville(2013)이 확률적 이진 뉴런의 기울기 추정법들을 비교하면서 붙였다. 논문은 이 방법이 Hinton의 강의에서 소개됐다고 적고, 여러 추정법 가운데 STE가 실험에서 가장 좋았다고 보고한다. 이 추정량은 실제 기울기의 불편 추정량이 아니다. 계단 함수를 $$y = x$$로 근사했다고 가정하고 그 근사 함수의 기울기를 쓴다.
 
-backward에 쓰는 대리 함수(surrogate)를 바꾸면 변형이 생긴다. 이진 신경망(BNN) 논문(Hubara et al., 2016)은 `sign`의 backward에 $$\mathbf{1}_{\lvert x \rvert \le 1}$$을 곱한다. 이것은 $$\mathrm{hardtanh}(x) = \mathrm{clip}(x, -1, 1)$$의 미분과 같다. 이 글은 이 형태를 clipped STE라고 부른다.
+backward에 쓰는 대리 함수(surrogate)를 바꾸면 변형이 생긴다. 이진 신경망(BNN) 논문(Hubara et al., 2016)은 `sign`의 backward에 $$\mathbf{1}_{\lvert x \rvert \le 1}$$을 곱한다. 이 값은 $$\mathrm{hardtanh}(x) = \mathrm{clip}(x, -1, 1)$$의 미분과 같다. 이 글에서는 이 형태를 clipped STE라고 부른다.
 
 $$\frac{\partial \mathcal{L}}{\partial x} := \frac{\partial \mathcal{L}}{\partial y} \cdot \mathbf{1}_{\lvert x \rvert \le 1}$$
 
 ![STE의 forward와 backward](/assets/img/posts/pytorch-straight-through-estimator/ste-forward-backward.webp)
 _그림 1. 왼쪽: round의 forward는 계단이고 STE는 이를 y = x로 보고 미분한다. 가운데: 실제 미분은 0이고, identity STE는 1, clipped STE는 \|x\|≤1에서만 1이다. 오른쪽: sign의 clipped STE는 hardtanh를 대리 함수로 쓴 것과 같다. (출처: 직접 작성)_
 
-clipped STE가 필요한 이유는 입력이 이미 포화된 경우이다. $$x = 3$$이든 $$x = 30$$이든 `sign`의 출력은 1이다. identity STE는 이 입력에도 기울기를 계속 보내므로 $$x$$가 커지는 쪽으로 밀려도 출력은 바뀌지 않는다. clipped STE는 이런 원소의 기울기를 끊는다. 5장에서 이 차이가 활성값까지 이진화한 BNN에서 3.5%p로 나타난다.
+clipped STE는 입력이 이미 포화된 경우에 필요하다. $$x = 3$$이든 $$x = 30$$이든 `sign`의 출력은 1이다. identity STE는 이 입력에도 기울기를 계속 보내므로 $$x$$가 커지는 쪽으로 밀려도 출력은 바뀌지 않는다. clipped STE는 이런 원소의 기울기를 끊는다. 활성값까지 이진화한 5장의 BNN에서는 이 차이가 3.5%p로 나타난다.
 
 ## 3. 구현 두 가지
 
@@ -105,7 +105,7 @@ forward 값은 $$x + (\mathrm{round}(x) - x) = \mathrm{round}(x)$$이다. backwa
 
 ### 3.2 autograd.Function
 
-backward를 직접 적으면 clipped STE처럼 입력에 따라 기울기를 바꾸는 규칙을 쉽게 넣는다. `torch.autograd.Function`의 구조와 `ctx.save_for_backward`는 [17번 글]({% post_url 2025-04-24-pytorch-custom-autograd-function %})이 다룬다.
+backward를 직접 적으면 clipped STE처럼 입력에 따라 기울기를 바꾸는 규칙을 쉽게 넣을 수 있다. `torch.autograd.Function`의 구조와 `ctx.save_for_backward`는 [17번 글]({% post_url 2025-04-24-pytorch-custom-autograd-function %})에서 다룬다.
 
 ```python
 class RoundSTE(torch.autograd.Function):
@@ -197,7 +197,7 @@ torch.bfloat16  scale=    100: mismatch       0 / 1000000  max|diff|=0
 torch.bfloat16  scale=  10000: mismatch       0 / 1000000  max|diff|=0
 ```
 
-세 dtype 모두 차이가 없었다. $$x$$와 $$\mathrm{round}(x)$$는 차이가 0.5 이하라서 뺄셈이 정확하게 표현되고, 다시 더하면 원래 표현 가능한 값인 $$\mathrm{round}(x)$$로 돌아오는 것으로 보인다. 이 글이 확인한 범위는 이 표의 dtype과 크기이다.
+세 dtype 모두 차이가 없었다. $$x$$와 $$\mathrm{round}(x)$$는 차이가 0.5 이하라서 뺄셈이 정확하게 표현되고, 다시 더하면 원래 표현 가능한 값인 $$\mathrm{round}(x)$$로 돌아오는 것으로 보인다. 이 글에서 확인한 범위는 이 표의 dtype과 크기이다.
 
 ### 3.4 PyTorch 내장 fake quantization
 
@@ -218,11 +218,11 @@ grad: tensor([0., 1., 1., 1., 0.])
 grad_fn: FakeQuantizePerTensorAffineCachemaskBackward0
 ```
 
-표현 범위는 $$[-4 \times 0.5,\ 3 \times 0.5] = [-2, 1.5]$$이다. 범위를 넘은 -3.0과 2.5는 잘리고 기울기도 0이다. grad_fn 이름의 `Cachemask`는 forward에서 이 범위 마스크를 저장해 두었다가 backward에 쓴다는 뜻이다. 이 형태는 round에 identity STE를 쓰고 clamp에는 원래 미분을 쓴 것과 같다. 아래 5장의 구현도 `clamp` 뒤에 `round_ste`를 붙여 같은 규칙을 만든다. PTQ·QAT 워크플로 전체는 [49번 글]({% post_url 2026-11-12-pytorch-quantization-ptq-qat %})이 다룬다.
+표현 범위는 $$[-4 \times 0.5,\ 3 \times 0.5] = [-2, 1.5]$$이다. 범위를 넘은 -3.0과 2.5는 잘리고 기울기도 0이다. grad_fn 이름의 `Cachemask`는 forward에서 이 범위 마스크를 저장해 두었다가 backward에 쓴다는 뜻이다. 이 형태는 round에 identity STE를 쓰고 clamp에는 원래 미분을 쓴 것과 같다. 아래 5장의 구현도 `clamp` 뒤에 `round_ste`를 붙여 같은 규칙을 만든다. PTQ·QAT 워크플로 전체는 [49번 글]({% post_url 2026-11-12-pytorch-quantization-ptq-qat %})에서 다룬다.
 
 ## 4. 이산 샘플링: Gumbel-softmax와 비교
 
-`argmax`로 범주 하나를 고르는 경우에도 같은 생각을 쓴다. forward는 one-hot, backward는 softmax의 기울기를 쓰면 된다. 여기에 확률적 샘플링을 더한 것이 Gumbel-softmax(Jang et al., 2017; Maddison et al., 2017의 Concrete 분포)이다. logits에 Gumbel 잡음을 더한 뒤 argmax를 취하면 정확히 $$\mathrm{softmax}(\text{logits})$$ 분포의 표본이 나온다. `hard=True`는 이 argmax를 one-hot으로 내보내고 backward에는 온도 $$\tau$$의 softmax를 쓴다. 이것을 straight-through Gumbel-softmax라고 부른다.
+`argmax`로 범주 하나를 고르는 경우에도 같은 생각을 쓴다. forward에는 one-hot을, backward에는 softmax의 기울기를 쓰면 된다. 여기에 확률적 샘플링을 더한 것이 Gumbel-softmax(Jang et al., 2017; Maddison et al., 2017의 Concrete 분포)이다. logits에 Gumbel 잡음을 더한 뒤 argmax를 취하면 정확히 $$\mathrm{softmax}(\text{logits})$$ 분포의 표본이 나온다. `hard=True`는 이 argmax를 one-hot으로 내보내고 backward에는 온도 $$\tau$$의 softmax를 쓴다. 이 방식을 straight-through Gumbel-softmax라고 부른다.
 
 ```python
 import torch.nn.functional as F
@@ -288,7 +288,7 @@ gumbel-ST        argmax=2  softmax=[0.0, 0.0, 0.999, 0.0]
 ### 5.1 실험 설정
 
 - 데이터: MNIST(LeCun et al.), `torchvision.datasets.MNIST`로 받았다. 학습 60,000장 전체를 GPU에 올려 두고 배치를 인덱싱한다.
-- 모델: 784-512-512-10 MLP. 은닉층 두 개의 가중치만 양자화하고 마지막 층과 bias, 활성값은 FP32로 둔다(마지막 층을 남기는 것은 BNN·QAT 논문의 일반적 관례이다). BNN 설정만 활성값도 `sign`으로 이진화하고, 그 앞에 `BatchNorm1d`를 넣는다.
+- 모델: 784-512-512-10 MLP. 은닉층 두 개의 가중치만 양자화하고 마지막 층과 bias, 활성값은 FP32로 둔다(마지막 층을 남기는 것은 BNN·QAT 논문의 일반적인 관례이다). BNN 설정에서만 활성값도 `sign`으로 이진화하고 그 앞에 `BatchNorm1d`를 넣는다.
 - 학습: Adam lr 1e-3, cosine schedule, batch 256, 5 epoch, seed 0·1·2. 표는 평균 ± 표준편차이다.
 - 양자화: per-tensor 대칭 양자화이다. $$b$$ bit의 정수 범위를 $$[-Q_P, Q_P]$$, $$Q_P = 2^{b-1}-1$$로 둔다. 그래서 4bit는 15단계, 2bit는 {-1, 0, 1}의 3단계(ternary)이다. 1bit는 XNOR-Net(Rastegari et al., 2016)처럼 $$\mathrm{sign}(w) \cdot \mathrm{mean}\lvert w \rvert$$이다.
 
@@ -391,9 +391,9 @@ _그림 2. 막대는 STE로 학습한 QAT 정확도이고, 빨간 선은 같은 
 
 결과에서 읽을 점은 네 가지이다.
 
-첫째, 4bit에서는 MNIST MLP 정도면 PTQ도 FP32와 거의 같다(98.25%). STE가 필요한 쪽은 비트 수가 더 낮을 때이다. 같은 4bit라도 STE를 빼면 89.81%로 떨어진다. 첫 층 가중치 변화량이 0.0이므로 양자화된 두 층은 초기값에 고정되고 마지막 층만 학습된 결과이다.
+첫째, 4bit에서는 MNIST MLP 정도면 PTQ도 FP32와 거의 같다(98.25%). STE가 필요한 것은 비트 수가 더 낮을 때이다. 같은 4bit라도 STE를 빼면 89.81%로 떨어진다. 첫 층 가중치 변화량이 0.0이므로 양자화된 두 층은 초기값에 고정되고 마지막 층만 학습된 결과이다.
 
-둘째, 2bit에서는 스케일 선택이 결과를 가른다. max-abs 스케일로 PTQ를 하면 26.91%이다. 학습된 FP32 첫 층은 $$\max\lvert w \rvert = 0.1939$$, $$\mathrm{mean}\lvert w \rvert = 0.0219$$이고, ternary에서 0이 아닌 값이 되려면 $$\lvert w \rvert > 0.5\max\lvert w \rvert$$여야 한다. 이 조건을 넘는 원소는 0.23%뿐이다(`e6_overhead.py`).
+둘째, 2bit에서는 스케일 선택이 결과를 가른다. max-abs 스케일로 PTQ를 하면 26.91%이다. 학습된 FP32 첫 층은 $$\max\lvert w \rvert = 0.1939$$, $$\mathrm{mean}\lvert w \rvert = 0.0219$$이다. ternary에서 0이 아닌 값이 되려면 $$\lvert w \rvert > 0.5\max\lvert w \rvert$$여야 하는데, 이 조건을 만족하는 원소는 0.23%뿐이다(`e6_overhead.py`).
 
 ```text
 2bit ste: zero fraction of layer0 weights = 0.997, levels=3
@@ -419,11 +419,11 @@ clipped [94.87, 96.27, 96.84, 97.05, 96.86] [0.319, 0.323, 0.329, 0.333, 0.34]
 ![BNN 학습 곡선](/assets/img/posts/pytorch-straight-through-estimator/bnn-curves.webp)
 _그림 3. 왼쪽: 활성값까지 이진화한 BNN의 epoch별 정확도이다. 오른쪽: 첫 sign 입력 중 \|x\|>1인 비율로, clipped STE가 기울기를 0으로 만드는 원소의 몫이다. (출처: 직접 작성)_
 
-활성값의 약 31~34%가 포화 구간에 있다. identity STE는 이 원소에도 기울기를 보낸다. 그런데 이 원소는 값을 조금 바꿔도 `sign` 출력이 바뀌지 않으므로, 보낸 기울기는 loss를 바꾸지 못하는 방향의 신호이다. clipped STE는 이 신호를 끊고 경계 근처($$\lvert x \rvert \le 1$$) 원소의 기울기만 남긴다. 이 해석은 Hubara et al.(2016)이 clipped STE를 제안한 근거와 같은 방향이다. 다만 이 실험은 결과 차이를 보인 것이고, 원인을 따로 분리해 검증하지는 않았다.
+활성값의 약 31~34%가 포화 구간에 있다. identity STE는 이 원소에도 기울기를 보낸다. 그런데 이 원소는 값을 조금 바꿔도 `sign` 출력이 바뀌지 않으므로, 보낸 기울기는 loss를 바꾸지 못하는 방향의 신호이다. clipped STE는 이 신호를 끊고 경계 근처($$\lvert x \rvert \le 1$$) 원소의 기울기만 남긴다. 이 해석은 Hubara et al.(2016)이 clipped STE를 제안한 근거와 같은 방향이다. 다만 이 실험은 결과 차이를 보였을 뿐 원인을 따로 분리해 검증하지는 않았다.
 
 ## 6. 측정: fake quantization의 학습 비용
 
-fake quantization은 FP32 연산 위에 양자화·역양자화를 더하므로 학습은 오히려 느려진다. 은닉층을 2048로 키우고 batch 1024로 학습 step 하나(forward + backward + Adam)의 시간을 쟀다. 워밍업 20 step 뒤 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`의 중앙값이고, 최대 메모리는 `torch.cuda.max_memory_allocated`이다. 다른 세션과 GPU를 나눠 쓰므로 실험실 잠금을 잡고 쟀다.
+fake quantization은 FP32 연산 위에 양자화·역양자화를 더하므로 학습은 오히려 느려진다. 은닉층을 2048로 키우고 batch 1024로 학습 step 하나(forward + backward + Adam)의 시간을 쟀다. 측정값은 워밍업 20 step 뒤 `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`의 중앙값이고, 최대 메모리는 `torch.cuda.max_memory_allocated`이다. 다른 GPU 작업이 없는 상태에서 쟀다.
 
 ```text
 FP32       median  6.449 ms  (IQR 0.047 ms, n=31)  peak  360.2 MiB
@@ -441,13 +441,13 @@ BNN W+A    median  8.594 ms  (IQR 0.069 ms, n=24)  peak  392.6 MiB
 | 1bit 가중치 | 7.797 ms | 1.21× | 376.2 MiB |
 | BNN 가중치+활성값 | 8.594 ms | 1.33× | 392.6 MiB |
 
-추가 비용은 원소별 연산(나눗셈, clamp, round, 곱셈)과 그 backward에서 나온다. 4bit STE는 `w / s`, `clamp`, `round`, `* s`가 모두 가중치 크기의 임시 텐서를 만들고, `clamp`와 나눗셈은 backward를 위해 입력을 저장한다. LSQ는 여기에 스케일의 기울기 계산(가중치 전체에 대한 합)이 더해진다. 이 모델에서는 행렬곱이 작아서 원소별 연산의 몫이 크게 보인다. 큰 모델에서는 이 비율이 줄어들 것으로 예상하지만 이 글에서 재지는 않았다. 정수 연산으로 실제 속도 이득을 얻으려면 학습이 끝난 뒤 양자화 커널로 변환해야 하고, 이 과정은 [49번 글]({% post_url 2026-11-12-pytorch-quantization-ptq-qat %})이 다룬다.
+추가 비용은 원소별 연산(나눗셈, clamp, round, 곱셈)과 그 backward에서 나온다. 4bit STE는 `w / s`, `clamp`, `round`, `* s`가 모두 가중치 크기의 임시 텐서를 만들고, `clamp`와 나눗셈은 backward를 위해 입력을 저장한다. LSQ는 여기에 스케일의 기울기 계산(가중치 전체에 대한 합)이 더해진다. 이 모델에서는 행렬곱이 작아서 원소별 연산의 몫이 크게 보인다. 큰 모델에서는 이 비율이 줄어들 것으로 예상하지만 이 글에서 재지는 않았다. 정수 연산으로 실제 속도 이득을 얻으려면 학습이 끝난 뒤 양자화 커널로 변환해야 한다. 이 과정은 [49번 글]({% post_url 2026-11-12-pytorch-quantization-ptq-qat %})에서 다룬다.
 
 ## 7. 한계와 체크리스트
 
 ### 7.1 기울기 불일치(gradient mismatch)
 
-STE의 기울기는 실제 loss의 기울기가 아니다. forward는 $$\mathrm{round}(x)$$를 계산하는데 backward는 $$x$$의 기울기를 쓰므로 두 함수가 다르다. Yin et al.(2019)은 활성값 양자화 신경망에서 STE 방향이 언제 "거친 기울기(coarse gradient)"로서 loss를 줄이는 하강 방향이 되는지 분석했다. 이 논문은 대리 함수에 따라 결과가 달라서, identity STE는 일부 설정에서 학습을 불안정하게 만들고 clipped ReLU 같은 대리 함수가 더 낫다고 보고한다. 5.3의 BNN 결과도 같은 방향이다.
+STE의 기울기는 실제 loss의 기울기가 아니다. forward는 $$\mathrm{round}(x)$$를 계산하는데 backward는 $$x$$의 기울기를 쓰므로 두 함수가 다르다. Yin et al.(2019)은 활성값 양자화 신경망에서 STE 방향이 언제 "거친 기울기(coarse gradient)"로서 loss를 줄이는 하강 방향이 되는지 분석했다. 이 논문은 대리 함수에 따라 결과가 다르다고 보고한다. identity STE는 일부 설정에서 학습을 불안정하게 만들고 clipped ReLU 같은 대리 함수가 더 낫다는 것이다. 5.3의 BNN 결과도 같은 방향이다.
 
 3.2의 회귀 실험에서 마지막 `w`가 [2.6, 0.6, -1.5]처럼 반올림 경계 근처에 멈춘 것도 이 불일치에서 나온다. `round(w)`가 목표에 맞는 순간 loss와 기울기가 0이 되므로, 잠재 값을 경계에서 멀리 떨어뜨리는 신호가 없다. 실제 QAT에서는 이런 잠재 가중치가 경계를 넘나들며 양자화 값이 매 step 진동할 수 있다. 이 글의 실험으로 진동을 재지는 않았다.
 
@@ -463,7 +463,7 @@ STE의 기울기는 실제 loss의 기울기가 아니다. forward는 $$\mathrm{
 
 ## 8. 정리
 
-`round`, `sign`, `argmax`의 기울기는 0이거나 정의되지 않는다. 그래서 이 연산 앞의 파라미터는 일반 autograd로는 학습되지 않는다. STE는 forward에 이산 연산을 그대로 두고 backward에 항등이나 hardtanh 같은 대리 함수의 기울기를 넣는다. PyTorch에서는 `x + (q(x) - x).detach()` 한 줄이나 `autograd.Function`으로 구현한다. 내장 `fake_quantize_per_tensor_affine`과 `F.gumbel_softmax(hard=True)`도 같은 원리이다.
+`round`, `sign`, `argmax`의 기울기는 0이거나 정의되지 않아서 이 연산 앞의 파라미터는 일반 autograd로는 학습되지 않는다. STE는 forward에 이산 연산을 그대로 두고 backward에 항등이나 hardtanh 같은 대리 함수의 기울기를 넣는다. PyTorch에서는 `x + (q(x) - x).detach()` 한 줄이나 `autograd.Function`으로 구현한다. 내장 `fake_quantize_per_tensor_affine`과 `F.gumbel_softmax(hard=True)`도 같은 원리이다.
 
 MNIST MLP 실험에서 STE를 쓴 QAT는 4bit에서 FP32와 같은 98.26%를 냈고, ternary 2bit에서 LSQ와 함께 98.15%를 냈다. STE를 빼면 4bit도 89.81%로 떨어졌다. 활성값까지 이진화한 BNN에서는 clipped STE가 identity STE보다 3.5%p 높았다. STE의 기울기는 근사이므로 스케일 선택, 대리 함수, 포화 구간 처리가 결과를 좌우한다.
 
