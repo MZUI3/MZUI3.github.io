@@ -18,7 +18,7 @@ math: true
 
 ### Posit 복습
 
-$$n$$bit posit은 sign, regime, exponent, fraction으로 구성된다.
+$$n$$bit posit은 sign, regime, exponent, fraction으로 구성되며, 음수는 2의 보수를 취한 뒤 읽는다.
 
 - **Regime**: 같은 비트가 연속되다가 반대 비트에서 끝난다. 첫 비트가 0이고 $$M$$개 연속이면 $$k = -M$$, 1이면 $$k = M - 1$$이다.
 - **Exponent**: $$es$$bit, bias 없는 2의 거듭제곱. $$\text{useed} = 2^{2^{es}}$$
