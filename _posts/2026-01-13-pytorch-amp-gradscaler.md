@@ -13,13 +13,13 @@ mermaid: true
 > - **다루는 API**: `torch.autocast`, `torch.amp.GradScaler`, `GradScaler.unscale_`, `torch.get_autocast_dtype`, `torch._amp_foreach_non_finite_check_and_unscale_`, `torch._amp_update_scale_`
 {: .prompt-tip }
 
-> AMP 예제 코드는 네 줄이면 된다. `with torch.autocast(...)`로 forward를 감싸고 `scaler.scale(loss).backward()`, `scaler.step(opt)`, `scaler.update()`를 부른다. 그런데 학습 후반에 FP16 학습만 loss가 더 내려가지 않거나, gradient clipping을 넣었더니 학습이 거의 멈추거나, 로그에 scale이 2^40에서 2^18까지 떨어지는 장면을 만나면 이 네 줄이 무엇을 하는지 알아야 원인을 찾을 수 있다. 이 글은 autocast가 연산마다 dtype을 고르는 규칙과 GradScaler가 loss에 큰 수를 곱했다 나누는 이유를 PyTorch 소스와 실측으로 따라간다. 실험은 Windows 11, PyTorch 2.11.0(CUDA 12.8), RTX 3060 12GB에서 했고, 코드는 실험 폴더의 `exp1_policy.py`~`exp8_check.py`이다.
+> AMP 예제 코드는 네 줄이면 된다. `with torch.autocast(...)`로 forward를 감싸고 `scaler.scale(loss).backward()`, `scaler.step(opt)`, `scaler.update()`를 부른다. 그런데 학습 후반에 FP16 학습만 loss가 더 내려가지 않거나, gradient clipping을 넣었더니 학습이 거의 멈추거나, 로그에서 scale이 2^40에서 2^18까지 떨어질 때가 있다. 이럴 때 원인을 찾으려면 이 네 줄이 무엇을 하는지 알아야 한다. 이 글은 autocast가 연산마다 dtype을 고르는 규칙과 GradScaler가 loss에 큰 수를 곱했다 나누는 이유를 PyTorch 소스와 실측으로 따라간다. 실험은 Windows 11, PyTorch 2.11.0(CUDA 12.8), RTX 3060 12GB에서 했다. 코드는 실험 폴더의 `exp1_policy.py`~`exp8_check.py`이다.
 
 ## 1. AMP가 푸는 문제
 
-혼합 정밀도 학습(mixed precision training)은 계산 대부분을 16비트로 하고, 정밀도가 필요한 부분만 32비트로 남기는 방법이다. Micikevicius et al.(2018)의 원 논문은 세 가지 기법을 묶었다. FP32 가중치 사본(master weights)을 두고, loss scaling으로 작은 gradient를 살리고, 누적 연산은 FP32로 한다. PyTorch의 AMP(Automatic Mixed Precision)는 이것을 두 부품으로 나눈다.
+혼합 정밀도 학습(mixed precision training)은 계산 대부분을 16비트로 하고 정밀도가 필요한 부분만 32비트로 남기는 방법이다. Micikevicius et al.(2018)의 원 논문은 세 가지 기법을 묶었다. FP32 가중치 사본(master weights)을 두고, loss scaling으로 작은 gradient를 살리고, 누적 연산은 FP32로 한다. PyTorch의 AMP(Automatic Mixed Precision)는 이것을 두 부품으로 나눈다.
 
-- **autocast**: forward 구간에서 연산별로 입력 dtype을 바꾼다. 파라미터는 FP32로 두고, 행렬곱 직전에 FP16 사본을 만들어 쓴다. 이 때문에 master weights를 따로 둘 필요가 없다.
+- **autocast**: forward 구간에서 연산별로 입력 dtype을 바꾼다. 파라미터는 FP32로 두고 행렬곱 직전에 FP16 사본을 만들어 쓴다. 이 때문에 master weights를 따로 둘 필요가 없다.
 - **GradScaler**: loss에 scale $$S$$를 곱해 backward를 하고, optimizer step 전에 gradient를 $$S$$로 나눈다. inf·nan이 나오면 그 step을 건너뛰고 $$S$$를 줄인다.
 
 FP16·BF16·FP32의 표현 범위는 이렇다(`torch.finfo`로 출력했다, `exp7_misc.py`).
@@ -39,7 +39,7 @@ torch.float32   max 3.4028e+38  min normal 1.1755e-38  min subnormal 1.4013e-45 
 FP32 [1e-8, 70000] → fp16: [0.0, inf] → bf16: [1.0011717677116394e-08, 70144.0]
 ```
 
-FP16은 65504보다 크면 inf가 되고, $$2^{-24} \approx 5.96 \times 10^{-8}$$보다 작으면 0이 된다. $$2^{-14}$$에서 $$2^{-24}$$ 사이는 subnormal이라 유효 숫자가 줄어든다. BF16은 FP32와 같은 지수 비트 8개를 쓰므로 범위는 FP32와 거의 같고, 대신 가수가 7비트라 eps가 FP16보다 8배 크다. 이 차이가 6장에서 BF16에 scaler가 필요 없는 이유가 된다. 형식 자체의 비교는 [FP16 vs BF16 vs FP8]({% post_url 2026-01-19-fp16-bf16-fp8-precision %})에서 따로 다룬다.
+FP16은 65504보다 크면 inf가 되고, $$2^{-24} \approx 5.96 \times 10^{-8}$$보다 작으면 0이 된다. $$2^{-14}$$에서 $$2^{-24}$$ 사이는 subnormal이라 유효 숫자가 줄어든다. BF16은 FP32와 같은 지수 비트 8개를 쓰므로 범위는 FP32와 거의 같다. 대신 가수가 7비트라 eps가 FP16보다 8배 크다. BF16에 scaler가 필요 없는 것은 이렇게 FP16보다 범위가 훨씬 넓기 때문이다(6장). 형식 자체의 비교는 [FP16 vs BF16 vs FP8]({% post_url 2026-01-19-fp16-bf16-fp8-precision %})에서 따로 다룬다.
 
 ## 2. autocast 정책: 연산마다 dtype을 고르는 규칙
 
@@ -112,7 +112,7 @@ enum class CastPolicy : uint8_t {
 };
 ```
 
-주석은 원문을 줄이고 일부를 한국어로 옮겼다. 각 정책에 속하는 연산은 같은 헤더의 매크로 `AT_FORALL_LOWER_PRECISION_FP`, `AT_FORALL_FP32`, `AT_FORALL_FP32_SET_OPT_DTYPE`, `AT_FORALL_DIFFERENT_REDISPATCH_SIGNATURE`, `AT_FORALL_PROMOTE`에 있고, `autocast_mode.cpp`의 `TORCH_LIBRARY_IMPL(aten, Autocast, m)` 블록이 이 매크로로 CUDA용 커널을 등록한다. v2.11.0 헤더에서 뽑은 목록은 다음과 같다.
+주석은 원문을 줄이고 일부를 한국어로 옮겼다. 각 정책에 속하는 연산은 같은 헤더의 매크로 `AT_FORALL_LOWER_PRECISION_FP`, `AT_FORALL_FP32`, `AT_FORALL_FP32_SET_OPT_DTYPE`, `AT_FORALL_DIFFERENT_REDISPATCH_SIGNATURE`, `AT_FORALL_PROMOTE`에 있다. `autocast_mode.cpp`의 `TORCH_LIBRARY_IMPL(aten, Autocast, m)` 블록이 이 매크로로 CUDA용 커널을 등록한다. v2.11.0 헤더에서 뽑은 목록은 다음과 같다.
 
 | 정책 | 대표 연산 (v2.11.0 `autocast_mode.h`) |
 |---|---|
@@ -121,7 +121,7 @@ enum class CastPolicy : uint8_t {
 | `fp32_set_opt_dtype` | `softmax`, `log_softmax`, `cumsum`, `cumprod`, `prod`, `sum`, `linalg_vector_norm` |
 | `promote` | `addcdiv`, `addcmul`, `atan2`, `bilinear`, `cross`, `dot`, `grid_sampler`, `index_put`, `tensordot`, `scatter_add`, `cat`, `stack` |
 
-`cat`·`stack`은 매크로가 아니라 `ADD_NS`로 따로 등록되어 있다. 공식 문서 AMP 페이지에도 같은 분류의 연산 목록이 있다. 한 가지 예외가 있다. `binary_cross_entropy`는 정책 대신 오류를 내는 커널(`binary_cross_entropy_banned`)이 등록되어 있다.
+`cat`·`stack`은 매크로가 아니라 `ADD_NS`로 따로 등록되어 있다. 공식 문서 AMP 페이지에도 같은 분류의 연산 목록이 있다. 다만 `binary_cross_entropy`는 예외로, 정책 대신 오류를 내는 커널(`binary_cross_entropy_banned`)이 등록되어 있다.
 
 ```python
 # exp7_misc.py
@@ -138,7 +138,7 @@ RuntimeError: torch.nn.functional.binary_cross_entropy and torch.nn.BCELoss are 
 binary_cross_entropy_with_logits dtype: torch.float32
 ```
 
-FP16 sigmoid 출력은 1에 가까운 값에서 $$\log(1-p)$$를 정확히 계산하지 못한다. 그래서 sigmoid와 log를 합친 `binary_cross_entropy_with_logits`를 FP32 정책으로 쓰게 막아 둔 것이다.
+FP16 sigmoid 출력은 1에 가까운 값에서 $$\log(1-p)$$를 정확히 계산하지 못한다. 그래서 오류로 막아 두고, sigmoid와 log를 합친 `binary_cross_entropy_with_logits`를 FP32 정책으로 쓰게 했다.
 
 ## 3. autocast의 내부: dispatcher 키와 캐스트 캐시
 
@@ -179,7 +179,7 @@ with torch.autocast("cuda", dtype=torch.float16):
 is_autocast_enabled('cuda') = True  dtype = torch.float16
 ```
 
-CUDA 텐서는 원래 `AutocastCUDA` 키를 갖고 있다. 평소에는 TLS exclude 집합이 이 키를 가려서 dispatcher가 건너뛴다. autocast 구간에 들어가면 가림이 풀리고, dispatcher는 Autograd 키보다 앞에 있는 `AutocastCUDA` 커널을 먼저 부른다. 연산마다 등록된 커널은 `_dispatch_dump_table`로 볼 수 있다.
+CUDA 텐서에는 원래 `AutocastCUDA` 키가 있다. 평소에는 TLS exclude 집합이 이 키를 가려서 dispatcher가 건너뛴다. autocast 구간에 들어가면 가림이 풀리고, dispatcher는 Autograd 키보다 앞에 있는 `AutocastCUDA` 커널을 먼저 부른다. 연산마다 등록된 커널은 `_dispatch_dump_table`로 볼 수 있다.
 
 ```python
 for line in torch._C._dispatch_dump_table("aten::mm").splitlines():
@@ -235,7 +235,7 @@ bool can_try_cache = (to_type == get_lower_precision_fp_from_device_type(device_
                      !c10::InferenceMode::is_enabled());
 ```
 
-FP32이고, `requires_grad=True`이고, leaf이고, view가 아닌 텐서이다. 사실상 모델 파라미터만 해당한다. 캐시 키는 `TensorImpl*`이고, 가장 바깥 autocast를 나갈 때 `__exit__`의 `autocast_decrement_nesting() == 0` 분기에서 `clear_autocast_cache()`로 비운다. Profiler로 `aten::_to_copy` 호출 수를 세면 캐시가 보인다.
+캐시 대상은 FP32이고, `requires_grad=True`이고, leaf이고, view가 아닌 텐서이다. 사실상 모델 파라미터만 해당한다. 캐시 키는 `TensorImpl*`이다. 캐시는 가장 바깥 autocast를 나갈 때 `__exit__`의 `autocast_decrement_nesting() == 0` 분기에서 `clear_autocast_cache()`로 비운다. Profiler로 `aten::_to_copy` 호출 수를 세면 캐시가 동작하는 것을 확인할 수 있다.
 
 ```python
 lin = nn.Linear(1024, 1024, device="cuda")
@@ -258,10 +258,10 @@ cache_enabled=False, weight requires_grad=True : 12
 cache_enabled=True , weight requires_grad=False: 12
 ```
 
-캐시가 켜져 있으면 weight·bias는 한 번씩(2회), 입력 `x`는 매번(4회) 캐스트되어 6회이다. 캐시를 끄거나 파라미터가 `requires_grad=False`이면 세 텐서 모두 4번씩 12회이다. 여기서 두 가지가 따라 나온다.
+캐시가 켜져 있으면 weight·bias는 한 번씩(2회), 입력 `x`는 매번(4회) 캐스트되어 6회이다. 캐시를 끄거나 파라미터가 `requires_grad=False`이면 세 텐서 모두 4번씩 12회이다. 여기서 두 가지를 알 수 있다.
 
 - forward 전체를 autocast 하나로 감싸야 캐시가 구간 끝까지 유지된다. 레이어마다 autocast를 열고 닫으면 가장 바깥 구간이 매번 끝나므로 캐시가 비워진다.
-- 얼린(frozen) 파라미터와 `torch.inference_mode()` 안의 추론은 캐시 대상이 아니다. 추론이라면 모델을 미리 `.half()`로 바꾸는 편이 캐스트 비용이 없다.
+- 얼린(frozen) 파라미터와 `torch.inference_mode()` 안의 추론은 캐시 대상이 아니다. 추론이라면 모델을 미리 `.half()`로 바꿔 캐스트 비용을 없애는 편이 낫다.
 
 중첩 구간은 바깥 상태를 저장했다가 되돌린다. 손실 계산처럼 FP32가 꼭 필요한 부분은 `enabled=False`로 감싼다.
 
@@ -277,13 +277,13 @@ with torch.autocast("cuda", dtype=torch.float16):
 바깥 구간 mm dtype: torch.float16
 ```
 
-안쪽에서는 autocast가 꺼질 뿐이고 FP16 텐서를 FP32로 바꿔 주지 않는다. 바깥에서 만든 FP16 활성값을 넣는다면 `.float()`를 직접 붙여야 한다.
+안쪽에서는 autocast가 꺼질 뿐 FP16 텐서가 FP32로 바뀌지는 않는다. 바깥에서 만든 FP16 활성값을 넣는다면 `.float()`를 직접 붙여야 한다.
 
 ## 4. FP16 gradient underflow와 loss scaling
 
 ### 4.1 작은 gradient가 0이 되는 것을 재기
 
-autocast는 forward만 바꾼다. 하지만 backward도 FP16으로 돈다. `mm`의 backward는 FP16 입력으로 FP16 gradient를 만들기 때문이다. 이 gradient가 $$2^{-24}$$보다 작으면 0이 된다. 학습 후반처럼 loss가 작아진 상황을 만들어 직접 쟀다. LayerNorm·GELU가 있는 512폭 8층 MLP를 고정 배치 하나에 FP32로 300 step 맞춰 loss를 $$10^{-4}$$ 수준으로 낮춘 뒤, 같은 가중치에서 세 가지 방식으로 gradient를 구했다. TF32는 끄고 FP32 gradient를 기준으로 삼았다.
+autocast는 forward만 바꾸지만 backward도 FP16으로 돈다. `mm`의 backward는 FP16 입력으로 FP16 gradient를 만들기 때문이다. 이 gradient가 $$2^{-24}$$보다 작으면 0이 된다. 학습 후반처럼 loss가 작아진 상황을 만들어 직접 쟀다. LayerNorm·GELU가 있는 512폭 8층 MLP를 고정 배치 하나에 FP32로 300 step 맞춰 loss를 $$10^{-4}$$ 수준으로 낮춘 뒤, 같은 가중치에서 세 가지 방식으로 gradient를 구했다. TF32는 끄고 FP32 gradient를 기준으로 삼았다.
 
 ```python
 # exp3_underflow.py (모델·사전 학습 부분 생략)
@@ -312,7 +312,7 @@ AMP, scaler 없음     0이 된 비율  88.99%   fp32 대비 상대오차 5.010e
 AMP, scale=2^16    0이 된 비율   0.00%   fp32 대비 상대오차 7.139e-04
 ```
 
-gradient 중앙값이 $$2.1 \times 10^{-8}$$로 FP16 최소 subnormal $$5.96 \times 10^{-8}$$보다 작다. scaler 없이 FP16 AMP로 backward를 하면 파라미터 gradient의 89.0%가 정확히 0이 된다. FP32 값이 $$2^{-24}$$보다 작은 비율(80.8%)보다 0이 된 비율이 큰 것은 backward 중간의 활성값 gradient도 FP16이라 앞 층에서 이미 정보가 사라지기 때문으로 보인다. loss에 $$2^{16}$$을 곱하면 0이 된 원소가 사라지고 FP32와의 상대 오차가 0.50에서 $$7.1 \times 10^{-4}$$로 줄어든다.
+gradient 중앙값이 $$2.1 \times 10^{-8}$$로 FP16 최소 subnormal $$5.96 \times 10^{-8}$$보다 작다. scaler 없이 FP16 AMP로 backward를 하면 파라미터 gradient의 89.0%가 정확히 0이 된다. 0이 된 비율은 FP32 값이 $$2^{-24}$$보다 작은 비율(80.8%)보다 크다. backward 중간의 활성값 gradient도 FP16이라 앞 층에서 이미 정보가 사라지기 때문으로 보인다. loss에 $$2^{16}$$을 곱하면 0이 된 원소가 사라지고 FP32와의 상대 오차가 0.50에서 $$7.1 \times 10^{-4}$$로 줄어든다.
 
 ![gradient 분포와 FP16 범위](/assets/img/posts/pytorch-amp-gradscaler/grad-underflow-hist.webp)
 _그림 2. 학습 후반 MLP의 파라미터 gradient 분포이다. 파란 분포 대부분이 FP16 최소 subnormal 왼쪽에 있고, 빨간 원소는 scaler 없이 0이 되었다. 2^16을 곱하면 분포가 초록색 위치로 옮겨 FP16 normal 범위에 들어온다. (출처: 직접 작성)_
@@ -344,7 +344,7 @@ for e in [0, 4, 8, 12, 16, 20, 24, 28, 32]:
     2^32      0.00%      2114570        nan
 ```
 
-$$2^{12}$$부터 오차가 FP16 계산 자체의 오차 수준($$7 \times 10^{-4}$$)에 닿고, $$2^{20}$$까지 그대로이다. $$2^{24}$$에서는 2,114,570개 원소가 모두 inf·nan이 된다. backward 어딘가에서 값이 65504를 넘어 inf가 생기면 그 뒤 연산(inf × 0 = nan, inf − inf = nan)을 타고 전부 퍼지기 때문이다. 쓸 수 있는 scale은 넓은 구간이지만 상한이 있고, 그 상한은 모델과 학습 단계에 따라 바뀐다. 그래서 고정 값 대신 학습 중에 자동으로 고르는 방식(dynamic loss scaling)을 쓴다.
+$$2^{12}$$부터 오차가 FP16 계산 자체의 오차 수준($$7 \times 10^{-4}$$)에 닿고, $$2^{20}$$까지 그대로이다. $$2^{24}$$에서는 2,114,570개 원소가 모두 inf·nan이 된다. backward 어딘가에서 값이 65504를 넘어 inf가 생기면 그 뒤 연산(inf × 0 = nan, inf − inf = nan)을 타고 전부 퍼지기 때문이다. 쓸 수 있는 scale의 구간은 넓지만 상한이 있고, 그 상한은 모델과 학습 단계에 따라 바뀐다. 그래서 고정 값 대신 학습 중에 자동으로 고르는 방식(dynamic loss scaling)을 쓴다.
 
 수식으로 쓰면 이렇다. backward는 선형이므로
 
@@ -352,7 +352,7 @@ $$
 \nabla_\theta (S \cdot L) = S \cdot \nabla_\theta L
 $$
 
-이고, optimizer 직전에 $$1/S$$를 곱하면 원래 gradient가 나온다. 곱셈 $$S = 2^k$$는 결과가 overflow나 subnormal 범위로 가지 않는 한 FP 지수만 바꾸므로 반올림 오차를 더하지 않는다. GradScaler의 기본 scale이 2의 거듭제곱(`init_scale=2.0**16`, `growth_factor=2.0`, `backoff_factor=0.5`)인 이유이다.
+이고, optimizer 직전에 $$1/S$$를 곱하면 원래 gradient가 나온다. $$S = 2^k$$를 곱하면 결과가 overflow나 subnormal 범위로 가지 않는 한 FP 지수만 바뀌므로 반올림 오차가 더해지지 않는다. GradScaler의 기본 scale이 2의 거듭제곱(`init_scale=2.0**16`, `growth_factor=2.0`, `backoff_factor=0.5`)인 것은 이 때문이다.
 
 ## 5. GradScaler: scale → unscale → 검사 → step → update
 
@@ -393,7 +393,7 @@ print("[a] unscale 후:", [t.tolist() for t in g], " found_inf =", found_inf.ite
 [a] unscale 후: [[1.0, 2.0], [4.57763671875e-05, inf]]  found_inf = 1.0
 ```
 
-모든 gradient에 제자리(in-place)로 `inv_scale`을 곱하고, 하나라도 inf·nan이면 `found_inf`를 1로 만든다. `found_inf`와 scale은 GPU 텐서로 남는다. 그래서 검사 자체는 CPU 동기화를 일으키지 않는다. 동기화는 `_maybe_opt_step`의 `v.item()`에서 한 번 일어난다(동기화 비용은 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 참고).
+모든 gradient에 제자리(in-place)로 `inv_scale`을 곱하고, 하나라도 inf·nan이면 `found_inf`를 1로 만든다. `found_inf`와 scale은 GPU 텐서로 남으므로 검사 자체는 CPU 동기화를 일으키지 않는다. 동기화는 `_maybe_opt_step`의 `v.item()`에서 한 번 일어난다(동기화 비용은 [CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %}) 참고).
 
 scale 갱신은 `aten/src/ATen/native/cuda/AmpKernels.cu`의 `amp_update_scale_cuda_kernel`이 GPU에서 한다.
 
@@ -463,7 +463,7 @@ for step in range(1, 11):
     step별 scale(log2): 40x 39x 38x 37x 36x 35x 34x 33x 32x 31x 30x 29x 28x 27x 26x 25x 24x 23x 22x 21x 20 20 20 20 20 20 20 20 20 20 20 20x 19 19x 18 18 18 18 18 18
 ```
 
-처음 20 step은 모두 건너뛰고 scale이 $$2^{20}$$까지 한 단계씩 내려온다. 그 뒤 32번째와 34번째 step에서 두 번 더 overflow가 나서 $$2^{18}$$에 자리 잡았다. 학습 초반 gradient 크기가 step마다 바뀌기 때문으로 보인다. 건너뛴 step은 파라미터를 바꾸지 않으므로 학습 시작 몇 step을 잃는 정도이다. 다만 learning rate scheduler가 step 수를 세고 있다면 건너뛴 step만큼 어긋난다. 첫 step이 건너뛰어지면 다음 경고가 나온다(`exp8_check.py`, `init_scale=2.0**40`으로 재현).
+처음 20 step은 모두 건너뛰고 scale이 $$2^{20}$$까지 한 단계씩 내려온다. 그 뒤 32번째와 34번째 step에서 두 번 더 overflow가 나서 $$2^{18}$$에 자리 잡았다. 학습 초반 gradient 크기가 step마다 바뀌기 때문으로 보인다. 건너뛴 step은 파라미터를 바꾸지 않으므로 학습 시작 몇 step을 잃는 정도이다. 다만 learning rate scheduler가 step 수를 세고 있다면 건너뛴 step만큼 어긋난다. 첫 step을 건너뛰면 다음 경고가 나온다(`exp8_check.py`, `init_scale=2.0**40`으로 재현).
 
 ```text
 경고: Detected call of `lr_scheduler.step()` before `optimizer.step()`. In PyTorch 1.1.0 and later, you should call them in the opposite order: `optimizer.s
@@ -497,7 +497,7 @@ def clip_norm(do_unscale):
     unscale_ 후 clip   : 잰 norm 3.8295
 ```
 
-$$980.3 / 2^8 = 3.829$$이다. `unscale_` 없이 자르면 gradient를 $$1/980.3$$배로 줄이고, 이어서 `step()`이 다시 $$1/256$$을 곱한다. 최종 norm은 $$1/256 \approx 0.0039$$가 되어, 의도한 1.0보다 256배 작은 update가 된다. scale은 학습 중에 바뀌므로 이 배율도 계속 바뀐다. 처음에는 기본값 `init_scale=2.0**16`으로 같은 실험을 했는데, 이 작은 모델에서도 첫 step의 gradient가 FP16 범위를 넘어 두 경우 모두 norm이 inf로 나왔다. 그 step은 GradScaler가 건너뛰고 scale을 절반으로 줄인다. 그래서 위 실험은 `init_scale=2.0**8`로 다시 돌렸다.
+$$980.3 / 2^8 = 3.829$$이다. `unscale_` 없이 자르면 gradient를 $$1/980.3$$배로 줄이고, 이어서 `step()`이 다시 $$1/256$$을 곱한다. 최종 norm은 $$1/256 \approx 0.0039$$가 되어 의도한 1.0보다 256배 작은 update가 된다. scale은 학습 중에 바뀌므로 이 배율도 계속 바뀐다. 처음에는 기본값 `init_scale=2.0**16`으로 같은 실험을 했는데, 이 작은 모델에서도 첫 step의 gradient가 FP16 범위를 넘어 두 경우 모두 norm이 inf로 나왔다. 그 step은 GradScaler가 건너뛰고 scale을 절반으로 줄인다. 그래서 위 실험은 `init_scale=2.0**8`로 다시 돌렸다.
 
 올바른 순서는 공식 예제와 같다.
 
@@ -513,7 +513,7 @@ gradient accumulation을 한다면 `unscale_`는 누적이 끝난 step에서 한
 
 ## 6. BF16에서는 GradScaler가 필요 없는 이유
 
-BF16은 지수 비트가 FP32와 같은 8개이므로 최소 normal 값이 $$1.18 \times 10^{-38}$$이다. 4장에서 FP16을 0으로 만든 $$10^{-8}$$~$$10^{-15}$$ 범위의 gradient가 BF16에서는 그대로 표현된다. 1장 출력에서 $$10^{-8}$$이 BF16으로 $$1.0012 \times 10^{-8}$$이 된 것이 그 예이다. 그래서 `torch.autocast("cuda", dtype=torch.bfloat16)`만 쓰고 GradScaler를 쓰지 않는다. `GradScaler` docstring도 scale이 필요한 이유를 `float16` 값의 underflow·overflow로 설명한다. GradScaler를 BF16에 켜 두어도 동작은 하지만, 지수만 바꾸는 곱셈과 매 step의 inf 검사·`.item()` 동기화 비용만 더한다.
+BF16은 지수 비트가 FP32와 같은 8개이므로 최소 normal 값이 $$1.18 \times 10^{-38}$$이다. 4장에서 FP16을 0으로 만든 $$10^{-8}$$~$$10^{-15}$$ 범위의 gradient가 BF16에서는 그대로 표현된다. 1장 출력에서 $$10^{-8}$$이 BF16으로 $$1.0012 \times 10^{-8}$$이 된 것이 그 예이다. 그래서 `torch.autocast("cuda", dtype=torch.bfloat16)`만 쓰고 GradScaler를 쓰지 않는다. `GradScaler` docstring도 scale이 필요한 이유를 `float16` 값의 underflow·overflow로 설명한다. GradScaler를 BF16에 켜 두어도 동작은 하지만 지수만 바꾸는 곱셈과 매 step의 inf 검사·`.item()` 동기화 비용만 더 든다.
 
 대신 BF16은 가수가 7비트라 같은 범위 안의 값 차이를 덜 구분한다. 아래 7장의 정확도 비교에서 이 차이가 학습 결과에 어떻게 나타나는지 본다. 정밀도와 범위의 교환, FP8 형식은 [FP16 vs BF16 vs FP8]({% post_url 2026-01-19-fp16-bf16-fp8-precision %})에서 자세히 다룬다.
 
@@ -525,9 +525,9 @@ BF16은 지수 비트가 FP32와 같은 8개이므로 최소 normal 값이 $$1.1
 
 - ResNet-50(torchvision, 무작위 초기화), 배치 32, 3×224×224, NCHW 그대로. channels_last는 이 환경의 학습 모드 BatchNorm에서 오히려 느려지므로 쓰지 않았다([contiguous()와 channels_last]({% post_url 2025-04-01-pytorch-contiguous-channels-last %}) 참고).
 - Transformer encoder(pre-norm, d_model 768, head 12, FFN 3072, 6층) + Linear(768→1000), 배치 8, 길이 512, 토큰마다 cross entropy.
-- AdamW, `cudnn.benchmark=True`, 워밍업 10 step 뒤 30 step을 CUDA Event로 잰 중앙값(±표준편차). 최대 메모리는 `torch.cuda.max_memory_allocated()`이다. FP16은 GradScaler를 켰고 BF16은 끄고 같은 코드를 썼다.
-- FP32 기준은 PyTorch 2.11 기본값 그대로이다(`matmul.allow_tf32=False`, `cudnn.allow_tf32=True`). 즉 FP32 행 conv는 TF32 텐서 코어를 쓰고 matmul은 쓰지 않는다.
-- 측정은 실험실 GPU 잠금을 잡고 했다. 같은 GPU를 쓰는 다른 실험 프로세스는 이 동안 돌지 않았다. 세 방식은 한 실행 안에서 FP32 → FP16 → BF16 순서로 이어서 쟀다.
+- AdamW, `cudnn.benchmark=True`, 워밍업 10 step 뒤 30 step을 CUDA Event로 잰 중앙값(±표준편차). 최대 메모리는 `torch.cuda.max_memory_allocated()`이다. 코드는 같고, GradScaler를 FP16에서는 켜고 BF16에서는 껐다.
+- FP32 기준은 PyTorch 2.11 기본값 그대로이다(`matmul.allow_tf32=False`, `cudnn.allow_tf32=True`). 즉 FP32 행의 conv는 TF32 텐서 코어를 쓰고 matmul은 쓰지 않는다.
+- 측정하는 동안 같은 GPU를 쓰는 다른 실험 프로세스는 돌지 않았다. 세 방식은 한 실행 안에서 FP32 → FP16 → BF16 순서로 이어서 쟀다.
 
 ```python
 # exp5_bench.py 핵심 부분
@@ -555,7 +555,7 @@ transformer fp16   step    114.4 ms (±5.4)  최대 할당     1214 MB
 transformer bf16   step    112.6 ms (±2.5)  최대 할당     1217 MB
 ```
 
-Transformer 측정은 잠금을 기다리느라 ResNet-50보다 한 시간쯤 뒤에 돌았다. 두 결과를 표로 모으면 다음과 같다.
+Transformer는 ResNet-50보다 한 시간쯤 뒤에 측정했다. 두 결과를 표로 모으면 다음과 같다.
 
 | 모델 | 방식 | step 시간 (ms) | FP32 대비 | 최대 할당 (MB) | FP32 대비 |
 |---|---|---|---|---|---|
@@ -569,9 +569,9 @@ Transformer 측정은 잠금을 기다리느라 ResNet-50보다 한 시간쯤 �
 ![AMP 측정 결과](/assets/img/posts/pytorch-amp-gradscaler/amp-bench.webp)
 _그림 4. RTX 3060에서 FP32·FP16 AMP·BF16 AMP의 학습 step 시간과 최대 할당 메모리이다. 막대 위 오차 막대는 30 step의 표준편차이다. (출처: 직접 작성)_
 
-- 속도: Transformer의 이득(2.4배)이 ResNet-50(1.6~1.7배)보다 크다. FP32 기준에서 Transformer의 행렬곱은 TF32를 쓰지 않는 순수 FP32 경로였고, ResNet-50의 conv는 이미 cuDNN TF32를 쓰고 있었다. 기준선부터 다르다는 뜻이다. ResNet-50은 BatchNorm·ReLU 같은 메모리 대역폭 위주 연산 비중도 커서 텐서 코어 이득이 덜 드러난 것으로 보인다.
-- FP16과 BF16: Ampere(sm_86)는 두 형식 모두 텐서 코어를 지원한다. Transformer에서는 차이가 표준편차 안이다. ResNet-50에서는 BF16이 8% 느렸는데, conv·BN 커널의 BF16 경로 차이로 보이며 이 글에서는 원인을 더 파지 않았다.
-- 메모리: autocast는 파라미터·gradient·optimizer 상태를 FP32로 둔다. 줄어드는 것은 주로 backward를 위해 저장하는 활성값이다. Transformer는 파라미터가 43,296,232개라 FP32 파라미터·gradient·AdamW 상태 2개만 661 MB로 고정되어 있다(`count_params.py`). 그래서 줄어든 비율이 22.8%에 그친다. 활성값 비중이 큰 ResNet-50(파라미터 등 390 MB)은 41% 줄었다. 캐스트 캐시의 FP16 가중치 사본도 forward 동안 메모리를 쓴다.
+- 속도: Transformer의 이득(2.4배)이 ResNet-50(1.6~1.7배)보다 크다. FP32 기준에서 Transformer의 행렬곱은 TF32를 쓰지 않는 순수 FP32 경로였고, ResNet-50의 conv는 이미 cuDNN TF32를 쓰고 있었으니 기준선부터 다르다. ResNet-50은 BatchNorm·ReLU 같은 메모리 대역폭 위주 연산 비중도 커서 텐서 코어 이득이 덜 드러난 것으로 보인다.
+- FP16과 BF16: Ampere(sm_86)는 두 형식 모두 텐서 코어를 지원한다. Transformer에서는 차이가 표준편차 안이다. ResNet-50에서는 BF16이 8% 느렸는데, conv·BN 커널의 BF16 경로 차이로 보인다. 이 글에서는 원인을 더 파지 않았다.
+- 메모리: autocast는 파라미터·gradient·optimizer 상태를 FP32로 둔다. 줄어드는 것은 주로 backward에 쓰려고 저장하는 활성값이다. Transformer는 파라미터가 43,296,232개라 FP32 파라미터·gradient·AdamW 상태 2개만 해도 661 MB를 고정으로 차지한다(`count_params.py`). 그래서 줄어든 비율이 22.8%에 그친다. 활성값 비중이 큰 ResNet-50(파라미터 등 390 MB)은 41% 줄었다. 캐스트 캐시의 FP16 가중치 사본도 forward 동안 메모리를 쓴다.
 
 ### 7.2 짧은 학습의 정확도
 
@@ -609,7 +609,7 @@ _그림 5. 수열 정렬 과제에서 세 방식의 학습 loss이다. 1500 step
 | FP16 AMP + GradScaler | 0.1908 | 95.45% | 0 |
 | BF16 AMP | **0.1834** | **95.96%** | - |
 
-loss는 25 step마다 기록했으므로 "마지막 200 step 평균"은 마지막 기록 8개의 평균이다. 세 방식의 정확도 차이는 1.4%p 이내이고, loss 곡선은 처음부터 끝까지 겹친다. seed 하나로 한 번씩만 돌렸으므로 이 차이를 방식의 우열로 읽으면 안 된다. 반복 실행 사이의 편차를 재지 않았기 때문이다. 이 실험에서 말할 수 있는 것은 "이 과제와 길이에서는 AMP가 정확도를 눈에 띄게 잃지 않았다"까지이다. FP16 실행은 기본 `init_scale=2^16`에서 한 번도 건너뛰지 않았고 `growth_interval=2000`보다 짧게 학습해서 scale도 그대로였다. 학습 초반의 gradient가 4장의 학습 후반 MLP보다 훨씬 커서 underflow도 overflow도 일어나지 않은 경우이다.
+loss는 25 step마다 기록했으므로 "마지막 200 step 평균"은 마지막 기록 8개의 평균이다. 세 방식의 정확도 차이는 1.4%p 이내이고, loss 곡선은 처음부터 끝까지 겹친다. seed 하나로 한 번씩만 돌렸고 반복 실행 사이의 편차를 재지 않았으므로 이 차이를 방식의 우열로 읽으면 안 된다. 이 실험에서 말할 수 있는 것은 "이 과제와 길이에서는 AMP가 정확도를 눈에 띄게 잃지 않았다"까지이다. FP16 실행은 기본 `init_scale=2^16`에서 한 번도 건너뛰지 않았고 `growth_interval=2000`보다 짧게 학습해서 scale도 그대로였다. 학습 초반의 gradient가 4장의 학습 후반 MLP보다 훨씬 커서 underflow도 overflow도 일어나지 않은 경우이다.
 
 ## 8. 함정과 체크리스트
 
@@ -643,8 +643,8 @@ loss는 25 step마다 기록했으므로 "마지막 200 step 평균"은 마지�
 - autocast는 TLS의 dispatcher 키 하나를 켜는 장치이다. `AutocastCUDA` 커널이 연산별 정책(`lower_precision_fp`·`fp32`·`fp32_set_opt_dtype`·`fp32_append_dtype`·`promote`)대로 입력을 캐스트하고, 목록에 없는 연산은 fallthrough로 통과시킨다.
 - 캐스트 캐시는 FP32 leaf 파라미터의 FP16 사본을 가장 바깥 autocast 구간 동안 보관한다. 실험에서 Linear 4번 호출의 캐스트가 12회에서 6회로 줄었다.
 - FP16 backward는 $$2^{-24}$$보다 작은 gradient를 0으로 만든다. 학습 후반 MLP에서 89%가 0이 되었고, loss에 $$2^{16}$$을 곱하자 0이 사라졌다. $$2^{24}$$부터는 전부 inf·nan이 되었다.
-- GradScaler는 scale을 GPU 텐서로 두고 overflow가 나면 step을 건너뛰고 절반으로, `growth_interval` 동안 문제가 없으면 2배로 바꾼다. clipping은 `unscale_` 뒤에 한다.
-- BF16은 FP32와 같은 지수 범위를 가져 GradScaler가 필요 없다. RTX 3060에서 BF16은 Transformer에서 FP16과 같은 속도(2.4배)였고 ResNet-50에서는 FP16보다 8% 느렸다. 메모리 절감은 두 형식이 같았다.
+- GradScaler는 scale을 GPU 텐서로 둔다. overflow가 나면 step을 건너뛰고 scale을 절반으로 줄이며, `growth_interval` 동안 문제가 없으면 2배로 키운다. clipping은 `unscale_` 뒤에 한다.
+- BF16은 지수 범위가 FP32와 같아 GradScaler가 필요 없다. RTX 3060에서 BF16은 Transformer에서 FP16과 같은 속도(2.4배)였고 ResNet-50에서는 FP16보다 8% 느렸다. 메모리 절감은 두 형식이 같았다.
 
 다음 글 [FP16 vs BF16 vs FP8]({% post_url 2026-01-19-fp16-bf16-fp8-precision %})은 형식 자체의 비트 배치와 정밀도·범위의 교환을 다룬다. AMP 학습에서 nan이 났을 때 첫 발생 위치를 찾는 방법은 [Loss가 NaN이 되는 원인 추적]({% post_url 2026-09-25-pytorch-nan-loss-debugging %})에서 이어진다.
 
