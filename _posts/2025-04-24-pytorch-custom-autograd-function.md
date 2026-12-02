@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `torch.autograd.Function`, `ctx.save_for_backward`, `ctx.mark_non_differentiable`, `ctx.mark_dirty`, `setup_context`, `torch.autograd.gradcheck`, `once_differentiable`
 {: .prompt-tip }
 
-> 로그 확률을 다루는 코드에서 `x.exp().sum(-1).log()`를 썼더니 값이 큰 행에서 출력이 `inf`가 되고, backward를 돌리자 기울기 전체가 `nan`이 되었다. `torch.logsumexp`로 바꾸면 해결되지만 비슷한 연산을 직접 만들어야 하는 경우가 남는다. 수치적으로 안정한 미분식을 알고 있거나, backward에 필요한 텐서를 줄이고 싶거나, 미분이 정의되지 않는 연산에 대리 기울기를 주고 싶을 때가 그렇다. 이런 경우 autograd가 자동으로 만드는 그래프 대신 미분식을 직접 넣어야 한다.
+> 로그 확률을 다루는 코드에서 `x.exp().sum(-1).log()`를 썼더니 값이 큰 행에서 출력이 `inf`가 되고, backward를 돌리자 그 행의 기울기가 모두 `nan`이 되었다. `torch.logsumexp`로 바꾸면 해결되지만 비슷한 연산을 직접 만들어야 하는 경우가 남는다. 수치적으로 안정한 미분식을 알고 있거나, backward에 필요한 텐서를 줄이고 싶거나, 미분이 정의되지 않는 연산에 대리 기울기를 주고 싶을 때가 그렇다. 이런 경우 autograd가 자동으로 만드는 그래프 대신 미분식을 직접 넣어야 한다.
 
 이 글은 `torch.autograd.Function`으로 forward와 backward를 직접 정의하는 방법을 다룬다. 먼저 기본 형태와 `ctx`의 메서드를 확인하고 PyTorch 2.x가 권장하는 `setup_context` 분리 형태를 본다. 이어서 수치 안정 log-sum-exp와 입력만 저장하는 SiLU를 구현하고 `gradcheck`·`gradgradcheck`로 검증한다. 마지막으로 자주 틀리는 지점과 기본 autograd 대비 메모리·속도를 측정한다.
 
@@ -830,7 +830,7 @@ _그림 3. 커스텀 SiLU는 forward 뒤 보유 메모리를 내장 F.silu 수�
 
 ## 8. 체크리스트
 
-- 새 코드는 `forward(*args)` + `setup_context(ctx, inputs, output)` 형태로 쓴다. `torch.func` 변환 안에서 쓰려면 이 형태가 필수이고 `vmap`에는 `generate_vmap_rule = True`도 필요하다.
+- 새 코드는 `forward(*args)` + `setup_context(ctx, inputs, output)` 형태로 쓴다. `torch.func` 변환 안에서 쓰려면 이 형태가 필수이고 `vmap`에는 `generate_vmap_rule = True`나 직접 쓴 `vmap` 정적 메서드도 필요하다.
 - backward에 쓸 텐서는 입력이든 출력이든 `ctx.save_for_backward`로 저장한다. `ctx`의 속성에는 텐서가 아닌 값만 둔다.
 - `backward`는 `forward` 입력 수만큼 돌려준다. 텐서가 아닌 입력과 `ctx.needs_input_grad`가 `False`인 입력 자리는 `None`이다.
 - 미분 대상이 아닌 출력(인덱스, 마스크)은 `ctx.mark_non_differentiable`로 표시한다. 그 출력의 `grad_output`은 0 텐서로 들어온다(`set_materialize_grads(False)`면 `None`).

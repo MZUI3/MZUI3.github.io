@@ -160,7 +160,7 @@ $$
 Hv = \nabla_x \left( \nabla_x f(x)^\top v \right)
 $$
 
-$$v$$는 상수이므로 괄호 안은 스칼라이고, 이 스칼라의 gradient는 backward 한 번이면 된다. 1차 gradient를 `create_graph=True`로 구해 두어야 괄호 안을 다시 미분할 수 있다.
+괄호 안은 내적이므로 스칼라이고, 이 스칼라의 gradient는 backward 한 번이면 된다. 1차 gradient를 `create_graph=True`로 구해 두어야 괄호 안을 다시 미분할 수 있다.
 
 해석해를 아는 함수로 확인한다. $$f(x) = \tfrac{1}{2} x^\top A x + \tfrac{1}{4}\sum_i x_i^4$$의 Hessian은 $$H = A + \mathrm{diag}(3x^2)$$이다. 세 방법을 비교한다. (1) 위 식대로 double backward를 하는 방법, (2) `torch.func`의 forward-over-reverse(`jvp(grad(f))`)를 쓰는 방법, (3) `torch.func.hessian`으로 전체 행렬을 만든 뒤 곱하는 방법이다.
 

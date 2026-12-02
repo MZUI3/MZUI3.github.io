@@ -102,7 +102,7 @@ layers=24  params=  302.4 MiB  grads=  288.6 MiB  adam=  577.2 MiB  activation= 
 ![학습 메모리 구성](/assets/img/posts/pytorch-gradient-checkpointing/memory-breakdown.webp)
 _그림 1. 층 수를 늘리면 네 항목이 모두 늘지만, activation이 가장 크고 batch·시퀀스 길이에도 비례한다. (출처: 직접 작성)_
 
-블록 하나가 131 MiB를 저장하는 이유는 블록 입력(8 MiB)의 몇 배에 이르는 중간값을 여러 개 남기기 때문이다. `fc1` 출력과 GELU 입력은 4배 폭이라 각각 32 MiB이고, LayerNorm 출력, QKV(24 MiB), attention 출력, dropout mask가 더해진다. 어떤 노드가 어떤 텐서를 저장하는지는 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})의 `saved_tensors_hooks` 실험에서 직접 꺼내 봤다. 이 글에서 중요한 숫자는 두 개이다. 블록 경계(블록 입력)는 8 MiB이고, 블록 내부에 저장되는 값은 그 16배 정도이다.
+블록 하나가 131 MiB를 저장하는 이유는 블록 입력(8 MiB)의 몇 배에 이르는 중간값을 여러 개 남기기 때문이다. GELU 입력(`fc1` 출력)과 GELU 출력은 4배 폭이라 각각 32 MiB이고, LayerNorm 출력, QKV(24 MiB), attention 출력, dropout mask가 더해진다. 어떤 노드가 어떤 텐서를 저장하는지는 [Autograd 계산 그래프 따라가기]({% post_url 2025-04-22-pytorch-autograd-graph-internals %})의 `saved_tensors_hooks` 실험에서 직접 꺼내 봤다. 이 글에서 중요한 숫자는 두 개이다. 블록 경계(블록 입력)는 8 MiB이고, 블록 내부에 저장되는 값은 그 16배 정도이다.
 
 ## 2. checkpointing의 원리: 경계만 남기고 다시 계산한다
 

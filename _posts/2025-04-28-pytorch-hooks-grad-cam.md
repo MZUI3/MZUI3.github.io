@@ -4,7 +4,7 @@ date: 2025-04-28 20:07:00 +0900
 last_modified_at: 2026-09-25 23:26:00 +0900
 categories: [PyTorch, Autograd]
 tags: [pytorch, hooks, grad-cam, autograd, explainability, resnet, feature-extraction, memory-leak]
-description: "모델 코드를 고치지 않고 중간 층의 출력과 gradient를 꺼내는 PyTorch hook 다섯 종류의 실행 시점을 확인하고, 옛 backward hook·in-place·handle 누수 같은 함정을 재현한다. 이 hook으로 ResNet-50 Grad-CAM을 직접 구현하고 오버헤드를 잰다."
+description: "모델 코드를 고치지 않고 중간 층의 출력과 gradient를 꺼내는 PyTorch hook 여섯 종류의 실행 시점을 확인하고, 옛 backward hook·in-place·handle 누수 같은 함정을 재현한다. 이 hook으로 ResNet-50 Grad-CAM을 직접 구현하고 오버헤드를 잰다."
 math: true
 ---
 
@@ -14,9 +14,9 @@ math: true
 
 > torchvision의 ResNet-50이 사진의 어디를 보고 "고양이"라고 답했는지 보고 싶다. Grad-CAM을 하려면 `layer4`의 출력과, 그 출력에 대한 클래스 점수의 gradient가 필요하다. 그런데 `ResNet.forward`는 `layer4`의 출력을 바깥으로 돌려주지 않는다. 라이브러리 코드를 복사해 `return x, feat`로 고치는 방법은 모델이 바뀔 때마다 다시 해야 한다. 게다가 hook으로 꺼내 보려고 `layer4[2].bn3`에 backward hook을 달았더니 `Output 0 of BackwardHookFunctionBackward is a view and is being modified inplace`가 났다.
 
-이 글은 모델 코드를 그대로 두고 중간 층의 activation과 gradient를 꺼내는 hook을 다룬다. 먼저 hook 다섯 종류가 forward·backward의 어느 시점에 불리는지 출력으로 확인하고, `Module._call_impl` 소스에서 그 순서가 정해지는 곳을 찾는다. 이어서 옛 `register_backward_hook`의 문제, in-place 충돌, handle을 지우지 않거나 `detach`를 빠뜨려 생기는 메모리 누수를 재현한다. 마지막으로 이 hook만으로 Grad-CAM을 구현하고 hook이 학습 속도에 주는 영향을 잰다.
+이 글은 모델 코드를 그대로 두고 중간 층의 activation과 gradient를 꺼내는 hook을 다룬다. 먼저 hook 여섯 종류가 forward·backward의 어느 시점에 불리는지 출력으로 확인하고, `Module._call_impl` 소스에서 그 순서가 정해지는 곳을 찾는다. 이어서 옛 `register_backward_hook`의 문제, in-place 충돌, handle을 지우지 않거나 `detach`를 빠뜨려 생기는 메모리 누수를 재현한다. 마지막으로 이 hook만으로 Grad-CAM을 구현하고 hook이 학습 속도에 주는 영향을 잰다.
 
-## 1. hook 다섯 종류와 실행 순서
+## 1. hook 여섯 종류와 실행 순서
 
 PyTorch hook은 붙는 대상에 따라 둘로 나뉜다. 모듈 hook은 `nn.Module`에 붙어 그 모듈이 호출될 때마다 불린다. 텐서 hook은 특정 텐서에 붙어 그 텐서의 gradient가 계산될 때 불린다.
 
@@ -50,7 +50,7 @@ model = nn.Sequential(Block(), nn.Linear(4, 1))
 blk = model[0]
 log = []
 
-# 모듈 hook 다섯 종류
+# 모듈 hook 네 종류
 h = []
 h.append(blk.register_forward_pre_hook(lambda m, args: log.append("forward_pre_hook")))
 h.append(blk.register_forward_hook(lambda m, args, out: log.append("forward_hook")))
@@ -660,7 +660,7 @@ sys:1: UserWarning: Full backward hook is firing when gradients are computed wit
 
 경고는 첫 `conv1`의 입력(이미지)이 gradient를 요구하지 않아서 나왔다. 2장에서 본 "출력 gradient 시점에 부르는" 규칙이다.
 
-GradCAM처럼 hook을 한두 개만 달면 두 크기 모두 차이가 바퀴별 최소~최대 범위 안이었다. 빈 forward hook은 151개를 달아도 1% 안쪽이다. full backward hook 53개는 작은 입력에서 31% 느려졌다. 모듈마다 `BackwardHookFunction` 노드가 입력·출력에 하나씩 끼어들고 파이썬 콜백이 backward마다 두 번 불리기 때문이다. 큰 입력에서는 GPU 연산 시간이 길어 이 CPU 쪽 비용이 GPU 실행에 가려졌다. `std().item()` hook은 두 크기 모두 느려졌다. `.item()`이 GPU를 기다리게 만들어 커널 발사와 GPU 실행이 겹치지 못하기 때문이다([CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 큰 입력에서도 8.3 ms가 늘었다.
+GradCAM처럼 hook을 한두 개만 달면 작은 입력에서는 차이가 바퀴별 최소~최대 범위 안이었고, 큰 입력에서는 오히려 조금 빨랐다. 빈 forward hook은 151개를 달아도 1% 안쪽이다. full backward hook 53개는 작은 입력에서 31% 느려졌다. 모듈마다 `BackwardHookFunction` 노드가 입력·출력에 하나씩 끼어들고 파이썬 콜백이 backward마다 두 번 불리기 때문이다. 큰 입력에서는 GPU 연산 시간이 길어 이 CPU 쪽 비용이 GPU 실행에 가려졌다. `std().item()` hook은 두 크기 모두 느려졌다. `.item()`이 GPU를 기다리게 만들어 커널 발사와 GPU 실행이 겹치지 못하기 때문이다([CUDA 비동기 실행 글]({% post_url 2025-04-12-pytorch-cuda-async-synchronize %})). 큰 입력에서도 8.3 ms가 늘었다.
 
 이 표는 GPU 1장·ResNet-50 한 모델의 결과이다. 모듈이 작고 많은 모델(예: 작은 Transformer 층을 수십 개 쌓은 모델)이나 CPU 학습에서는 hook 콜백의 파이썬 비용이 더 크게 보일 수 있다. 처음 한 바퀴만 잰 예비 측정에서는 같은 "hook 없음" 설정이 92.40 ms와 87.62 ms로 5% 차이가 났다. 그래서 바퀴를 반복해 범위를 함께 적었다.
 

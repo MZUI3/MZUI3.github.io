@@ -368,7 +368,7 @@ mean(per-sample) vs batch grad [fc2.bias]: 7.45e-09
 ![배치 크기별 per-sample gradient 시간과 메모리](/assets/img/posts/pytorch-torch-func-vmap/bench-per-sample.webp)
 _그림 3. 배치 크기별 per-sample gradient 계산 시간(왼쪽, 로그 축)과 추가 peak memory(오른쪽). 점선은 결과 텐서 크기이고, vmap의 메모리는 이 점선을 따라간다. (출처: 직접 작성)_
 
-루프 시간은 배치에 거의 정비례한다(B=8에서 256까지 32배일 때 21.5배). 샘플당 약 1.8 ms이고 대부분 작은 커널 실행과 파이썬 오버헤드이다. vmap은 같은 구간에서 6.9배만 늘었다. B=8에서는 커널이 GPU를 채우지 못해 시간이 고정비에 가깝고, B=256에 와서야 배치에 비례하는 구간에 들어선다. 그 결과 속도비가 4.7배에서 14.7배로 커진다.
+루프 시간은 B=32부터 배치에 거의 정비례한다. 샘플당 약 1.8 ms이고 대부분 작은 커널 실행과 파이썬 오버헤드이다. B=8에서 256까지 32배일 때는 21.5배 늘었다. vmap은 같은 구간에서 6.9배만 늘었다. B=8에서는 커널이 GPU를 채우지 못해 시간이 고정비에 가깝고, B=256에 와서야 배치에 비례하는 구간에 들어선다. 그 결과 속도비가 4.7배에서 14.7배로 커진다.
 
 메모리는 대부분 결과 텐서가 차지한다. per-sample gradient 하나가 파라미터 수만큼인 4.6 MiB이므로 B=256의 결과는 $$256 \times 4.6 \approx 1172$$ MiB이다. vmap의 peak 1335 MiB는 결과에 중간값 약 160 MiB를 더한 값이다. 루프는 결과의 약 2배(2344.6 MiB)를 썼다. 샘플별 `p.grad.clone()` 리스트를 마지막에 `torch.stack`으로 새 텐서에 복사하는 순간 두 벌이 동시에 살아 있기 때문이다. `chunk_size=32`도 같은 이유로 2배에 가깝다. `_chunked_vmap`은 청크별 결과를 모은 뒤 `_concat_chunked_outputs`로 이어 붙인다(`torch/_functorch/vmap.py`). 이 모델처럼 결과가 중간값보다 큰 경우 `chunk_size`는 메모리를 줄이지 못하고 시간만 늘린다.
 
