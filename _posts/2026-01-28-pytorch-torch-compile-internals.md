@@ -649,7 +649,7 @@ _그림 3. max-autotune은 후보 커널을 실제로 돌려 보느라 학습 st
 - **첫 step 시간으로 판단하지 않는다**: 컴파일은 첫 호출 때 일어난다. 학습 루프 벤치마크는 워밍업을 몇 step 넣고 잰다. 학습 모델은 forward·backward 그래프를 따로 컴파일하므로 backward의 첫 호출도 느리다.
 - **graph break부터 센다**: `torch._dynamo.explain(model)(x)`로 그래프 수와 이유를 본다. 학습 step 함수 안의 `loss.item()` 로깅, 디버그 `print`, 데이터 의존 `if`가 흔한 원인이다. break가 남아도 동작은 맞지만 그래프 경계마다 fusion이 끊긴다.
 - **break 없애기 순서**: 텐서로 유지 → `torch.where`/`torch.cond` → `capture_scalar_outputs` → `torch.compiler.disable`로 격리. 배포·CUDA Graph용이면 `fullgraph=True`로 회귀를 막는다.
-- **재컴파일 로그를 켠다**: `TORCH_LOGS="recompiles"`를 쓴다. shape, `train()`/`eval()`, `no_grad`, `requires_grad`, 파이썬 상수 속성이 guard에 들어간다. `recompile_limit`(기본 8)을 넘으면 그 함수는 조용히 eager로 돈다.
+- **재컴파일 로그를 켠다**: `TORCH_LOGS="recompiles"`를 쓴다. shape, `train()`/`eval()`, `no_grad`, `requires_grad`, 파이썬 상수 속성이 guard에 들어간다. `recompile_limit`(기본 8)을 넘으면 그 함수는 경고를 내고 eager로 돈다.
 - **가변 shape**: 기본 automatic dynamic이 두 번째 shape부터 동적 그래프를 만든다. 첫 shape부터 동적으로 하려면 `mark_dynamic`을 쓴다. 크기 0·1은 따로 특수화된다.
 - **`reduce-overhead`의 조건**: CUDA Graph는 입력 주소·shape이 고정되어야 하고, 출력 텐서는 다음 replay 때 덮어쓰인다. 출력을 step 사이에 보관하려면 `.clone()`한다. 자세한 제약은 CUDA Graphs 글에서 다룬다.
 - **`max-autotune`은 컴파일이 길다**: 후보 커널을 실제로 돌려 보고 고른다. 이 환경(SM 28개)에서는 행렬곱 템플릿이 꺼져 있어 얻는 것이 적었다. 큰 GPU에서는 결과가 다를 수 있다.

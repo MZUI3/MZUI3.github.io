@@ -463,7 +463,7 @@ for step in range(1, 11):
     step별 scale(log2): 40x 39x 38x 37x 36x 35x 34x 33x 32x 31x 30x 29x 28x 27x 26x 25x 24x 23x 22x 21x 20 20 20 20 20 20 20 20 20 20 20 20x 19 19x 18 18 18 18 18 18
 ```
 
-처음 20 step은 모두 건너뛰고 scale이 $$2^{20}$$까지 한 단계씩 내려온다. 그 뒤 32번째와 34번째 step에서 두 번 더 overflow가 나서 $$2^{18}$$에 자리 잡았다. 학습 초반 gradient 크기가 step마다 바뀌기 때문으로 보인다. 건너뛴 step은 파라미터를 바꾸지 않으므로 학습 시작 몇 step을 잃는 정도이다. 다만 learning rate scheduler가 step 수를 세고 있다면 건너뛴 step만큼 어긋난다. 첫 step을 건너뛰면 다음 경고가 나온다(`exp8_check.py`, `init_scale=2.0**40`으로 재현).
+처음 20 step은 모두 건너뛰고 scale이 $$2^{20}$$까지 한 단계씩 내려온다. 그 뒤 32번째와 34번째 step에서 두 번 더 overflow가 나서 $$2^{18}$$에 자리 잡았다. 학습 초반 gradient 크기가 step마다 바뀌기 때문으로 보인다. 건너뛴 step은 파라미터를 바꾸지 않으므로 그만큼 학습 step을 잃는다. 다만 learning rate scheduler가 step 수를 세고 있다면 건너뛴 step만큼 어긋난다. 첫 step을 건너뛰면 다음 경고가 나온다(`exp8_check.py`, `init_scale=2.0**40`으로 재현).
 
 ```text
 경고: Detected call of `lr_scheduler.step()` before `optimizer.step()`. In PyTorch 1.1.0 and later, you should call them in the opposite order: `optimizer.s

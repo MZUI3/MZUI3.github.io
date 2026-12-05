@@ -101,7 +101,7 @@ Self CUDA time total: 17.975ms
 - `Self CPU`는 그 이름의 구간 안에서 자식 연산자를 뺀 순수 CPU 시간이고, `CPU total`은 자식을 포함한 시간이다. `ProfilerStep*`의 `CPU total`은 기록한 step 전체의 CPU 시간 합이다.
 - `Self CUDA`·`CUDA total`은 그 연산자가 띄운 GPU 커널의 실행 시간이다. 커널 이름(`ampere_sgemm_128x64_nt` 등)으로 된 행은 GPU 쪽 이벤트라서 CPU 열이 0이다.
 
-`Optimizer.step#AdamW.step`이 두 번 나오는 것은 같은 구간이 CPU 쪽 `user_annotation`과 GPU 쪽 `gpu_user_annotation`으로 따로 기록되기 때문이다. `record_function`으로 이름 붙인 구간(`forward`, `backward`, `optimizer`)도 같다. GPU 쪽 행은 그 구간의 CPU 코드가 띄운 커널이 GPU에서 실제로 실행된 범위를 보여 준다. 위 표에서 `optimizer` 구간은 CPU에서 `CPU total` 기준으로 step당 약 1.0ms를 쓰지만, 그 구간이 띄운 커널은 GPU에서 step당 약 2.1ms를 쓴다. AdamW는 이 모델에서 GPU 시간의 35%를 차지한다. `ProfilerStep*`의 CPU 시간(step당 11.2ms)이 GPU 시간(step당 2.7ms)보다 훨씬 큰 것은 이 예가 작은 데다, `with_stack=True`가 파이썬 함수 호출까지 기록해 CPU 쪽 오버헤드를 키우기 때문으로 보인다. 이 trace에는 `python_function` 이벤트가 1345개 들어 있었다.
+`Optimizer.step#AdamW.step`이 두 번 나오는 것은 같은 구간이 CPU 쪽 `user_annotation`과 GPU 쪽 `gpu_user_annotation`으로 따로 기록되기 때문이다. `record_function`으로 이름 붙인 구간(`forward`, `backward`, `optimizer`)도 같다. GPU 쪽 행은 그 구간의 CPU 코드가 띄운 커널이 GPU에서 실제로 실행된 범위를 보여 준다. 위 표에서 `optimizer` 구간은 CPU에서 `CPU total` 기준으로 step당 약 1.0ms를 쓰지만, 그 구간이 띄운 커널은 GPU에서 step당 약 2.1ms를 쓴다. 표에서 AdamW 행의 `Self CUDA %`는 35%이다. 다만 분모에 warmup step의 커널도 들어 있어, 기록한 step만 보면 비중은 이보다 크다. `ProfilerStep*`의 CPU 시간(step당 11.2ms)이 GPU 시간(step당 2.7ms)보다 훨씬 큰 것은 이 예가 작은 데다, `with_stack=True`가 파이썬 함수 호출까지 기록해 CPU 쪽 오버헤드를 키우기 때문으로 보인다. 이 trace에는 `python_function` 이벤트가 1345개 들어 있었다.
 
 정렬 기준(`sort_by`)은 질문에 맞춰 고른다. GPU에서 오래 걸리는 연산을 찾으려면 `self_cuda_time_total`, CPU에서 오래 걸리는 파이썬 코드를 찾으려면 `self_cpu_time_total`, 메모리를 많이 잡는 연산을 찾으려면 `self_cuda_memory_usage`(`profile_memory=True`일 때)를 쓴다.
 
@@ -366,7 +366,7 @@ Synchronized DataLoader Pattern: 1 events matched.
 
 손실을 GPU 텐서에 더해 두고 20 step마다 한 번만 `.item()`을 부르면 `cudaStreamSynchronize`가 trace에서 사라진다. 벽시계 기준 step 시간은 48.1ms에서 45.2ms로 줄었다. 줄어든 폭(2.9ms)이 작은 이유는 B에서 이미 GPU가 81% 바빴기 때문이다.
 
-그림 2의 C 줄은 다른 문제를 보여 준다. 동기화가 없어졌는데도 GPU 줄 중간에 큰 틈이 생겼고, CPU 줄의 `fwd_bwd` 구간이 B보다 길어졌다(step당 34.7ms → 53.1ms). 프로파일러가 켜진 상태에서는 연산자 호출마다 기록 비용이 붙어 CPU 쪽이 느려진다. step당 커널 525개를 띄우는 CPU 시간이 GPU의 실행 시간(step당 약 36ms)을 넘어서면 큐가 비고, GPU가 CPU를 기다린다. 이것이 CPU launch bound 상태이다. 프로파일러를 끈 벽시계 측정에서는 C가 B보다 빨랐으니 이 틈에는 프로파일러가 부풀린 부분이 섞여 있다. 그래도 "CPU 쪽 launch 시간이 GPU 시간과 비슷하다"는 신호로는 유효하다. 프로파일러 trace는 병목의 위치를 알려 주고, 개선 폭은 프로파일러를 끈 측정으로 확인해야 한다.
+그림 2의 C 줄은 다른 문제를 보여 준다. 동기화가 없어졌는데도 GPU 줄 중간에 큰 틈이 생겼고, CPU 줄의 `fwd_bwd` 구간이 B보다 길어졌다(step당 34.7ms → 53.1ms). 프로파일러가 켜진 상태에서는 연산자 호출마다 기록 비용이 붙어 CPU 쪽이 느려진다. step당 커널 525개를 띄우는 CPU 시간이 GPU의 실행 시간(B에서 step당 약 36ms)을 넘어서면 큐가 비고, GPU가 CPU를 기다린다. 이것이 CPU launch bound 상태이다. 프로파일러를 끈 벽시계 측정에서는 C가 B보다 빨랐으니 이 틈에는 프로파일러가 부풀린 부분이 섞여 있다. 그래도 "CPU 쪽 launch 시간이 GPU 시간과 비슷하다"는 신호로는 유효하다. 프로파일러 trace는 병목의 위치를 알려 주고, 개선 폭은 프로파일러를 끈 측정으로 확인해야 한다.
 
 커널 크기를 보면 이유가 드러난다. 기록한 step 안에서 CPU가 launch한 커널을 `correlation`으로 짝지어 모으고, 행렬곱(이름에 `gemm`이 들어간 것)과 나머지로 나누면 다음과 같다(`kern_break.py`, step당 값).
 

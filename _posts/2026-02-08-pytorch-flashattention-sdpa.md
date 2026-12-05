@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `F.scaled_dot_product_attention`, `torch.nn.attention.sdpa_kernel`, `SDPBackend`, `torch.backends.cuda.can_use_*`, `flex_attention`
 {: .prompt-tip }
 
-> 시퀀스 길이를 4096에서 8192로 늘렸더니 직접 짠 attention 한 층이 forward만으로 4 GB를 넘게 썼고 학습 단계에서는 OOM이 났다. 같은 텐서를 `F.scaled_dot_product_attention`에 넣으면 16 MB로 끝난다. 계산 결과는 같은데 메모리가 수백 배 차이 나는 이유는 무엇이고, PyTorch는 그 안에서 어떤 커널을 골랐는가.
+> 시퀀스 길이를 4096에서 8192로 늘렸더니 직접 짠 attention 한 층이 forward만으로 4 GB를 넘게 썼고, 같은 계산을 하는 MATH 백엔드는 학습 단계에서 OOM이 났다. 같은 텐서를 `F.scaled_dot_product_attention`에 넣으면 16 MB로 끝난다. 계산 결과는 같은데 메모리가 수백 배 차이 나는 이유는 무엇이고, PyTorch는 그 안에서 어떤 커널을 골랐는가.
 
 ## 1. 문제 재현: N×N 행렬 하나가 메모리를 다 쓴다
 
@@ -462,7 +462,7 @@ _그림 3. 마스크 없는 경우의 forward+backward 시간과 추가 peak mem
 - **메모리 증가율**이 다르다. MATH는 N이 2배가 될 때 약 4배(1,052 → 4,152 MB)로 늘고, N=8192에서 7.2GB 상한을 넘었다. 융합 커널 두 개는 정확히 2배씩 늘어난다. N=4096에서 EFFICIENT의 추가 메모리는 MATH의 약 1/73이다. 융합 커널이 더 쓰는 메모리는 출력·gradient·logsumexp처럼 $$N \times d$$ 또는 $$N$$ 크기의 텐서뿐이다.
 - forward+backward 시간은 N=1024~4096에서 EFFICIENT가 MATH보다 4.7~5.0배, cuDNN이 6.9~7.7배 빠르다. 메모리 왕복을 줄인 효과가 시간에도 그대로 나타난다.
 - forward는 두 융합 커널이 비슷하고, backward에서 cuDNN이 EFFICIENT보다 빠르다. N=16384의 forward+backward는 cuDNN 202 ms, EFFICIENT 338 ms이다. 그런데 4.3절에서 본 대로 기본 우선순위로는 EFFICIENT가 선택된다. 이 GPU에서는 `set_priority=True`로 cuDNN을 앞에 두는 것이 학습 속도에 유리했다.
-- `is_causal=True`는 N이 2048 이상이면 시간이 약 0.5배가 된다. 가려진 타일을 건너뛰므로 계산량이 절반이 된다. N이 작으면 비율이 1에 가깝다. 블록 수가 적어 건너뛸 수 있는 타일의 비중이 작고, 커널을 실행할 때 드는 고정 비용의 몫이 크기 때문으로 보인다.
+- `is_causal=True`는 N이 2048 이상이면 시간이 약 0.5배가 된다. 가려진 타일을 건너뛰므로 계산량이 절반이 된다. N이 작으면 비율이 1에 더 가깝다. 블록 수가 적어 건너뛸 수 있는 타일의 비중이 작고, 커널을 실행할 때 드는 고정 비용의 몫이 크기 때문으로 보인다.
 - 시간은 둘 다 $$N^2$$에 비례한다(N이 2배일 때 약 4배). FlashAttention 계열은 메모리를 줄일 뿐 계산량 $$O(N^2 d)$$는 그대로이다.
 
 이 수치는 RTX 3060(sm86) 한 장의 결과이다. FlashAttention-2 논문은 A100에서 FLASH 커널이 이론 최대 FLOPS의 50~73%에 이른다고 보고한다. 이 환경에는 FLASH 커널이 없어 그 비교는 하지 못했다.

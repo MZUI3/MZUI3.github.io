@@ -398,7 +398,7 @@ eval 모드에서는 원래 forward 사용: (3, 256)
 
 ### 측정: mode별 추론 시간
 
-1장·5장과 같은 MLP의 추론(`torch.no_grad()`)을 eager, 수동 CUDA Graph, `compile` 기본 mode, `reduce-overhead`로 비교했다(`e5_compile_modes.py`). 각각 10회 워밍업한 뒤 CUDA Event로 100번 재서 중앙값을 적었고, TF32 행렬곱을 켰다(`torch.set_float32_matmul_precision("high")`).
+5장과 같은 MLP의 추론(`torch.no_grad()`)을 eager, 수동 CUDA Graph, `compile` 기본 mode, `reduce-overhead`로 비교했다(`e5_compile_modes.py`). 각각 10회 워밍업한 뒤 CUDA Event로 100번 재서 중앙값을 적었고, TF32 행렬곱을 켰다(`torch.set_float32_matmul_precision("high")`).
 
 ```text
 B=   64 | eager 1.527 ms | manual graph 0.150 ms | compile default 1.225 ms | compile reduce-overhead 0.270 ms | 첫 3회 호출(컴파일 포함): {'default': '3.7s', 'reduce-overhead': '1.2s'}
@@ -508,7 +508,7 @@ B= 32768 eager   26.919 ms | graph   25.647 ms | x 1.05
 ![배치 크기별 학습 1스텝 시간](/assets/img/posts/pytorch-cuda-graphs/batch-sweep.webp)
 _그림 4. eager 시간은 배치 2048까지 5.5~6.8 ms로 평평하다. CPU launch가 병목이기 때문이다. CUDA Graph 시간은 배치에 따라 GPU 계산만큼 늘고, 배치 8192부터 두 선이 만난다. (출처: 직접 작성)_
 
-eager 시간은 배치 1부터 2048까지 5.5~6.8 ms로 거의 평평했다. 이 구간의 step 시간은 GPU 계산량이 아니라 커널 수가 정한다. CUDA Graph 시간은 배치 1에서 0.474 ms로 시작해 배치에 따라 늘었다. 이 값이 이 모델의 실제 GPU 계산 시간에 가깝다. 배치 512까지는 GPU 계산이 1 ms 아래라 10배 안팎의 이득이 났다. 배치 2048에서는 GPU 계산(2.5 ms)이 CPU launch 시간(약 6 ms)의 40% 수준이 되어 이득이 2.55배로 줄었다. 배치 8192부터는 GPU 계산이 CPU launch보다 길어져 launch가 GPU 실행 뒤에 숨고, 이득이 사라졌다(1.05~1.13배).
+eager 시간은 배치 1부터 2048까지 5.5~6.8 ms로 거의 평평했다. 이 구간의 step 시간은 GPU 계산량이 아니라 커널 수가 정한다. CUDA Graph 시간은 배치 1에서 0.474 ms로 시작해 배치에 따라 늘었다. 이 값이 이 모델의 실제 GPU 계산 시간에 가깝다. 배치 512까지는 GPU 계산이 1 ms 아래라 많게는 10배가 넘는 이득이 났다. 배치 2048에서는 GPU 계산(2.5 ms)이 CPU launch 시간(약 6 ms)의 40% 수준이 되어 이득이 2.55배로 줄었다. 배치 8192부터는 GPU 계산이 CPU launch보다 길어져 launch가 GPU 실행 뒤에 숨고, 이득이 사라졌다(1.05~1.13배).
 
 eager 시간은 실행마다 흔들렸다. 같은 배치 64 학습 스텝이 5장에서는 4.394 ms였는데, 이 실험의 배치 32·128은 6.6~6.8 ms였다. CPU launch bound 구간의 eager 시간은 CPU 부하에 민감하다. 이 환경에서는 다른 프로세스가 CPU를 같이 쓰고 있었다. graph 시간은 실행 사이에 거의 차이가 없었다. 이 측정은 MLP 하나로 한 것이고, 그래프 이득이 사라지는 배치 크기는 모델의 커널 수와 커널 크기에 따라 달라진다.
 
@@ -535,7 +535,7 @@ eager 시간은 실행마다 흔들렸다. 같은 배치 64 학습 스텝이 5�
 
 - 작은 커널 하나를 eager로 launch하는 CPU 비용은 이 환경에서 약 23~27 µs였다. 커널의 GPU 시간이 이보다 짧으면 GPU는 대부분의 시간을 기다린다.
 - CUDA Graph는 커널 목록과 포인터를 기록해 두고 launch 한 번으로 다시 실행한다. 이 덕분에 커널 200개의 CPU 비용이 약 5 ms에서 0.12~0.16 ms로 줄었다. 대가는 정적 입력·출력, 고정 shape, 동기화 금지라는 제약이다.
-- 학습 스텝 전체(forward·backward·Adam)를 캡처하면 결과는 eager와 비트 단위로 같았고, 배치 128 이하에서 7.9~11.8배 빨랐다. 배치 8192부터는 이득이 1.1배 아래로 사라졌다.
+- 학습 스텝 전체(forward·backward·Adam)를 캡처하면 결과는 eager와 비트 단위로 같았고, 배치 128 이하에서 7.9~11.8배 빨랐다. 배치 8192를 넘으면 이득이 1.1배 아래로 사라졌다.
 - `torch.compile(mode="reduce-overhead")`는 cudagraph trees로 같은 일을 자동으로 한다. 캡처할 수 없는 그래프는 조용히 건너뛰고, replay 단계의 출력 덮어쓰기도 오류 없이 지나가므로 카운터와 `clone()`을 챙긴다.
 
 다음 글 [FlashAttention 원리와 SDPA 백엔드]({% post_url 2026-02-08-pytorch-flashattention-sdpa %})에서는 커널 수가 아니라 메모리 왕복을 줄이는 최적화를 다룬다.
