@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] 양자화 정리: PTQ와 QAT, dynamic·static quantization 실습"
 date: 2026-11-12 23:41:00 +0900
+last_modified_at: 2026-12-11 23:20:00 +0900
 categories: [PyTorch, Deployment]
 tags: [pytorch, quantization, int8, ptq, qat, torchao, pt2e, onednn]
 description: "affine 양자화의 scale·zero point부터 dynamic·static PTQ·QAT까지 PyTorch 2.11에서 직접 돌려 본다. CIFAR-10 ResNet-18을 CPU INT8로 바꿔 정확도·크기·지연 시간을 재고, VNNI 없는 CPU에서 per-channel PTQ가 떨어지는 원인과 2비트에서 QAT가 필요한 이유를 실험으로 보인다."

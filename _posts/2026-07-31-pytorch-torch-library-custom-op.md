@@ -1,6 +1,7 @@
 ---
 title: "[PyTorch] torch.library 커스텀 op: 직접 만든 연산을 torch.compile과 호환시키기"
 date: 2026-07-31 22:33:00 +0900
+last_modified_at: 2026-12-11 23:20:00 +0900
 categories: [PyTorch, Custom Ops]
 tags: [pytorch, torch-library, custom-op, torch-compile, graph-break, fake-tensor, triton, opcheck]
 description: "scipy 함수나 pybind11 확장을 torch.compile 안에서 부르면 graph break가 난다. torch.library.custom_op로 스키마·fake 커널·autograd를 붙여 그래프 하나로 만들고, opcheck로 등록 오류를 잡고, Triton 커널은 triton_op로 감싸 Inductor가 직접 부르게 한다."
