@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `torch.library.custom_op`, `register_fake`, `register_autograd`, `register_kernel`, `torch.library.opcheck`, `torch.library.triton_op`, `wrap_triton`, `TORCH_LIBRARY`
 {: .prompt-tip }
 
-> 모델에 `torch.compile`을 걸었는데 기대만큼 빨라지지 않는다. `torch._dynamo.explain`을 찍어 보니 그래프가 네 조각이다. 원인은 활성화 함수 하나이다. 이 함수는 `scipy.special.erf`를 부른다. 함수 자체는 맞게 동작한다. 문제는 Dynamo가 그 안을 읽지 못한다는 것이다. 그래서 호출 앞뒤에서 그래프를 끊고 파이썬으로 돌아간다. 이 글은 이런 함수를 PyTorch 연산자로 등록해 그래프 안에 노드 하나로 남기는 방법을 다룬다. 사용자 정의 연산(custom operator)을 쓴다.
+> 모델에 `torch.compile`을 걸었는데 기대만큼 빨라지지 않는다. `torch._dynamo.explain`을 찍어 보니 그래프가 네 조각이다. 원인은 `scipy.special.erf`를 부르는 활성화 함수 하나이다. 함수 자체는 맞게 동작한다. 하지만 Dynamo가 그 안을 읽지 못해 호출 앞뒤에서 그래프를 끊고 파이썬으로 돌아간다. 이 글은 이런 함수를 PyTorch의 사용자 정의 연산(custom operator)으로 등록해 그래프 안에 노드 하나로 남기는 방법을 다룬다.
 
 ## 1. 문제 재현: 어떤 호출이 graph break를 내나
 
@@ -66,14 +66,14 @@ for name, act, dev in [("numpy", numpy_gelu, "cuda"), ("triton", triton_softmax,
   reason: Attempted to call function marked as skipped Explanation: Dynamo does not know how to trace the builtin `fused_gelu_cpu.pybind11_detail_function_record_v1_msvc_md_mscver1
 ```
 
-처음 예상은 numpy와 Triton 둘 다 break를 낸다는 것이었다. 결과는 달랐다. 두 경우 모두 그래프가 하나이다.
+처음에는 numpy와 Triton 둘 다 break를 낼 것으로 예상했다. 결과는 달랐다. 두 경우 모두 그래프가 하나이다.
 
 - numpy: Dynamo는 numpy 배열 연산을 `torch._numpy` 위의 텐서 연산으로 바꿔 추적한다. `.cpu().numpy()`와 `np.tanh`, 산술이 모두 그래프에 들어갔다(op 11개).
 - Triton: Dynamo는 `@triton.jit` 커널 호출을 그래프 노드로 기록한다. 이 기능은 `torch/_higher_order_ops/triton_kernel_wrap.py`에 있다. [#44 글]({% post_url 2026-04-09-triton-fused-softmax %})의 커널을 손대지 않고 불러도 break가 없었다.
 
 break가 난 쪽은 Dynamo가 모르는 코드이다. `scipy.special.erf`는 numpy ufunc이지만 `torch._numpy`에 대응 연산이 없다. pybind11 함수는 파이썬 바이트코드가 없는 builtin이라서 읽을 수가 없다. 에러 문구의 힌트도 같은 방향을 가리킨다. 출력에서 줄인 힌트 끝부분은 "third-party C/C++ Python extension이면 PyTorch가 이해하는 custom operator로 감싸라"는 내용이다.
 
-scipy 경우에 break 이유는 두 개 찍혔는데 break 수는 3이다. 그래프마다 FX 코드를 출력하면 이유를 알 수 있다.
+scipy 쪽은 break 이유가 두 개 찍혔는데 break 수는 3이다. 그래프마다 FX 코드를 출력하면 이유를 알 수 있다.
 
 ```python
 # e1b_graphs.py
@@ -90,7 +90,7 @@ graph 2: wrapped_add = torch__dynamo_utils_wrapped_add(1.0, l_stack3_);  l_stack
 graph 3: mul = l_stack0_ * 2;  l_stack0_ = None | sum_1 = mul.sum(dim = 1);  mul = None
 ```
 
-Dynamo는 `f`를 추적하다가 `scipy_gelu` 안으로 inline 하려고 시도한다. 그 안에서 지원하지 않는 호출을 만나면 inline을 포기하고 `f` 쪽 호출 지점에서 그래프를 끊는다(graph 0). `scipy_gelu`는 자기 프레임에서 따로 컴파일된다. 이 프레임은 `erf` 앞(graph 1)과 뒤(graph 2)로 다시 갈린다. 마지막으로 `f`로 돌아와 나머지(graph 3)를 컴파일한다. 바깥 프레임의 break 1번과 안쪽 프레임의 break 2번을 합쳐 3번이다.
+Dynamo는 `f`를 추적하다가 `scipy_gelu` 안으로 inline하려고 한다. 그 안에서 지원하지 않는 호출을 만나면 inline을 포기하고 `f` 쪽 호출 지점에서 그래프를 끊는다(graph 0). `scipy_gelu`는 자기 프레임에서 따로 컴파일된다. 이 프레임은 `erf` 앞(graph 1)과 뒤(graph 2)로 다시 갈린다. 마지막으로 `f`로 돌아와 나머지(graph 3)를 컴파일한다. 바깥 프레임의 break 1번과 안쪽 프레임의 break 2번을 합쳐 3번이다.
 
 ![graph break와 custom op 비교](/assets/img/posts/pytorch-torch-library-custom-op/graph-break-vs-custom-op.webp)
 _그림 1. scipy 함수를 그대로 부르면 그래프가 넷으로 갈린다. custom op로 등록하면 그래프 하나 안에 불투명한 노드 하나로 들어간다. (출처: 직접 작성)_
@@ -184,9 +184,9 @@ out abs max: 11795.607421875  fwd max|diff|: 0.001953125
 grad max|diff|: 1.52587890625e-05
 ```
 
-그래프가 하나가 됐다. `torch.ops.blog.scipy_gelu.default`가 노드 하나로 들어갔다. `fullgraph=True`로도 컴파일되므로 break가 없다는 뜻이다. 순전파 차이 0.00195는 출력 크기가 약 1.2만인 값의 float32 반올림 오차이다(상대 오차 약 $$1.7 \times 10^{-7}$$). compile된 쪽은 `* 2`와 `sum`을 합친 커널을 쓰므로 덧셈 순서가 다르다.
+그래프가 하나가 됐고 `torch.ops.blog.scipy_gelu.default`가 노드 하나로 들어갔다. `fullgraph=True`로도 컴파일되므로 break는 없다. 순전파 차이 0.00195는 출력 크기가 약 1.2만인 값의 float32 반올림 오차이다(상대 오차 약 $$1.7 \times 10^{-7}$$). compile된 쪽은 `* 2`와 `sum`을 합친 커널을 쓰므로 덧셈 순서가 다르다.
 
-`custom_op`로 만든 연산자는 compile에게 불투명(opaque)하다. Dynamo와 AOTAutograd는 함수 본문을 들여다보지 않는다. 그래서 numpy·scipy·C 확장 무엇을 불러도 된다. 대신 컴파일러는 출력의 shape·dtype·stride를 본문 없이 알아야 한다. 그 정보를 주는 것이 `register_fake`이다.
+`custom_op`로 만든 연산자는 compile이 보기에 불투명(opaque)하다. Dynamo와 AOTAutograd는 함수 본문을 들여다보지 않는다. 그래서 numpy·scipy·C 확장 무엇을 불러도 된다. 대신 컴파일러는 출력의 shape·dtype·stride를 본문 없이 알아야 한다. 그 정보는 `register_fake`로 준다.
 
 ## 3. `register_fake`, `register_autograd`, `register_kernel`
 
@@ -220,7 +220,7 @@ RuntimeError when making fake tensor call
   Developer debug context:
 ```
 
-Dynamo는 그래프를 만들 때 실제 데이터 없이 FakeTensor로 각 노드를 한 번 실행한다. FakeTensor는 shape·dtype·device·stride만 있고 저장 공간이 없는 텐서이다. 내장 연산은 모두 meta 구현이 있어서 이 실행이 된다. 사용자 연산은 본문이 `.numpy()`를 부르므로 FakeTensor로 실행할 수 없다. 그래서 출력 메타데이터를 계산하는 함수를 따로 받는다. 이것이 fake 커널(예전 이름 abstract impl, meta kernel)이다.
+Dynamo는 그래프를 만들 때 실제 데이터 없이 FakeTensor로 각 노드를 한 번 실행한다. FakeTensor는 shape·dtype·device·stride만 있고 저장 공간이 없는 텐서이다. 내장 연산은 모두 meta 구현이 있어서 이렇게 실행할 수 있다. 사용자 연산은 본문이 `.numpy()`를 부르므로 FakeTensor로 실행할 수 없다. 그래서 출력 메타데이터를 계산하는 함수를 따로 받는데, 이 함수가 fake 커널(예전 이름 abstract impl, meta kernel)이다.
 
 fake 커널의 규칙은 `torch/library.py`의 `register_fake` docstring에 있다.
 
@@ -233,7 +233,7 @@ fake 커널의 규칙은 `torch/library.py`의 `register_fake` docstring에 있�
 
 ### 3.2 `register_autograd`
 
-`custom_op`로 만든 연산자는 기본으로 미분이 안 된다. 본문이 numpy를 부르므로 autograd가 그래프를 기록할 수 없기 때문이다. backward 공식은 `register_autograd`로 붙인다. 형태는 [torch.autograd.Function]({% post_url 2025-04-24-pytorch-custom-autograd-function %})과 비슷하다. 차이는 `forward`를 따로 쓰지 않는다는 점이다. 순전파는 연산자 자신이 하고, `setup_context`가 저장할 값만 고른다.
+`custom_op`로 만든 연산자는 기본으로 미분이 안 된다. 본문이 numpy를 부르므로 autograd가 그래프를 기록할 수 없기 때문이다. backward 공식은 `register_autograd`로 붙인다. 형태는 [torch.autograd.Function]({% post_url 2025-04-24-pytorch-custom-autograd-function %})과 비슷하다. 다만 `forward`를 따로 쓰지 않는다. 순전파는 연산자 자신이 하고 `setup_context`가 저장할 값만 고른다.
 
 ```python
 # ops.py (이어서)
@@ -296,7 +296,7 @@ cuda 입력:
   -> cuda(torch) 커널
 ```
 
-출력의 설치 경로(`D:\...\torch\_library\custom_ops.py:942`)는 `<custom_ops.py>`로 줄였다. `torch._C._dispatch_dump`는 연산자가 dispatcher의 어느 키에 커널을 가졌는지 보여 준다. `CPU`와 `CUDA` 키에 각각 커널이 있다. 입력 텐서의 장치에 따라 다른 함수가 불렸다. 장치를 정하지 않은 `blog::scipy_gelu`는 어떤가. `CPU`·`CUDA` 대신 `CompositeExplicitAutograd` 키 하나에 등록된다. 이 키는 모든 백엔드에 공통으로 쓰는 커널 자리이다.
+출력의 설치 경로(`D:\...\torch\_library\custom_ops.py:942`)는 `<custom_ops.py>`로 줄였다. `torch._C._dispatch_dump`는 연산자의 커널이 dispatcher의 어느 키에 등록됐는지 보여 준다. `CPU`와 `CUDA` 키에 각각 커널이 있고 입력 텐서의 장치에 따라 다른 함수가 불렸다. 장치를 정하지 않은 `blog::scipy_gelu`는 `CPU`·`CUDA` 대신 `CompositeExplicitAutograd` 키 하나에 등록된다. 이 키는 모든 백엔드에 공통으로 쓰는 커널 자리이다.
 
 ```text
 ===== blog::scipy_gelu
@@ -311,16 +311,16 @@ CompositeExplicitAutograd[alias]: registered at <custom_ops.py> :: (none) [ boxe
 
 (`e6_dump.py`의 출력, 경로를 줄였다.)
 
-`custom_op` 하나가 dispatcher에 커널 서너 개를 등록하는 셈이다. 그림 2에 정리했다. `register_fake`는 `Meta` 키와 파이썬 쪽 fake 레지스트리에 들어간다. `register_autograd`의 공식은 `Autograd` 키 커널이 호출한다. 함수 본문은 `CompositeExplicitAutograd`나 장치 키로 간다. 입력을 바꾸는 연산이면 `ADInplaceOrView` 키에 버전 카운터를 올리는 커널이 하나 더 붙는다. dispatch key가 어떤 순서로 선택되는지는 [PyTorch Dispatcher 구조]({% post_url 2026-06-17-pytorch-dispatcher %})에서 다룬다.
+`custom_op` 하나가 dispatcher에 커널 서너 개를 등록한다. 그림 2에 정리했다. `register_fake`는 `Meta` 키와 파이썬 쪽 fake 레지스트리에 들어간다. `register_autograd`의 공식은 `Autograd` 키 커널이 호출한다. 함수 본문은 `CompositeExplicitAutograd`나 장치 키로 간다. 입력을 바꾸는 연산이면 `ADInplaceOrView` 키에 버전 카운터를 올리는 커널이 하나 더 붙는다. dispatch key가 어떤 순서로 선택되는지는 [PyTorch Dispatcher 구조]({% post_url 2026-06-17-pytorch-dispatcher %})에서 다룬다.
 
 ![custom_op 등록 구조](/assets/img/posts/pytorch-torch-library-custom-op/custom-op-registration.webp)
 _그림 2. custom_op 하나가 dispatcher의 Autograd, (ADInplaceOrView), 백엔드, Meta 키에 커널을 등록한다. compile은 Meta 커널만 부른다. (출처: torch/_library/custom_ops.py를 바탕으로 직접 작성)_
 
-장치 키의 커널은 `backend_impl`로 한 번 감싸져 등록된다(`custom_ops.py`의 `register_kernel`). 이 래퍼는 본문 결과를 받은 뒤 `utils._c_check_aliasing_constraint`로 출력이 입력과 메모리를 공유하지 않는지 검사한다. 4장 `bad_alias`의 오류 문구가 여기서 나온다.
+장치 키의 커널은 `backend_impl`로 한 번 감싸서 등록한다(`custom_ops.py`의 `register_kernel`). 이 래퍼는 본문 결과를 받은 뒤 `utils._c_check_aliasing_constraint`로 출력이 입력과 메모리를 공유하지 않는지 검사한다. 4장 `bad_alias`의 오류 문구가 여기서 나온다.
 
 ## 4. `torch.library.opcheck`로 등록 검증하기
 
-`mutates_args`, fake 커널, autograd 등록은 모두 사람이 적는 메타데이터이다. 틀려도 eager에서는 대부분 티가 나지 않는다. compile했을 때만 틀린 값이나 이상한 오류로 나타난다. `torch.library.opcheck`는 이 메타데이터를 실제 실행 결과와 비교해서 검사한다(`torch/library.py`, 실제 검사는 `torch/testing/_internal/optests/`). 기본으로 검사 네 가지를 돌린다.
+`mutates_args`, fake 커널, autograd 등록은 모두 사람이 적는 메타데이터이다. 틀려도 eager에서는 대부분 티가 나지 않고 compile했을 때만 틀린 값이나 이상한 오류로 나타난다. `torch.library.opcheck`는 이 메타데이터를 실제 실행 결과와 비교해서 검사한다(`torch/library.py`, 실제 검사는 `torch/testing/_internal/optests/`). 기본으로 검사 네 가지를 돌린다.
 
 | 검사 | 확인하는 것 |
 |---|---|
@@ -400,7 +400,7 @@ report("bad_alias", bad_alias, (x.detach(),))
 
 틀린 세 경우가 각각 다른 검사에 걸렸다. 결과에서 읽을 점은 두 가지이다.
 
-- `bad_fake`는 `test_aot_dispatch_dynamic`을 통과했다. 이 검사는 출력 값만 비교하는데, 컴파일된 그래프가 실제 커널의 진짜 출력을 그대로 돌려줬기 때문이다. 하지만 fake shape이 틀리면 뒤에 오는 연산이 잘못된 shape을 기준으로 컴파일된다. end-to-end 검사가 통과했다고 메타데이터가 맞다는 보장은 없다. 네 검사를 모두 돌려야 하는 이유이다.
+- `bad_fake`는 `test_aot_dispatch_dynamic`을 통과했다. 이 검사는 출력 값만 비교하는데, 컴파일된 그래프가 실제 커널의 진짜 출력을 그대로 돌려줬기 때문이다. 하지만 fake shape이 틀리면 뒤에 오는 연산이 잘못된 shape을 기준으로 컴파일된다. end-to-end 검사가 통과했다고 메타데이터가 맞다는 보장은 없다. 그래서 네 검사를 모두 돌려야 한다.
 - `bad_mutate`는 eager에서 아무 오류 없이 돈다. `test_schema`만 이 문제를 잡았다.
 
 ### 4.1 실제로 잡힌 버그: float64 승격
@@ -424,17 +424,17 @@ grad max|diff|: 1.52587890625e-05
   test_aot_dispatch_dynamic    SUCCESS
 ```
 
-`np.sqrt(2.0)`은 `np.float64` 스칼라이다. NumPy 2의 승격 규칙(NEP 50)에서 파이썬 `float`은 "약한" 스칼라라서 배열 dtype을 따른다. 그러나 `np.float64`는 강한 타입이라 float32 배열을 float64로 끌어올린다. 그래서 실제 출력은 float64였다. fake 커널은 `empty_like(x)`로 float32라고 답했다. compile된 코드는 float32라고 믿고 뒤 연산을 만든다. 실제로 float64 버퍼가 오자 결과가 `nan`이 됐다. eager에서는 dtype이 바뀐 줄도 모르고 다음 연산이 float64로 계산하므로 티가 나지 않는다. 메타데이터를 손으로 적는 API에서 이런 실수가 생긴다. 그래서 등록한 연산자마다 대표 입력으로 `opcheck`를 돌린다. `math.sqrt`로 바꾼 뒤에는 네 검사가 모두 통과했다(위 출력).
+`np.sqrt(2.0)`은 `np.float64` 스칼라이다. NumPy 2의 승격 규칙(NEP 50)에서 파이썬 `float`은 "약한" 스칼라라서 배열 dtype을 따르지만 `np.float64`는 강한 타입이라 float32 배열을 float64로 끌어올린다. 그래서 실제 출력은 float64였는데 fake 커널은 `empty_like(x)`로 float32라고 답했다. compile된 코드는 float32라고 믿고 뒤 연산을 만든다. 실제로 float64 버퍼가 오자 결과가 `nan`이 됐다. eager에서는 dtype이 바뀐 줄도 모르고 다음 연산이 float64로 계산하므로 티가 나지 않는다. 메타데이터를 손으로 적는 API에서는 이런 실수가 생기므로 등록한 연산자마다 대표 입력으로 `opcheck`를 돌린다. `math.sqrt`로 바꾼 뒤에는 네 검사가 모두 통과했다(위 출력).
 
 ## 5. Triton 커널 감싸기: `triton_op`와 `wrap_triton`
 
-1장에서 Triton 커널은 그대로 불러도 break가 나지 않았다. 그러면 Triton 커널을 등록할 이유가 있는가. `torch/_library/triton.py`의 `triton_op` docstring은 등록하지 않는 쪽을 먼저 권한다. 더 단순하기 때문이다. 연산자로 만드는 것은 이 커널이 내장 연산처럼 동작해야 할 때이다. 예를 들면 다음 경우이다.
+1장에서 Triton 커널은 그대로 불러도 break가 나지 않았다. 그러면 Triton 커널을 등록할 이유가 있는가. `torch/_library/triton.py`의 `triton_op` docstring은 등록하지 않는 쪽을 먼저 권한다. 더 단순하기 때문이다. 커널이 내장 연산처럼 동작해야 할 때는 연산자로 만든다. 예를 들면 다음과 같은 경우이다.
 
 - 텐서 서브클래스나 `TorchDispatchMode` 아래에서 어떻게 동작할지 정해야 할 때
 - autograd 공식을 연산자에 붙여 두고 여러 곳에서 쓰고 싶을 때
 - `torch.export` 결과에 이름 있는 연산자 노드로 남기고 싶을 때
 
-이때 `custom_op`로도 감쌀 수 있다. 다만 그러면 커널이 불투명해진다. `triton_op`는 연산자를 만들되 Inductor가 안의 Triton 커널을 볼 수 있게 한다. 같은 #44 softmax 커널을 두 방식으로 감쌌다. 커널 코드는 [#44 글]({% post_url 2026-04-09-triton-fused-softmax %})의 `softmax_kernel`이다. 커널 안의 한글 주석만 ASCII로 바꿨다(이유는 5.1절).
+이때 `custom_op`로도 감쌀 수 있지만 그러면 커널이 불투명해진다. `triton_op`는 연산자를 만들되 Inductor가 안의 Triton 커널을 볼 수 있게 한다. 같은 #44 softmax 커널을 두 방식으로 감쌌다. 커널 코드는 [#44 글]({% post_url 2026-04-09-triton-fused-softmax %})의 `softmax_kernel`이다. 커널 안의 한글 주석만 ASCII로 바꿨다(이유는 5.1절).
 
 ```python
 # ops.py (이어서)
@@ -478,15 +478,15 @@ softmax.register_autograd(_softmax_backward, setup_context=_softmax_setup)
 softmax_opaque.register_autograd(_softmax_backward, setup_context=_softmax_setup)
 ```
 
-`triton_op` 쪽에는 `register_fake`가 없다. 본문이 `torch.empty_like`과 `wrap_triton` 호출뿐이므로, FakeTensor로 본문을 그대로 실행하면 shape이 나온다. `wrap_triton`이 붙은 커널은 FakeTensor 아래에서 launch되지 않는다. 대신 커널 호출을 higher-order op(`triton_kernel_wrapper_mutation`)로 기록한다. softmax backward는 #44 글 6장의 공식 $$y \odot (g - \sum_j g_j y_j)$$를 PyTorch 연산으로 쓴 것이다. 4장 `opcheck`에서 `softmax triton_op`의 네 검사가 모두 통과했다.
+`triton_op` 쪽에는 `register_fake`가 없다. 본문이 `torch.empty_like`과 `wrap_triton` 호출뿐이므로 FakeTensor로 본문을 그대로 실행하면 shape이 나온다. `wrap_triton`이 붙은 커널은 FakeTensor 아래에서 launch되지 않는다. 대신 커널 호출이 higher-order op(`triton_kernel_wrapper_mutation`)로 기록된다. softmax backward는 #44 글 6장의 공식 $$y \odot (g - \sum_j g_j y_j)$$를 PyTorch 연산으로 쓴 것이다. 4장 `opcheck`에서 `softmax triton_op`의 네 검사가 모두 통과했다.
 
 `triton_op` 소스를 따라가면 차이가 보인다(`torch/_library/triton.py`).
 
 1. `custom_op`을 똑같이 만든다. eager 경로는 `set_wrap_triton_enabled(False)`로 감싼다. 일반 텐서에 HOP dispatch를 거치면 docstring 기준 약 1 ms가 더 들기 때문이다. 이 경우 `wrap_triton`은 커널을 바로 launch한다.
-2. `FunctionalTensorMode`에 `functional_decomp` 규칙을 하나 등록한다. compile(AOTAutograd functionalization) 중에는 연산자 노드를 남기지 않는다. 대신 본문을 그대로 실행해 안의 `wrap_triton` 커널 호출을 그래프에 풀어 넣는다.
+2. `FunctionalTensorMode`에 `functional_decomp` 규칙을 하나 등록한다. compile(AOTAutograd functionalization) 중에는 연산자 노드를 남기지 않고 본문을 그대로 실행해 안의 `wrap_triton` 커널 호출을 그래프에 풀어 넣는다.
 3. `torch.export`에서는 이 분해를 끈다. 결과 그래프에 `blog::softmax` 연산자가 남는다. 직렬화할 그래프에 Triton 소스를 넣지 않기 위해서이다(소스 주석 `NOTE [Export custom triton op]`).
 
-Inductor가 만든 코드에서 확인했다. 함수는 `(x @ w) * 0.125 + b → softmax → (h * 2 - 1).relu()`이다. `run_and_get_code`로 생성 코드를 받아 `call()` 함수 안의 커널 호출 줄만 골랐다.
+이 차이를 Inductor가 만든 코드에서 확인했다. 함수는 `(x @ w) * 0.125 + b → softmax → (h * 2 - 1).relu()`이다. `run_and_get_code`로 생성 코드를 받아 `call()` 함수 안의 커널 호출 줄만 골랐다.
 
 ```python
 # e8_codegen.py
@@ -534,7 +534,7 @@ for name, sm in [("custom_op", ops.softmax_opaque), ("triton_op", ops.softmax), 
 - `triton_op` 판은 #44의 `softmax_kernel` 소스를 생성 코드 안에 복사해 `softmax_kernel_0`으로 정의했다. 그리고 다른 Inductor 커널과 같은 방식으로 `.run(...)`을 바로 부른다. 연산자 dispatch와 shape 검사가 없다.
 - `triton_op` 판의 호출 줄은 그냥 커널을 부른 판과 같다. compile 결과만 보면 `triton_op`는 등록하지 않은 커널과 같고, eager·export에서만 연산자로 보인다.
 
-두 경우 모두 사용자 커널은 앞뒤 pointwise 연산과 합쳐지지 않았다. Inductor는 사용자 Triton 커널의 내부를 다시 쓰지 않는다. 그래서 `add·mul`과 `mul·relu·sub`는 각자 Inductor 커널이 됐다. `triton_op`에서 Inductor가 "볼 수 있다"는 말은 커널 호출을 생성 코드에 직접 넣고, 커널이 어느 버퍼를 읽고 쓰는지 안다는 뜻이다. 커널끼리 합친다는 뜻이 아니다. `triton_op` 판에서는 softmax 출력 `buf0`을 마지막 pointwise 커널이 바로 읽는다. `custom_op` 판에서는 그 사이에 dispatcher 호출과 shape 검사가 낀다.
+두 경우 모두 사용자 커널은 앞뒤 pointwise 연산과 합쳐지지 않았다. Inductor는 사용자 Triton 커널의 내부를 다시 쓰지 않는다. 그래서 `add·mul`과 `mul·relu·sub`는 각자 Inductor 커널이 됐다. `triton_op`에서 Inductor가 "볼 수 있다"는 말은 커널 호출을 생성 코드에 직접 넣고, 커널이 어느 버퍼를 읽고 쓰는지 안다는 뜻이다. 커널끼리 합친다는 뜻은 아니다. `triton_op` 판에서는 softmax 출력 `buf0`을 마지막 pointwise 커널이 바로 읽는다. `custom_op` 판에서는 그 사이에 dispatcher 호출과 shape 검사가 낀다.
 
 ### 5.1 이 환경의 함정: 커널 소스의 한글 주석
 
@@ -550,13 +550,13 @@ Traceback (most recent call last):
 torch._inductor.exc.InductorError: ValueError: @jit functions should be defined in a Python file
 ```
 
-(`e8_ko_error.out`의 중간 스택을 줄였다.) Inductor는 사용자 커널 소스를 생성 코드 파일에 복사한다. 이 환경은 Inductor가 MSVC의 한글 출력을 읽을 수 있게 UTF-8 모드를 꺼 둔 상태이다. 그래서 생성 파일이 시스템 기본 인코딩(cp949)으로 저장됐다. `file` 명령은 이 파일을 "ISO-8859 text"로 판정했다. Triton의 `JITFunction`은 `inspect`로 소스를 다시 읽는데, 이때 UTF-8로 읽다가 한글 주석에서 실패한다. 실패 원인이 `ValueError`로 바뀌면서 위 문구가 나온다. 커널 함수 안의 주석을 ASCII로 바꾸자 같은 코드가 통과했다(위 출력). Windows에서 UTF-8 모드를 끈 환경에서만 생기는 문제로 보인다. 등록하지 않고 커널을 부른 판도 소스를 복사하므로 같은 영향을 받는다. `custom_op` 판은 커널 소스를 복사하지 않으므로 영향이 없었다.
+(`e8_ko_error.out`의 중간 스택을 줄였다.) Inductor는 사용자 커널 소스를 생성 코드 파일에 복사한다. 이 환경에서는 Inductor가 MSVC의 한글 출력을 읽을 수 있게 UTF-8 모드를 꺼 뒀다. 그래서 생성 파일이 시스템 기본 인코딩(cp949)으로 저장됐다. `file` 명령은 이 파일을 "ISO-8859 text"로 판정했다. Triton의 `JITFunction`은 `inspect`로 소스를 다시 읽는데, 이때 UTF-8로 읽다가 한글 주석에서 실패한다. 실패 원인이 `ValueError`로 바뀌면서 위 문구가 나온다. 커널 함수 안의 주석을 ASCII로 바꾸자 같은 코드가 통과했다(위 출력). Windows에서 UTF-8 모드를 끈 환경에서만 생기는 문제로 보인다. 등록하지 않고 커널을 부른 판도 소스를 복사하므로 같은 영향을 받는다. `custom_op` 판은 커널 소스를 복사하지 않으므로 영향이 없었다.
 
 ## 6. 측정: graph break, custom_op, triton_op
 
 같은 softmax 커널을 다섯 가지로 compile해서 시간을 쟀다. 함수는 5장과 같은 `(x @ w) * 0.125 + b → softmax → (h * 2 - 1).relu()`이다. "graph break" 판은 softmax 앞뒤에 `torch._dynamo.graph_break()`를 넣어, 외부 라이브러리 호출로 그래프가 갈린 상황을 흉내 냈다. 비교 기준으로 Inductor가 직접 만든 `torch.softmax` 판과 eager 판도 함께 쟀다.
 
-측정 조건은 다음과 같다. RTX 3060, float32, `allow_tf32=False`이다. GPU 시간은 `triton.testing.do_bench`(워밍업 50 ms, 반복 300 ms)의 중앙값이다. CPU 쪽 호출 비용을 보려고 동기화 없이 200번 부른 뒤 한 번 동기화한 시간을 200으로 나눈 값(`loop`)도 적었다. 실험실 잠금 아래에서 한 번 실행했다. `loop` 값은 같은 컴퓨터의 다른 작업이 쓰는 CPU에 따라 흔들릴 수 있다.
+측정 조건은 RTX 3060, float32, `allow_tf32=False`이다. GPU 시간은 `triton.testing.do_bench`(워밍업 50 ms, 반복 300 ms)의 중앙값이다. CPU 쪽 호출 비용을 보려고 동기화 없이 200번 부른 뒤 한 번 동기화한 시간을 200으로 나눈 값(`loop`)도 적었다. 다른 GPU 작업 없이 한 번 실행했다. `loop` 값은 같은 컴퓨터의 다른 작업이 쓰는 CPU에 따라 흔들릴 수 있다.
 
 ```python
 # e5_bench.py (일부)
@@ -615,10 +615,10 @@ _그림 3. 같은 Triton softmax를 다섯 가지로 compile한 시간. 큰 입�
 
 표에서 읽은 내용은 다음과 같다.
 
-- **graph break의 비용(큰 입력)**: 첫 측정에서 break 판은 1766 µs로 다른 판보다 361 µs 느렸다. 그런데 이 차이는 다시 재현되지 않았다. 두 판을 번갈아 5번씩 잰 중앙값은 break 판 1413.1 µs, break 없는 판 1411.1 µs였다(`e11_break_repeat.py`). 생성 코드를 보면 이유가 나온다. break 판도 Dynamo가 softmax 호출을 따로 그래프로 컴파일했다. 그래서 커널 구성이 `mm`, `fused_add_mul`, `softmax_kernel`, `fused_mul_relu_sub` 네 개로 같다(`e10_break_code.py`). 사용자 커널은 원래 앞뒤와 합쳐지지 않으므로, 이 위치의 break는 잃는 fusion이 없다. 그림 3 (a)의 break 막대는 반복 측정값이다.
+- **graph break의 비용(큰 입력)**: 첫 측정에서 break 판은 1766 µs로 다른 판보다 361 µs 느렸다. 그런데 이 차이는 재현되지 않았다. 두 판을 번갈아 5번씩 잰 중앙값은 break 판 1413.1 µs, break 없는 판 1411.1 µs였다(`e11_break_repeat.py`). 생성 코드를 보면 이유가 나온다. break 판도 Dynamo가 softmax 호출을 따로 그래프로 컴파일했다. 그래서 커널 구성이 `mm`, `fused_add_mul`, `softmax_kernel`, `fused_mul_relu_sub` 네 개로 같다(`e10_break_code.py`). 사용자 커널은 원래 앞뒤와 합쳐지지 않으므로 이 위치에서는 break가 나도 잃는 fusion이 없다. 그림 3 (a)의 break 막대는 반복 측정값이다.
 - **큰 입력에서는 감싸는 방식이 GPU 시간에 영향이 없다**: Triton 직접 호출, `custom_op`, `triton_op`가 1404~1408 µs로 같다. 세 판 모두 같은 커널 네 개(mm, pointwise 2개, softmax)를 돌린다.
-- **작은 입력에서는 호출 경로가 보인다**: 64×256에서 GPU 일은 수십 µs이다. 따라서 `loop`은 CPU가 커널을 내보내는 시간에 가깝다. `custom_op` 판은 355 µs로 `triton_op` 판(209 µs)보다 146 µs 느렸다. 5장 생성 코드에서 본 차이와 맞는다. `custom_op` 판은 파이썬 dispatcher → `CustomOpDef` 본문 → Triton launch를 거치고 `assert_size_stride`로 검사한다. `triton_op` 판은 생성 코드가 커널을 바로 launch한다. break 판(330 µs)도 break 없는 판(233 µs)보다 느렸다. 컴파일된 그래프 셋 사이를 파이썬이 오가는 비용으로 보인다. 이 측정은 한 번 실행한 값이고 CPU 부하에 따라 흔들릴 수 있다. 그래서 차이의 방향만 근거로 쓴다.
-- **사용자 커널보다 Inductor가 나을 수 있다**: Inductor가 만든 `torch.softmax` 판이 두 크기 모두 가장 빨랐다. 이 판의 생성 코드는 확인하지 않았다. softmax를 앞뒤 pointwise와 합쳐 커널 수를 줄인 결과로 보인다. [#44 글]({% post_url 2026-04-09-triton-fused-softmax %})의 커널은 eager 기준으로는 `torch.softmax`보다 빠르다(1737 µs 대 2028 µs). 하지만 compile 안에서는 다른 연산과 합쳐지지 않는 불리함이 있다.
+- **작은 입력에서는 호출 경로가 보인다**: 64×256에서 GPU 작업은 수십 µs라서 `loop`은 CPU가 커널을 내보내는 시간에 가깝다. `custom_op` 판은 355 µs로 `triton_op` 판(209 µs)보다 146 µs 느렸다. 5장 생성 코드에서 본 차이와 맞는다. `custom_op` 판은 파이썬 dispatcher → `CustomOpDef` 본문 → Triton launch를 거치고 `assert_size_stride`로 검사한다. `triton_op` 판은 생성 코드가 커널을 바로 launch한다. break 판(330 µs)도 break 없는 판(233 µs)보다 느렸다. 컴파일된 그래프 셋 사이를 파이썬이 오가는 비용으로 보인다. 이 측정은 한 번 실행한 값이고 CPU 부하에 따라 흔들릴 수 있으므로 차이의 방향만 근거로 쓴다.
+- **사용자 커널보다 Inductor가 나을 수 있다**: Inductor가 만든 `torch.softmax` 판이 두 크기 모두 가장 빨랐다. 이 판의 생성 코드는 확인하지 않았다. softmax를 앞뒤 pointwise와 합쳐 커널 수를 줄인 결과로 보인다. [#44 글]({% post_url 2026-04-09-triton-fused-softmax %})의 커널은 eager 기준으로는 `torch.softmax`보다 빠르다(1737 µs 대 2028 µs). 하지만 compile 안에서는 다른 연산과 합쳐지지 않아 불리하다.
 
 scipy GELU도 같은 방식으로 쟀다(1024×1024×1024, `do_bench` 워밍업 20 ms, 반복 300 ms).
 
@@ -628,11 +628,11 @@ scipy GELU도 같은 방식으로 쟀다(1024×1024×1024, `do_bench` 워밍업 
 1024x1024x1024 compile custom_op scipy            breaks=0  median= 29571.1us
 ```
 
-여기서는 `custom_op`의 이득이 4%(30.8 ms → 29.6 ms)뿐이다. 시간 대부분이 GPU→CPU 복사와 CPU의 scipy 계산이기 때문이다. 외부 라이브러리 호출을 `custom_op`로 감싸는 주된 이유는 속도가 아니다. `fullgraph=True`, `torch.export`, CUDA graph처럼 그래프 하나를 요구하는 기능을 쓸 수 있게 하는 것이 목적이다. 속도는 본문을 GPU 연산으로 바꿔야 해결된다.
+여기서는 `custom_op`의 이득이 4%(30.8 ms → 29.6 ms)뿐이다. 시간 대부분이 GPU→CPU 복사와 CPU의 scipy 계산이기 때문이다. 외부 라이브러리 호출을 `custom_op`로 감싸는 주된 이유는 속도가 아니다. `fullgraph=True`, `torch.export`, CUDA graph처럼 그래프 하나를 요구하는 기능을 쓰려고 감싼다. 속도를 올리려면 본문을 GPU 연산으로 바꿔야 한다.
 
 ## 7. C++ 쪽 등록: `TORCH_LIBRARY`
 
-[#43 글]({% post_url 2026-03-27-pytorch-cpp-cuda-extension %})의 C++ 확장은 pybind11 함수였다. 그래서 1장에서 graph break를 냈다. C++ 커널을 compile과 함께 쓰려면 pybind11 대신 dispatcher에 직접 등록한다. 내장 ATen 연산이 쓰는 `TORCH_LIBRARY` 매크로이다. 아래 예는 `load_inline`으로 빌드했다. `is_python_module=False`를 주면 파이썬 모듈을 만들지 않고 DLL만 불러온다. 불러올 때 정적 초기화가 등록을 수행한다.
+[#43 글]({% post_url 2026-03-27-pytorch-cpp-cuda-extension %})의 C++ 확장은 pybind11 함수여서 1장에서 graph break를 냈다. C++ 커널을 compile과 함께 쓰려면 pybind11 대신 dispatcher에 직접 등록한다. 등록에는 내장 ATen 연산이 쓰는 `TORCH_LIBRARY` 매크로를 쓴다. 아래 예는 `load_inline`으로 빌드했다. `is_python_module=False`를 주면 파이썬 모듈을 만들지 않고 DLL만 불러온다. 등록은 DLL을 불러올 때 정적 초기화에서 일어난다.
 
 ```python
 # e9_cpp_library.py
@@ -687,17 +687,17 @@ graph_count=1 graph_break_count=0
 - `TORCH_LIBRARY_IMPL(ns, CPU, m)`이 dispatch key별 구현을 등록한다. CUDA 구현은 같은 매크로에 `CUDA` 키로 등록한다. backward는 `Autograd` 키에 `torch::autograd::Function`을 쓰는 커널로 등록하거나, 파이썬에서 `torch.library.register_autograd("blog_cpp::scale_add", ...)`로 붙인다.
 - fake 커널은 C++의 `Meta` 키로 써도 되고 파이썬 `register_fake`로 붙여도 된다. "Custom C++ and CUDA Operators" 튜토리얼 예제는 파이썬 쪽에서 붙인다. C++ 쪽에서 `m.set_python_module("모듈 이름")`을 부르면 fake 커널이 들어 있는 파이썬 모듈을 연산자와 묶을 수 있다(`torch/library.h`의 `Library::set_python_module`).
 
-`TORCH_LIBRARY`로 등록한 연산자도 dispatcher 입장에서는 ATen 연산과 같은 대우를 받는다. 그래서 `torch.ops.blog_cpp.scale_add`가 그래프 노드 하나로 들어가고 `opcheck`도 같은 방식으로 돈다. pybind11 바인딩 없이 `torch.ops`로만 호출하므로, 모듈을 import하지 않아도 DLL만 불러오면 쓸 수 있다. 이 방식은 Python 버전에 묶이지 않는 휠을 만들 때(`py_limited_api`)도 쓰인다.
+dispatcher는 `TORCH_LIBRARY`로 등록한 연산자도 ATen 연산과 똑같이 다룬다. 그래서 `torch.ops.blog_cpp.scale_add`가 그래프 노드 하나로 들어가고 `opcheck`도 같은 방식으로 돈다. pybind11 바인딩 없이 `torch.ops`로만 호출하므로, 모듈을 import하지 않아도 DLL만 불러오면 쓸 수 있다. 이 방식은 Python 버전에 묶이지 않는 휠을 만들 때(`py_limited_api`)도 쓰인다.
 
 ## 8. 함정과 체크리스트
 
 - **먼저 그대로 compile해 본다**: PyTorch 2.11의 Dynamo는 numpy 코드와 Triton 커널을 추적한다(1장). `torch._dynamo.explain`이나 `TORCH_LOGS=graph_breaks`로 break가 실제로 나는지 확인한 뒤 등록한다. 다시 쓸 수 있으면 PyTorch 연산으로 다시 쓰는 것이 가장 낫다. 그래야 Inductor가 fusion할 수 있다.
-- **break의 원인이 C 확장·외부 라이브러리이면 `custom_op`**: 본문은 불투명해지므로 앞뒤 fusion은 끊긴다. 그래도 그래프는 하나로 유지된다.
+- **break의 원인이 C 확장·외부 라이브러리이면 `custom_op`**: 본문은 불투명해지므로 앞뒤 fusion은 끊기지만 그래프는 하나로 유지된다.
 - **타입 힌트 필수**: `Tensor`, `int`, `float`, `bool`, `Optional[Tensor]`, `list[Tensor]` 등 스키마로 바꿀 수 있는 타입만 된다.
 - **`mutates_args`를 정확히**: 입력을 제자리에서 바꾸면 그 인자 이름을 적는다. 빠뜨리면 eager에서는 멀쩡하고 compile에서 값이 틀린다. `opcheck`의 `test_schema`가 잡는다(4장 `bad_mutate`).
 - **출력은 새 텐서**: 입력이나 입력의 view를 돌려주면 안 된다(4장 `bad_alias`). 필요하면 `.clone()`한다.
 - **fake 커널은 dtype까지 맞춘다**: shape만 신경 쓰다 dtype을 놓치기 쉽다. numpy·scipy가 float64로 승격하는지 확인한다(4.1절의 `np.sqrt`).
-- **fake 커널에서 데이터에 접근하지 않는다**: `.item()`, `.numpy()`, 커널 launch 금지이다. 값에 따라 출력 크기가 정해지면 `torch.library.get_ctx().new_dynamic_size()`를 쓴다.
+- **fake 커널에서 데이터에 접근하지 않는다**: `.item()`, `.numpy()`, 커널 launch는 금지이다. 값에 따라 출력 크기가 정해지면 `torch.library.get_ctx().new_dynamic_size()`를 쓴다.
 - **backward도 compile 대상이다**: `register_autograd`의 backward를 PyTorch 연산으로 쓰면 함께 컴파일된다. 외부 라이브러리가 필요하면 backward 연산도 `custom_op`으로 등록한다.
 - **`opcheck`는 대표 입력마다**: `requires_grad=True` 입력, 지원하는 모든 장치, 여러 shape로 돌린다. `opcheck`는 등록이 맞는지를 보고, 미분 공식이 수학적으로 맞는지는 `torch.autograd.gradcheck`가 본다. 둘 다 돌린다.
 - **Triton 커널은 등록 없이 먼저**: 연산자로서의 의미(서브클래스, export 노드, autograd 공식)가 필요할 때만 `triton_op` + `wrap_triton`을 쓴다. 커널을 `custom_op`로 감싸면 Inductor가 커널을 보지 못하고 dispatcher 호출이 하나 더 생긴다(5장).
@@ -710,7 +710,7 @@ graph_count=1 graph_break_count=0
 
 - `torch.compile` 안에서 graph break를 내는 사용자 연산은 Dynamo가 읽지 못하는 코드이다. scipy ufunc와 pybind11 함수가 그 예이다. 이 환경(PyTorch 2.11)에서 numpy 코드와 Triton 커널 호출은 break 없이 추적됐다.
 - `torch.library.custom_op`은 함수를 `torch.ops.ns.name` 연산자로 등록한다. 스키마는 타입 힌트에서 추론하고, `mutates_args`는 직접 적는다. 이렇게 등록한 함수는 그래프 안에서 불투명한 노드 하나가 된다.
-- compile에는 `register_fake`(출력 메타데이터)가 필요하다. 학습에는 `register_autograd`가 필요하다. 장치별 구현은 `register_kernel`로 더한다. 이 셋은 dispatcher의 Meta, Autograd, 장치 키에 각각 등록된다.
+- compile에는 `register_fake`(출력 메타데이터)가, 학습에는 `register_autograd`가 필요하다. 장치별 구현은 `register_kernel`로 더한다. 이 셋은 dispatcher의 Meta, Autograd, 장치 키에 각각 등록된다.
 - `torch.library.opcheck`는 스키마, autograd 등록, fake 커널, compile 결과를 검사한다. 이 글을 쓰며 낸 float64 승격 버그도 `test_faketensor`가 바로 짚었다.
 - Triton 커널은 등록 없이도 compile된다. 연산자로 만들 때는 `triton_op` + `wrap_triton`을 쓴다. 그래야 Inductor가 커널을 생성 코드에 직접 넣는다.
 - C++ 커널은 `TORCH_LIBRARY`/`TORCH_LIBRARY_IMPL`로 등록하고 fake 커널은 파이썬에서 붙인다.
