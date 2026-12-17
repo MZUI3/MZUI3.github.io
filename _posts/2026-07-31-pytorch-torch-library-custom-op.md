@@ -398,7 +398,7 @@ report("bad_alias", bad_alias, (x.detach(),))
 
 (오류 문구는 230자에서 잘랐다.)
 
-틀린 세 경우가 각각 다른 검사에 걸렸다. 결과에서 읽을 점은 두 가지이다.
+틀린 세 경우가 모두 검사에 걸렸다. 결과에서 읽을 점은 두 가지이다.
 
 - `bad_fake`는 `test_aot_dispatch_dynamic`을 통과했다. 이 검사는 출력 값만 비교하는데, 컴파일된 그래프가 실제 커널의 진짜 출력을 그대로 돌려줬기 때문이다. 하지만 fake shape이 틀리면 뒤에 오는 연산이 잘못된 shape을 기준으로 컴파일된다. end-to-end 검사가 통과했다고 메타데이터가 맞다는 보장은 없다. 그래서 네 검사를 모두 돌려야 한다.
 - `bad_mutate`는 eager에서 아무 오류 없이 돈다. `test_schema`만 이 문제를 잡았다.
@@ -611,7 +611,7 @@ def make(sm, brk=False):
 | `triton_op` | 0 | 1404.9 | 209.4 |
 
 ![compile 판별 시간](/assets/img/posts/pytorch-torch-library-custom-op/bench.webp)
-_그림 3. 같은 Triton softmax를 다섯 가지로 compile한 시간. 큰 입력에서는 다섯 판이 거의 같고, 작은 입력에서는 break와 dispatcher 호출의 CPU 비용이 차이를 만든다. (출처: 직접 작성)_
+_그림 3. 같은 Triton softmax를 다섯 가지로 compile한 시간. 큰 입력에서는 `torch.softmax` 판을 뺀 네 판이 거의 같고, 작은 입력에서는 break와 dispatcher 호출의 CPU 비용이 차이를 만든다. (출처: 직접 작성)_
 
 표에서 읽은 내용은 다음과 같다.
 
