@@ -12,9 +12,9 @@ math: true
 > - **다루는 API**: `torch.autograd.set_detect_anomaly`, `register_forward_hook`, `torch.nn.utils.clip_grad_norm_`, `torch.amp.GradScaler`, `torch.nan_to_num`
 {: .prompt-tip }
 
-> 학습이 1,000 step 넘게 멀쩡히 돌다가 로그에 `loss=nan`이 찍힌다. 그 뒤로는 모든 step이 NaN이고, 체크포인트의 가중치도 전부 NaN이다. 어느 배치, 어느 층, 어느 연산에서 처음 NaN이 생겼는지 알아야 고칠 수 있는데, NaN은 한 번 생기면 그래프 전체로 퍼져 흔적을 지운다.
+> 학습이 1,000 step 넘게 멀쩡히 돌다가 로그에 `loss=nan`이 찍힌다. 그 뒤로는 모든 step이 NaN이고 체크포인트의 가중치도 전부 NaN이다. 어느 배치, 어느 층, 어느 연산에서 처음 NaN이 생겼는지 알아야 고칠 수 있는데, NaN은 한 번 생기면 그래프 전체로 퍼져 흔적을 지운다.
 
-NaN 추적의 어려움은 전파 속도에 있다. IEEE 754에서 NaN과의 산술은 거의 모두 NaN이고, `0 × inf`, `inf − inf`, `inf / inf`도 NaN이다. 한 원소가 NaN이 되면 다음 행렬곱에서 그 행 전체가, 다음 정규화에서 배치 전체가, `optimizer.step()` 뒤에는 파라미터 전체가 NaN이 된다. 이 글은 원인을 네 갈래로 나눠 하나씩 재현한 다음, 처음 생긴 위치를 좁혀 가는 도구 세 가지(anomaly mode, 층별 hook, gradient norm 로깅)를 차례로 실험한다.
+NaN은 퍼지는 속도가 빨라서 추적하기 어렵다. IEEE 754에서 NaN이 들어간 산술은 결과가 거의 모두 NaN이고, `0 × inf`, `inf − inf`, `inf / inf`도 NaN이다. 한 원소가 NaN이 되면 다음 행렬곱에서 그 행 전체가, 다음 정규화에서 배치 전체가, `optimizer.step()` 뒤에는 파라미터 전체가 NaN이 된다. 이 글은 원인을 네 갈래로 나눠 하나씩 재현한 다음, NaN이 처음 생긴 위치를 좁혀 가는 도구 세 가지(anomaly mode, 층별 hook, gradient norm 로깅)를 차례로 실험한다.
 
 ## 1. 원인 분류
 
@@ -57,7 +57,7 @@ loss: nan | weight.grad 유한? False
 y.std(): 0.0 | y_norm[:3]: [nan, nan, nan]
 ```
 
-32개 원소 가운데 하나가 NaN이어도 평균 loss는 NaN이고, `weight.grad`도 NaN을 품는다. 배치 단위 표준화는 라벨이 모두 같은 배치에서 `0/0`이 된다. 회귀 데이터를 시간순으로 자르거나 클래스별로 정렬해 두었을 때 자주 생긴다.
+32개 원소 가운데 하나가 NaN이어도 평균 loss는 NaN이고 `weight.grad`에도 NaN이 들어간다. 배치 단위 표준화는 라벨이 모두 같은 배치에서 `0/0`이 된다. 회귀 데이터를 시간순으로 자르거나 클래스별로 정렬해 두었을 때 자주 생긴다.
 
 ### 2.2 수치: log(0), sqrt(0), exp overflow
 
@@ -95,11 +95,11 @@ naive softmax: [0.0, nan, nan]
 torch.softmax: [0.0, 0.0, 1.0]
 ```
 
-FP32 `sigmoid(-200)`은 0으로 underflow되고, 그 `log`는 `-inf`이다. `F.logsigmoid`는 같은 값을 `-200`으로 정확히 낸다. 이진 분류에서 `torch.log(torch.sigmoid(x))`나 `F.binary_cross_entropy(torch.sigmoid(x), y)` 대신 `F.binary_cross_entropy_with_logits`를 쓰는 이유가 이것이다.
+FP32 `sigmoid(-200)`은 0으로 underflow되고 그 `log`는 `-inf`이다. `F.logsigmoid`는 같은 값을 `-200`으로 정확히 낸다. 이진 분류에서 `torch.log(torch.sigmoid(x))`나 `F.binary_cross_entropy(torch.sigmoid(x), y)` 대신 `F.binary_cross_entropy_with_logits`를 쓰는 이유가 이것이다.
 
 `sqrt`는 forward 값이 0으로 멀쩡하지만 미분 $$\frac{1}{2\sqrt{u}}$$가 0에서 inf이다. 위쪽 gradient 0과 곱해지면 `0 × inf = NaN`이 된다. `torch.linalg.vector_norm`은 0에서 subgradient 0을 돌려주도록 backward가 따로 정의되어 있어 NaN이 생기지 않는다. 직접 짠 L2 거리, 코사인 유사도, 대조 학습 loss에서 자주 나오는 함정이다.
 
-`exp(100)`은 FP32 최대값(약 $$3.4 \times 10^{38}$$, `exp(88.7)` 근처)을 넘어 inf이고, `inf/inf`가 NaN이다. `torch.softmax`는 최대값을 빼고 계산하므로 같은 입력에서도 안전하다.
+`exp(100)`은 FP32 최대값(약 $$3.4 \times 10^{38}$$, `exp(88.7)` 근처)을 넘어 inf가 되고 `inf/inf`는 NaN이다. `torch.softmax`는 최대값을 빼고 계산하므로 같은 입력에서도 안전하다.
 
 ### 2.3 수치: FP16 범위와 torch.where
 
@@ -126,7 +126,7 @@ forward: [0.0, 0.0, 0.6931471824645996] | grad: [-0.0, nan, 0.5]
 
 FP16 최대값은 65504이다. 값 100짜리 1,024개를 더한 102,400은 FP32로는 평범한 수지만 FP16에서는 inf이다. 반정밀도의 범위 문제는 [FP16·BF16·FP8 비교]({% post_url 2026-01-19-fp16-bf16-fp8-precision %})에서 자세히 다룬다.
 
-`torch.where`는 forward에서 NaN을 가려도 backward에서 가리지 못한다. 버리는 쪽 분기 `log(t)`의 미분 $$1/t$$이 `t=0`에서 inf이고, `where`의 backward가 그 분기에 넘기는 gradient 0과 곱해져 NaN이 된다. 해결은 분기 안의 입력 자체를 안전한 값으로 바꾸는 것이다(`torch.log(torch.where(t > 0, t, 1.0))`).
+`torch.where`는 forward에서는 NaN을 가려도 backward에서는 가리지 못한다. 버리는 쪽 분기 `log(t)`의 미분 $$1/t$$이 `t=0`에서 inf이고, `where`의 backward가 그 분기에 넘기는 gradient 0과 곱해져 NaN이 된다. 해결하려면 분기 안의 입력 자체를 안전한 값으로 바꾼다(`torch.log(torch.where(t > 0, t, 1.0))`).
 
 ### 2.4 코드: eps 없는 분모와 전부 가린 마스크
 
@@ -182,7 +182,7 @@ tensor([[0.8664, 0.1336, 0.0000, 0.0000],
 
 ## 3. detect_anomaly로 backward NaN의 출처 찾기
 
-forward NaN은 중간값을 찍어 보면 찾을 수 있다. 어려운 쪽은 forward가 멀쩡하고 backward에서만 NaN이 생기는 경우이다. autograd의 anomaly mode는 이 경우를 위한 도구이다.
+forward NaN은 중간값을 찍어 보면 찾을 수 있다. 어려운 쪽은 forward는 멀쩡한데 backward에서만 NaN이 생기는 경우이다. autograd의 anomaly mode는 이럴 때 쓰는 도구이다.
 
 ### 3.1 동작
 
@@ -191,7 +191,7 @@ forward NaN은 중간값을 찍어 보면 찾을 수 있다. 어려운 쪽은 fo
 - forward를 anomaly mode에서 돌리면, backward가 실패했을 때 그 backward 함수를 만든 forward 연산의 traceback을 출력한다.
 - `check_nan=True`(기본값)이면 NaN을 만든 backward 계산에서 오류를 낸다.
 
-`detect_anomaly`와 `set_detect_anomaly`는 모두 `torch.set_anomaly_enabled(mode, check_nan)`을 부르는 얇은 래퍼이다. 첫째 기능을 위해 autograd는 forward에서 노드를 만들 때마다 현재 Python 스택을 노드의 metadata에 저장한다. 둘째 기능은 C++ 엔진(`torch/csrc/autograd/engine.cpp`)이 각 backward 함수를 부른 뒤 출력마다 `isnan(output).any()`를 검사하고, 참이면 `Function '...' returned nan values in its Nth output.` 오류를 내는 방식이다. 이 검사는 GPU 텐서에서 `.item()`에 해당하는 동기화를 노드마다 일으킨다.
+`detect_anomaly`와 `set_detect_anomaly`는 모두 `torch.set_anomaly_enabled(mode, check_nan)`을 부르는 얇은 래퍼이다. 첫째 기능에 쓰려고 autograd는 forward에서 노드를 만들 때마다 현재 Python 스택을 노드의 metadata에 저장한다. 둘째 기능은 C++ 엔진(`torch/csrc/autograd/engine.cpp`)이 맡는다. 엔진은 각 backward 함수를 부른 뒤 출력마다 `isnan(output).any()`를 검사하고, 참이면 `Function '...' returned nan values in its Nth output.` 오류를 낸다. GPU 텐서에서는 이 검사 때문에 `.item()`에 해당하는 동기화가 노드마다 일어난다.
 
 ### 3.2 실험: relu 뒤에 숨은 sqrt
 
@@ -250,7 +250,7 @@ D:\pytorch-blog-lab\.venv\Lib\site-packages\torch\autograd\graph.py:869: UserWar
  (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\pytorch\torch\csrc\autograd\python_anomaly_mode.cpp:127.)
 ```
 
-출력을 읽는 순서는 세 단계이다.
+출력은 세 단계로 읽는다.
 
 1. 오류 메시지의 `SqrtBackward0`가 NaN을 만든 backward 노드이다. 이름은 forward 연산 이름에 `Backward0`이 붙은 형태이다.
 2. 경고의 traceback 마지막 줄(`e2_anomaly.py, line 11`)이 그 노드를 만든 forward 코드 위치이다. 이것이 anomaly mode의 첫째 기능이다.
@@ -278,7 +278,7 @@ inf gradient는 오류 없이 파라미터에 도착한다. inf는 다음 step�
 
 ### 3.4 비용
 
-`e5_cost.py`는 RTX 3060에서 forward+backward 1회의 시간을 anomaly mode 끔, 켬(`check_nan=False`), 켬(`check_nan=True`) 세 조건으로 쟀다. `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`로 재고, 각 조건 앞에 워밍업 10회를 돌렸다. 모델은 FP32이다.
+`e5_cost.py`는 RTX 3060에서 forward+backward 1회에 걸리는 시간을 anomaly mode 끔, 켬(`check_nan=False`), 켬(`check_nan=True`) 세 조건으로 쟀다. `torch.utils.benchmark.Timer.blocked_autorange(min_run_time=2.0)`로 재고, 각 조건 앞에 워밍업 10회를 돌렸다. 모델은 FP32이다.
 
 ```python
 def step(model, x, mode):
@@ -306,7 +306,7 @@ _그림 2. anomaly mode를 켰을 때 forward+backward 1회 시간이다. GPU �
 | MLP 8층(1024), 배치 256 | **3.96 ms** | 34.93 ms (×8.8) | 34.35 ms (×8.7) |
 | CNN 7층(64ch), 32×3×64×64 | **38.03 ms** | 64.83 ms (×1.7) | 74.99 ms (×2.0) |
 
-느려지는 몫의 대부분은 NaN 검사가 아니라 traceback 저장에서 온다. `check_nan=False`만으로 MLP가 8.8배 느려졌다. 노드마다 Python 스택을 떠 두는 비용은 GPU 계산량과 무관한 고정 비용이라, 커널이 짧은 모델일수록 배율이 커진다. CNN에서는 `check_nan=True`가 10 ms를 더 쓴다. 노드마다 GPU 동기화가 끼어 CPU가 커널을 미리 쌓아 두지 못하기 때문으로 보인다. 어느 쪽이든 학습 전체에 켜 둘 도구는 아니다. NaN이 난 배치를 저장해 두었다가 그 배치 하나만 anomaly mode로 다시 돌리는 방식이 맞다.
+늘어난 시간은 대부분 NaN 검사가 아니라 traceback 저장에서 나온다. `check_nan=False`만으로 MLP가 8.8배 느려졌다. 노드마다 Python 스택을 떠 두는 비용은 GPU 계산량과 무관한 고정 비용이라, 커널이 짧은 모델일수록 배율이 커진다. CNN에서는 `check_nan=True`가 10 ms를 더 쓴다. 노드마다 GPU 동기화가 끼어 CPU가 커널을 미리 쌓아 두지 못하기 때문으로 보인다. 어느 쪽이든 학습 전체에 켜 둘 도구는 아니다. NaN이 난 배치를 저장해 두었다가 그 배치 하나만 anomaly mode로 다시 돌리는 방식이 맞다.
 
 ## 4. 학습 중 감시: forward hook과 gradient norm
 
@@ -314,7 +314,7 @@ anomaly mode는 원인 배치를 알 때 쓰는 현미경이다. 몇천 step에 
 
 ### 4.1 층별 isfinite hook
 
-[Forward·Backward hook 글]({% post_url 2025-04-28-pytorch-hooks-grad-cam %})의 `register_forward_hook`을 모든 하위 모듈에 걸면, forward에서 처음 비유한(non-finite) 값을 낸 층을 찾을 수 있다. forward hook은 모듈 실행 순서대로 불리므로, 처음 걸린 hook이 NaN·inf가 처음 나타난 층이다. 아래 모델의 `Scale`은 일부러 넣은 버그 층이다.
+[Forward·Backward hook 글]({% post_url 2025-04-28-pytorch-hooks-grad-cam %})의 `register_forward_hook`을 모든 하위 모듈에 걸면, forward에서 처음 비유한(non-finite) 값을 낸 층을 찾을 수 있다. forward hook은 모듈 실행 순서대로 불리므로, 처음 걸린 hook이 붙은 층이 NaN·inf가 처음 나타난 층이다. 아래 모델의 `Scale`은 일부러 넣은 버그 층이다.
 
 ```python
 class Scale(nn.Module):           # 버그 있는 층: 값을 크게 키운 뒤 exp
@@ -436,20 +436,20 @@ median first300 0.7538239359855652
 ![gradient norm 폭발](/assets/img/posts/pytorch-nan-loss-debugging/grad-norm-explosion.webp)
 _그림 3. 학습률을 지수적으로 키울 때의 loss(위)와 gradient norm(아래)이다. grad norm은 step 1100 무렵부터 오르기 시작해 step 1201에 NaN이 되고, clip을 건 쪽은 끝까지 유한하다. (출처: 직접 작성)_
 
-로그에서 읽을 수 있는 점은 네 가지이다.
+로그에서는 네 가지를 읽을 수 있다.
 
 - grad norm은 step 1100(0.999)부터 기준값을 넘기 시작해 1150에 1.65, 1180에 3.54로 오른다. NaN이 나기 약 100 step 전부터 전조가 있다.
 - 기준의 10배를 넘은 step 1188부터 NaN까지는 13 step밖에 없다. 그 뒤로는 step마다 norm이 1,000배 안팎씩 커진다. 경보 임계값은 기준의 수 배 정도로 낮게 잡아야 대응할 시간이 생긴다.
-- 층별 norm을 보면 `2.weight`(가운데 256×256 층)가 전체 norm을 거의 다 차지한다. 어느 층부터 폭발하는지 알려 주므로, 층별 학습률이나 초기화를 손볼 위치가 정해진다.
+- 층별 norm을 보면 `2.weight`(가운데 256×256 층)가 전체 norm을 거의 다 차지한다. 어느 층부터 폭발하는지 알 수 있으므로 층별 학습률이나 초기화를 어디서 손볼지 정할 수 있다.
 - 첫 비유한 값은 loss가 아니라 step 1200의 grad norm(`total=inf`)이다. loss가 $$1.4 \times 10^{25}$$로 아직 유한할 때 gradient가 먼저 inf가 되고, 그 gradient로 업데이트한 다음 step에 NaN이 된다. loss만 감시하면 한 step 늦는다.
 
 같은 조건에서 `max_norm=1.0` clipping을 건 쪽은 학습률이 1에 가까워져도 1,500 step 끝까지 유한하다. loss는 20 안팎으로 나빠졌으므로 clipping은 발산을 늦추고 NaN을 막을 뿐, 너무 큰 학습률을 고쳐 주지는 않는다.
 
 ### 4.3 clip_grad_norm_의 반환값과 error_if_nonfinite
 
-`torch/nn/utils/clip_grad.py`에서 `clip_grad_norm_`은 `_get_total_norm`으로 전체 norm을 구하고 `_clip_grads_with_norm_`으로 gradient에 `clamp(max_norm / (total_norm + 1e-6), max=1.0)`을 곱한 뒤 전체 norm을 돌려준다. 계수를 1로 clamp해서 늘 곱하는 이유는 `if clip_coef < 1:` 분기를 쓰면 GPU→CPU 동기화가 생기기 때문이라고 소스 주석에 적혀 있다. 반환값은 clipping 전 norm이므로 로깅에 그대로 쓸 수 있다.
+`torch/nn/utils/clip_grad.py`에서 `clip_grad_norm_`은 `_get_total_norm`으로 전체 norm을 구한다. 이어서 `_clip_grads_with_norm_`으로 gradient에 `clamp(max_norm / (total_norm + 1e-6), max=1.0)`을 곱한 뒤 전체 norm을 돌려준다. 계수를 1로 clamp해서 늘 곱하는 이유는 `if clip_coef < 1:` 분기를 쓰면 GPU→CPU 동기화가 생기기 때문이라고 소스 주석에 적혀 있다. 반환값은 clipping 전 norm이므로 로깅에 그대로 쓸 수 있다.
 
-전체 norm이 inf일 때 기본 동작을 보면(`e4_hooks.py`) 문제가 하나 있다.
+전체 norm이 inf일 때의 기본 동작에는 문제가 하나 있다(`e4_hooks.py`).
 
 ```python
 lin = nn.Linear(4, 1)
@@ -469,7 +469,7 @@ RuntimeError: The total norm of order 2.0 for gradients from `parameters` is non
 clip 후 weight.grad: [[nan, 0.0, 0.0, 0.0]]
 ```
 
-기본값 `error_if_nonfinite=False`에서는 계수가 `1 / inf = 0`이 되고, inf gradient에 0을 곱해 NaN을 만든다. 마지막 줄의 NaN은 첫 번째(기본값) 호출이 남긴 것이다. 즉 clipping은 inf gradient를 고쳐 주지 않고, NaN으로 바꿔 파라미터에 넘긴다. `error_if_nonfinite=True`는 이 경우 오류를 내서 학습을 그 자리에 멈춘다. 오류 검사는 norm을 CPU로 가져와야 하므로 step마다 동기화가 하나 생긴다.
+기본값 `error_if_nonfinite=False`에서는 계수가 `1 / inf = 0`이 되고, inf gradient에 0을 곱해 NaN을 만든다. 마지막 줄의 NaN은 첫 번째(기본값) 호출이 남긴 것이다. clipping은 inf gradient를 고쳐 주지 않고 NaN으로 바꿔 파라미터에 넘긴다. `error_if_nonfinite=True`는 이 경우 오류를 내서 학습을 그 자리에 멈춘다. 오류 검사는 norm을 CPU로 가져와야 하므로 step마다 동기화가 하나 생긴다.
 
 실전에서는 반환값을 보고 직접 처리하는 쪽이 유연하다.
 
@@ -538,7 +538,7 @@ step 10 loss=     nan scale=     16384 grad_norm=      nan SKIP
 step 11 loss=     nan scale=      8192 grad_norm=      nan SKIP
 ```
 
-두 학습의 step 0~5는 같은 시드라 똑같다. 정상 학습에서는 scale이 $$2^{24}$$에서 $$2^{17}$$(131072)까지 7번 반으로 줄어든 뒤 step 7부터 업데이트가 일어난다. step 9에서 한 번 더 건너뛰고 65536에 자리 잡는다. 건너뛴 step의 grad norm은 inf뿐 아니라 NaN으로도 찍힌다. scale을 곱한 FP16 gradient가 overflow하면 그 뒤 연산에서 `inf - inf` 같은 NaN이 생기기 때문이다. 따라서 grad norm만으로는 두 경우를 구분할 수 없다.
+두 학습은 시드가 같아 step 0~5가 똑같다. 정상 학습에서는 scale이 $$2^{24}$$에서 $$2^{17}$$(131072)까지 7번 반으로 줄어든 뒤 step 7부터 업데이트가 일어난다. step 9에서 한 번 더 건너뛰고 65536에 자리 잡는다. 건너뛴 step의 grad norm은 inf뿐 아니라 NaN으로도 찍힌다. scale을 곱한 FP16 gradient가 overflow하면 그 뒤 연산에서 `inf - inf` 같은 NaN이 생기기 때문이다. 따라서 grad norm만으로는 두 경우를 구분할 수 없다.
 
 구분하는 단서는 두 가지이다.
 
