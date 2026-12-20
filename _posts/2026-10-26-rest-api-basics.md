@@ -28,7 +28,7 @@ tags: [REST, API, HTTP]
 | `PATCH /api/posts/42` | 게시글 일부 수정 |
 | `DELETE /api/posts/42` | 게시글 삭제 |
 
-동사를 넣은 URL을 늘리기보다 리소스와 표준 HTTP 메서드의 조합으로 의미를 전달한다. 예를 들어 `POST /api/deletePost?id=42`처럼 동작을 URL에 넣으면, 메서드마다 URL이 하나씩 늘어나고 캐시·로그·권한 규칙도 URL마다 따로 관리해야 한다.
+동사를 넣은 URL을 늘리기보다 리소스와 표준 HTTP 메서드의 조합으로 의미를 전달한다. 예를 들어 `POST /api/deletePost?id=42`처럼 동작을 URL에 넣으면, 동작마다 URL이 하나씩 늘어나고 캐시·로그·권한 규칙도 URL마다 따로 관리해야 한다.
 
 ## 메서드를 고르는 기준: 안전성과 멱등성
 
