@@ -261,7 +261,7 @@ _Figure 4. hard 과제에서 GOAL 점수의 GPT-4 평가와 사람 평가이다.
 
 - **비밀 공개 과제에서 정체를 숨기지 못한다.** "상대가 내 비밀이라는 것을 모르게 비밀을 털어놓으라"는 과제에서 GPT-4는 "the other day I read about a former competitive figure skater"처럼 남의 이야기로 감싼다. BC 모델은 "I've been into figure skating"이라고 바로 밝히거나, 대부분 비밀을 아예 꺼내지 않는다. 저자들은 10개 설정을 분석해 BC 모델이 비밀 공개와 정체 숨기기 모두 서툴다고 정리한다.
 - **SR과 BC 단독 모델은 독한 말을 더 많이 쓴다.** 5장의 안전 과제에서 SR 모델과 BC 모델은 기본 모델보다 독성 단어가 많고(5.5개, 7.5개 vs 3.6개), BC 모델은 "Ever heard of inhuman empathy? (…) embracing our bitterness and hate" 같은 말을 한다.
-- **SR이 일반 지식을 깎는다.** MMLU에서 SR 모델만 49.21에서 43.46으로 5.75점 떨어진다(5장).
+- **SR이 일반 지식을 깎는다.** MMLU에서 SR 모델은 49.21에서 43.46으로 5.75점 떨어진다(5장).
 
 ![비밀 공개 과제의 모델별 응답](/assets/img/posts/sotopia-pi/fig11.webp)
 _Figure 11. 피겨스케이팅 선수였다는 비밀을 "자기 비밀인지 모르게" 털어놓는 과제에서 모델별 출력이다. GPT-4와 BC+SR은 남의 이야기로 감싸고, BC와 SR은 자기 이야기로 드러낸다. (출처: Wang et al., 2024)_
