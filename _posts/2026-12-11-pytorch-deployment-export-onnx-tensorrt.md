@@ -111,7 +111,7 @@ def forward(self, x):
 - **torch.export**는 `x.sum() > 0`의 값을 추적 시점에 알 수 없는 기호 `u0`로 둔다. 분기하려면 이 값에 guard를 걸어야 하는데, 데이터에 의존하는 값이라 guard를 걸 수 없다. 그래서 틀린 그래프를 만드는 대신 `GuardOnDataDependentSymNode`로 멈춘다.
 - **torch.cond**로 두 분기를 함수로 넘기면 export가 두 분기를 모두 하위 그래프(`true_graph_0`, `false_graph_0`)로 담는다. 실행 시점에 조건을 계산해 하나를 고른다.
 
-세 방식은 실패하는 모습이 다르다. trace는 조용히 틀리고, export는 시끄럽게 멈춘다. 배포 산출물에서는 시끄럽게 멈추는 쪽이 다루기 쉽다.
+trace와 export는 실패하는 모습이 다르다. trace는 조용히 틀리고, export는 시끄럽게 멈춘다. 배포 산출물에서는 시끄럽게 멈추는 쪽이 다루기 쉽다.
 
 PyTorch 2.11에서 `torch.jit.trace`와 `torch.jit.script`를 부르면 `DeprecationWarning: torch.jit.script is deprecated. Please switch to torch.compile or torch.export.`가 나온다(`torch/jit/_script.py`, `torch/jit/_trace.py`). 새 프로젝트에서 TorchScript를 고를 만한 경우는 기존 libtorch 서버를 유지해야 할 때 정도이다.
 
@@ -190,7 +190,7 @@ with torch.no_grad():
 | AOTInductor | 44.5 s | 99.0 MB | 39.0 s | 20.6 MB |
 | ONNX (opset 18) | 7.0 s | 97.5 MB | 7.8 s | 20.1 MB |
 
-내보내기 시간은 다른 GPU 실험과 겹치지 않게 한 번씩 잰 값이다. AOTInductor 행은 4.2절의 `binary_blob` 설정으로 다시 만들 때 잰 값이다. 크기는 대부분 FP32 가중치이다(ResNet-50 파라미터 약 2,560만 개 × 4바이트 ≈ 98 MB). AOTInductor는 Inductor 컴파일과 MSVC C++ 빌드를 거치므로 다른 경로보다 한 자릿수 더 걸린다.
+내보내기 시간은 다른 GPU 실험과 겹치지 않게 한 번씩 잰 값이다. AOTInductor 행은 4.2절의 `binary_blob` 설정으로 다시 만들 때 잰 값이다. 크기는 대부분 FP32 가중치이다(ResNet-50 파라미터 약 2,560만 개 × 4바이트 ≈ 98 MB). AOTInductor는 Inductor 컴파일과 MSVC C++ 빌드를 거치므로 다른 경로보다 5배 이상 오래 걸린다.
 
 ### 4.1 ONNX 파일 확인
 

@@ -299,7 +299,7 @@ CNN 7층, 32x3x64x64   on    median 74.987 ms (runs=27, iqr 3.480 ms)
 ```
 
 ![anomaly mode 비용](/assets/img/posts/pytorch-nan-loss-debugging/anomaly-cost.webp)
-_그림 2. anomaly mode를 켰을 때 forward+backward 1회 시간이다. GPU 계산이 짧은 MLP는 8.8배, 계산이 긴 CNN은 2.0배 느려진다. (출처: 직접 작성)_
+_그림 2. anomaly mode를 켰을 때 forward+backward 1회 시간이다. GPU 계산이 짧은 MLP는 8.7배, 계산이 긴 CNN은 2.0배 느려진다. (출처: 직접 작성)_
 
 | 모델 | 끔 | 켬, check_nan=False | 켬, check_nan=True |
 |---|---|---|---|
@@ -439,7 +439,7 @@ _그림 3. 학습률을 지수적으로 키울 때의 loss(위)와 gradient norm
 로그에서는 네 가지를 읽을 수 있다.
 
 - grad norm은 step 1100(0.999)부터 기준값을 넘기 시작해 1150에 1.65, 1180에 3.54로 오른다. NaN이 나기 약 100 step 전부터 전조가 있다.
-- 기준의 10배를 넘은 step 1188부터 NaN까지는 13 step밖에 없다. 그 뒤로는 step마다 norm이 1,000배 안팎씩 커진다. 경보 임계값은 기준의 수 배 정도로 낮게 잡아야 대응할 시간이 생긴다.
+- 기준의 10배를 넘은 step 1188부터 NaN까지는 13 step밖에 없다. 그 뒤로는 norm이 step마다 평균 수십 배씩 커진다. 경보 임계값은 기준의 수 배 정도로 낮게 잡아야 대응할 시간이 생긴다.
 - 층별 norm을 보면 `2.weight`(가운데 256×256 층)가 전체 norm을 거의 다 차지한다. 어느 층부터 폭발하는지 알 수 있으므로 층별 학습률이나 초기화를 어디서 손볼지 정할 수 있다.
 - 첫 비유한 값은 loss가 아니라 step 1200의 grad norm(`total=inf`)이다. loss가 $$1.4 \times 10^{25}$$로 아직 유한할 때 gradient가 먼저 inf가 되고, 그 gradient로 업데이트한 다음 step에 NaN이 된다. loss만 감시하면 한 step 늦는다.
 
@@ -570,21 +570,21 @@ GradScaler가 NaN step을 건너뛰므로 파라미터는 오염되지 않는다
 | `torch.where(c, torch.log(t), 0)` | `torch.where(c, torch.log(torch.where(c, t, 1.0)), 0.0)` | 버린 분기의 미분. `t=0`의 grad가 NaN에서 0으로 바뀐다 |
 | `masked_fill(~m, float("-inf"))` 뒤 softmax | `masked_fill(~m, torch.finfo(dtype).min)` | 전부 가린 행 |
 
-`torch.nan_to_num`은 NaN을 0, inf를 dtype 최대값 같은 유한값으로 바꾼다. 출력 직전에 쓰면 증상을 가릴 뿐 원인을 고치지 않는다. 분석용으로 NaN 위치를 표시하거나, 의도적으로 무한대가 나오는 값을 자를 때처럼 의미가 분명한 곳에만 쓴다. 4.1절의 hook에서는 `max()`가 NaN에서 실패하지 않게 할 목적으로만 썼다.
+`torch.nan_to_num`은 NaN을 0, inf를 dtype 최대값 같은 유한값으로 바꾼다. 출력 직전에 쓰면 증상을 가릴 뿐 원인을 고치지 않는다. 분석용으로 NaN 위치를 표시하거나, 의도적으로 무한대가 나오는 값을 자를 때처럼 의미가 분명한 곳에만 쓴다. 4.1절의 hook에서는 NaN은 그대로 두고 inf만 유한값으로 바꾸는 데 썼다.
 
 ### 6.3 함정
 
 - **loss만 보면 늦다.** 4.2절에서 grad norm은 loss보다 한 step 먼저 inf가 되었다. `clip_grad_norm_`의 반환값을 늘 로깅한다.
 - **clipping은 inf를 NaN으로 바꾼다.** 기본값으로는 오류 없이 NaN gradient를 넘긴다(4.3절).
 - **anomaly mode는 NaN만, 중간 노드까지 잡는다.** inf는 놓치고, 파라미터까지 오지 않는 NaN에도 멈춘다(3.2절, 3.3절).
-- **처음 NaN이 난 층이 원인 층은 아니다.** 크기가 튄 층을 함께 본다(4.1절).
+- **처음 NaN이 난 층이 원인 층이 아닐 수 있다.** 크기가 튄 층을 함께 본다(4.1절).
 - **AMP의 inf gradient는 정상일 수 있다.** 건너뛴 step과 진짜 NaN을 scale 추이로 구분한다(5장).
 - **`.item()`은 동기화이다.** hook·로깅에서 매 step `.item()`을 부르면 학습이 느려진다. 통계를 GPU 텐서로 모아 두었다가 N step마다 꺼낸다.
 
 ## 7. 정리
 
 - Loss NaN의 원인은 데이터, 수치 연산, 최적화, 코드 네 갈래이다. 데이터·코드는 forward에서, 미분 쪽 수치 문제는 backward에서, 최적화 문제는 수십 step의 grad norm 상승 뒤에 드러난다.
-- `set_detect_anomaly(True)`는 NaN을 만든 backward 노드와 그 노드를 만든 forward 줄을 알려 준다. 이 실험에서 MLP는 8.8배, CNN은 2.0배 느려졌고, 대부분은 traceback 저장 비용이었다. 원인 배치 하나만 다시 돌릴 때 쓴다.
+- `set_detect_anomaly(True)`는 NaN을 만든 backward 노드와 그 노드를 만든 forward 줄을 알려 준다. 이 실험에서 MLP는 8.7배, CNN은 2.0배 느려졌고, 대부분은 traceback 저장 비용이었다. 원인 배치 하나만 다시 돌릴 때 쓴다.
 - 학습 중에는 층별 forward hook으로 유한 여부와 최대 절댓값을 보고, `clip_grad_norm_`의 반환값으로 전체·층별 grad norm을 기록한다. 학습률 폭발 실험에서는 NaN 약 100 step 전부터 grad norm이 올랐다.
 - FP16 AMP에서는 GradScaler가 건너뛴 step과 진짜 NaN을 scale 추이로 구분한다.
 

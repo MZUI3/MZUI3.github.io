@@ -12,7 +12,7 @@ math: true
 > - **다루는 API**: `torch.ao.quantization.quantize_dynamic`, `prepare`·`convert`, `prepare_qat`, `FakeQuantize`, `torchao.quantization.quantize_`, `prepare_pt2e`·`convert_pt2e`, `X86InductorQuantizer`
 {: .prompt-tip }
 
-> CPU 서버에 올릴 ResNet을 INT8로 바꾸려고 PyTorch 튜토리얼대로 `get_default_qconfig("onednn")`을 쓰고 calibration을 돌렸다. 정확도가 92.85%에서 91.61%로 1.2%p 떨어졌다. 튜토리얼이 권하는 per-channel 가중치 대신 per-tensor로 바꾸자 오히려 92.67%로 올라갔다. calibration 이미지를 16장에서 1024장으로 늘려도 숫자는 그대로였다. 원인은 데이터도 observer도 아니고 CPU 명령어였다.
+> CPU 서버에 올릴 ResNet을 INT8로 바꾸려고 PyTorch 튜토리얼대로 `get_default_qconfig("onednn")`을 쓰고 calibration을 돌렸다. 정확도가 92.85%에서 91.61%로 1.2%p 떨어졌다. 튜토리얼이 권하는 per-channel 가중치 대신 per-tensor로 바꾸자 오히려 92.67%로 올라갔다. calibration 이미지를 16장에서 1024장으로 늘려도 숫자는 거의 그대로였다. 원인은 데이터도 observer도 아니고 CPU 명령어였다.
 
 양자화(quantization)는 FP32 텐서를 INT8 같은 좁은 정수와 실수 배율 하나로 나타내는 일이다. 가중치를 저장하는 메모리가 1/4이 되고 정수 행렬곱 커널이 있는 하드웨어에서는 계산도 빨라진다. 대신 반올림 오차가 생기는데, 이 오차를 언제 어떻게 정하느냐에 따라 방식이 나뉜다.
 
@@ -198,7 +198,7 @@ torchao int8 weight-only                   577.5 ms  상대오차 0.0027
 torchao int8 weight-only + compile         512.5 ms  상대오차 0.0027
 ```
 
-torchao의 INT8 dynamic activation 경로는 이 CPU에서 FP32보다 약 94배 느렸다. weight-only는 FP32와 속도가 비슷했다. torchao의 이 config들은 CUDA 커널과 Inductor가 만드는 GPU 코드를 주로 겨냥하고, Windows CPU에서는 빠른 INT8 커널 없이 느린 일반 경로로 도는 것으로 보인다(이 환경에서 원인을 더 추적하지 않았다). 크기는 eager mode와 같은 19.2 MB였다. torchao 문서가 x86 CPU용으로 안내하는 경로는 PT2E + `X86InductorQuantizer`이다. 이 경로는 5장에서 측정한다.
+torchao의 INT8 dynamic activation 경로는 이 CPU에서 FP32보다 약 94배 느렸다. weight-only는 FP32와 속도가 비슷했다. torchao의 이 config들은 CUDA 커널과 Inductor가 만드는 GPU 코드를 주로 겨냥하고, Windows CPU에서는 빠른 INT8 커널 없이 느린 일반 경로로 도는 것으로 보인다(이 환경에서 원인을 더 추적하지 않았다). 크기는 eager mode와 비슷한 19.2 MB였다. torchao 문서가 x86 CPU용으로 안내하는 경로는 PT2E + `X86InductorQuantizer`이다. 이 경로는 5장에서 측정한다.
 
 FP32 인코더가 첫 실행에서 381.5 ms, 두 번째 실행에서 534.9 ms로 나왔다. 두 실행 모두 다른 실험과 겹치지 않게 돌렸지만 같은 컴퓨터에서 다른 작업이 CPU를 같이 쓰고 있었다. 그래서 속도는 같은 실행 안의 상대 비교로만 읽는다.
 
@@ -407,7 +407,7 @@ _그림 3. 배치 32 CPU 지연 시간과 정확도이다. eager mode static INT
 ## 6. 함정과 체크리스트
 
 - **엔진과 CPU 명령어를 먼저 확인한다.** `torch.backends.quantized.supported_engines`와 `torch.backends.cpu.get_cpu_capability()`를 찍는다. VNNI가 없는 CPU에서 `reduce_range=False` qconfig를 쓰면 정수 누적이 포화해 정확도가 떨어진다. 이 글에서는 1.2%p였다. INT8 커널 정확도를 fake quant 시뮬레이션과 비교하면 양자화 오차와 커널 문제를 가를 수 있다.
-- **calibration 데이터는 많지 않아도 된다.** 이 모델은 16장이든 1024장이든 정확도가 같았다. 대신 실제 입력 분포와 같은 전처리를 거친 데이터를 써야 한다.
+- **calibration 데이터는 많지 않아도 된다.** 이 모델은 16장이든 1024장이든 정확도가 거의 같았다. 대신 실제 입력 분포와 같은 전처리를 거친 데이터를 써야 한다.
 - **eager mode는 모델을 고쳐야 한다.** `QuantStub`·`DeQuantStub`을 넣고, `x + y`는 `FloatFunctional.add`로, 재사용하는 ReLU는 따로 나눠야 융합과 변환이 된다. torchvision의 `models.quantization` 아래 모델은 이 작업이 되어 있다. 직접 만든 모델이면 PT2E가 그래프에서 자동으로 처리한다.
 - **QAT 융합은 `is_qat=True`로 한다.** 학습 모드에서 BN을 접으면 BN 통계가 갱신되지 않는다. 마지막 epoch 근처에서 `disable_observer`와 `freeze_bn_stats`로 scale과 BN을 고정해야 변환한 모델이 학습 끝의 fake quant 모델과 같아진다.
 - **dynamic quantization이 늘 빠르지는 않다.** LSTM은 oneDNN에서 18% 느려졌다. 크기만 목적이면 상관없지만 속도가 목적이면 재 본다.
